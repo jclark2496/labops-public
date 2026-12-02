@@ -4548,7 +4548,7 @@ SHEETS.entry = (sheet) => {
 function localStamp(value) {
   const d = new Date(value);
   if (!value || Number.isNaN(d.getTime())) return String(value || "");
-  // timeStyle "long" names the zone; dateStyle cannot be combined with timeZoneName.
+  // timeStyle "long" names the zone. (Chromium rejects a zone-name option next to dateStyle.)
   try { return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }); } catch { return d.toLocaleString(); }
 }
 function suggestBuildVmid() {

@@ -43,3 +43,8 @@ test("a signed-out session check is an answer, not a 401", () => {
   assert.match(server, /if \(!auth\) return send\(res, 200, \{ ok: true, signedIn: false \}\)/);
   assert.match(js, /result\.signedIn !== false && result\.username/);
 });
+
+test("no date format combines dateStyle with timeZoneName (Chromium throws)", () => {
+  for (const f of ["nginx/html/shared.js", "nginx/html/fusion-simulations.js"])
+    assert.ok(!/dateStyle[^}]*timeZoneName/.test(read(f)), f);
+});

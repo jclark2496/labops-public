@@ -52,7 +52,7 @@ function createFusionSimulationsUI(api, esc, username) {
   const NOT_CONNECTED = "Connect Sophos Fusion first: open System → Sophos Fusion.";
   // Local, unambiguous time for status lines (no hard-coded zone).
   function dpWhen(ms) {
-    try { return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZoneName: "short" }); }
+    try { return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }); }
     catch { return new Date(ms).toLocaleString(); }
   }
   function dpDefaultName() {
