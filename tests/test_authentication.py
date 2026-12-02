@@ -203,8 +203,8 @@ class BrowserAuthenticationTests(unittest.TestCase):
         )
         self.assertEqual(status, 200)
         self.assertIn("Max-Age=0", headers["set-cookie"])
-        status, _, _ = self.server.request("GET", "/auth/session", headers={"Cookie": cookie})
-        self.assertEqual(status, 401)
+        status, signed_out, _ = self.server.request("GET", "/auth/session", headers={"Cookie": cookie})
+        self.assertEqual((status, signed_out.get("signedIn")), (200, False))
 
     def test_browser_setup_requires_proxy_guard_exact_host_origin_and_csrf(self):
         origin = f"http://127.0.0.1:{self.server.port}"
@@ -263,8 +263,8 @@ class BrowserAuthenticationTests(unittest.TestCase):
         status, _, _ = self.server.request("GET", "/auth/session", headers={"Cookie": cookie})
         self.assertEqual(status, 200)
         time.sleep(0.65)
-        status, _, _ = self.server.request("GET", "/auth/session", headers={"Cookie": cookie})
-        self.assertEqual(status, 401)
+        status, signed_out, _ = self.server.request("GET", "/auth/session", headers={"Cookie": cookie})
+        self.assertEqual((status, signed_out.get("signedIn")), (200, False))
 
     def test_wrong_password_lockout_and_service_key_are_separate(self):
         self.assertEqual(self.setup_admin()[0], 201)

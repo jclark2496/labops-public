@@ -2262,6 +2262,8 @@ function config() {
     mutationsEnabled: runtimeMutations,
     resetSnapshot: RESET_SNAPSHOT,
     allowedBridges: [...BRIDGES],
+    // ID ranges an image build may use, so the form can suggest a free one.
+    templateIdRanges: TEMPLATE_IDS.map(([first, last]) => [first, last]),
     capabilities: {
       inventory: true,
       templates: true,
@@ -6022,8 +6024,9 @@ async function handleRequest(req, res) {
     }
     if (path === "/auth/session" && req.method === "GET") {
       const auth = sessionAuth(req);
-      if (!auth) return send(res, 401, { error: "Unauthorized" });
-      return send(res, 200, { ok: true, username: auth.username, role: auth.user.role, mustChangePassword: auth.user.mustChangePassword, csrfToken: csrfFor(auth.rawToken) });
+      // Signed out is an answer, not an error: the sign-in page asks this on every load.
+      if (!auth) return send(res, 200, { ok: true, signedIn: false });
+      return send(res, 200, { ok: true, signedIn: true, username: auth.username, role: auth.user.role, mustChangePassword: auth.user.mustChangePassword, csrfToken: csrfFor(auth.rawToken) });
     }
     if (path === "/auth/logout" && req.method === "POST") {
       if (!originAllowed(req)) return send(res, 403, { error: "Origin is not allowed" });

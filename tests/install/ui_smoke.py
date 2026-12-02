@@ -38,7 +38,7 @@ def main():
         # First sign-in to an unconnected install opens the setup steps; every one can be skipped.
         # Wait until the app has decided whether to show the setup steps.
         page.wait_for_function("document.body.classList.contains('setup-connect') || "
-                               "(typeof state !== 'undefined' && state.onboardingPrefs !== undefined)", timeout=30000)
+                               "(typeof state !== 'undefined' && (state.onboardingPrefs !== undefined || state.config?.mode === 'demo'))", timeout=30000)
         if page.evaluate("document.body.classList.contains('setup-connect')"):
             skip = page.locator("#skipConnectBtn")
             if skip.inner_text().strip() != "Skip and add later":
@@ -71,6 +71,15 @@ def main():
                     print("ok  simulations catalog is browsable with nothing connected")
                 except Exception:
                     errors.append("simulations: the Detect pack catalog did not render with nothing connected")
+                else:
+                    try:
+                        page.locator("#simDpCard .dp-card-item, #simDpCard [data-cat]").nth(1).click()
+                        page.wait_for_selector("#simDpDrawer", state="visible", timeout=5000)
+                        page.keyboard.press("Escape")
+                        page.wait_for_selector("#simDpDrawer", state="hidden", timeout=5000)
+                        print("ok  a detection drawer opens and Escape closes it")
+                    except Exception as error:
+                        errors.append(f"simulations: drawer did not open and close with Escape ({error})")
         browser.close()
     if errors:
         print("FAIL:\n  " + "\n  ".join(errors))
