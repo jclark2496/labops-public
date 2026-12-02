@@ -1,0 +1,72 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const os = require("node:os");
+const fs = require("node:fs");
+const path = require("node:path");
+const version = require("../api/version.js");
+
+test("VERSION file is valid semver and surfaced in summary", () => {
+  const s = version.summary();
+  assert.ok(version.parseSemver(s.version), "version is semver");
+  assert.equal(s.name, "LabOps");
+  assert.equal(s.image, "ghcr.io/jclark2496/labops");
+  assert.ok(s.packVersion, "pack version present");
+});
+
+test("compareSemver orders correctly incl. prereleases", () => {
+  assert.equal(version.compareSemver("0.6.1", "0.6.0"), 1);
+  assert.equal(version.compareSemver("0.6.0", "0.6.0"), 0);
+  assert.equal(version.compareSemver("1.0.0", "0.9.9"), 1);
+  // release outranks its own prerelease
+  assert.equal(version.compareSemver("0.7.0", "0.7.0-beta.1"), 1);
+  assert.equal(version.compareSemver("0.7.0-beta.2", "0.7.0-beta.1"), 1);
+});
+
+test("selectLatest respects channel (stable ignores prereleases)", () => {
+  const releases = [
+    { tag_name: "v0.6.0" },
+    { tag_name: "v0.7.0-beta.1", prerelease: true },
+    { tag_name: "v0.5.0-draft", draft: true },
+  ];
+  assert.equal(version.selectLatest(releases, "stable").tag_name, "v0.6.0");
+  assert.equal(version.selectLatest(releases, "beta").tag_name, "v0.7.0-beta.1");
+});
+
+test("checkReleases reports an available update with injected fetcher", async () => {
+  const fetcher = async () => ({ status: 200, body: JSON.stringify([
+    { tag_name: "v99.0.0", html_url: "https://example/r", body: "notes", published_at: "2026-01-01T00:00:00Z" },
+  ]) });
+  const r = await version.checkReleases({ channel: "stable", fetcher });
+  assert.equal(r.reachable, true);
+  assert.equal(r.updateAvailable, true);
+  assert.equal(r.latest.version, "99.0.0");
+  assert.equal(r.latest.image, "ghcr.io/jclark2496/labops:99.0.0");
+});
+
+test("checkReleases handles GitHub being unreachable", async () => {
+  const r = await version.checkReleases({ fetcher: async () => ({ status: 0, body: "" }) });
+  assert.equal(r.reachable, false);
+  assert.equal(r.updateAvailable, false);
+  assert.equal(r.latest, null);
+});
+
+test("updates module: channel persist + upgrade intent validation", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "labops-upd-"));
+  process.env.LABOPS_UPDATE_DIR = dir;
+  // Force fresh module with the temp dir.
+  delete require.cache[require.resolve("../api/updates.js")];
+  const updates = require("../api/updates.js");
+  assert.equal(updates.setChannel("beta").channel, "beta");
+  assert.equal(updates.setChannel("garbage").channel, "stable");
+  const cur = version.readAppVersion();
+  assert.throws(() => updates.requestUpgrade({ targetVersion: "0.0.1" }), /not newer/);
+  assert.throws(() => updates.requestUpgrade({ targetVersion: "not-semver" }), /semver/);
+  const bump = cur.replace(/^(\d+)\./, (_, n) => `${Number(n) + 1}.`);
+  const intent = updates.requestUpgrade({ targetVersion: bump, requestedBy: "tester" });
+  assert.equal(intent.action, "upgrade");
+  assert.ok(fs.existsSync(updates.INTENT_FILE));
+  const rb = updates.requestRollback({ requestedBy: "tester" });
+  assert.equal(rb.action, "rollback");
+  fs.rmSync(dir, { recursive: true, force: true });
+});

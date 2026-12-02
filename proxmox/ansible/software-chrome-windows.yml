@@ -1,0 +1,22 @@
+---
+- name: Install Google Chrome Stable for all users on the selected Windows VM
+  hosts: labops-target
+  gather_facts: false
+  tasks:
+    - name: Check the guest connection
+      ansible.windows.win_ping:
+
+    - name: Inspect the current browser, install if absent, and verify the installed binary
+      no_log: true
+      ansible.windows.win_powershell:
+        error_action: stop
+        script: |
+          {{ lookup('ansible.builtin.file', playbook_dir + '/files/software_chrome.ps1') }}
+          $report = Invoke-ChromeInstall
+          $Ansible.Result = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $report)))
+          $Ansible.Changed = $report.status -eq 'installed'
+      register: chrome_report
+
+    - name: Report Chrome installation evidence
+      ansible.builtin.debug:
+        msg: "LABOPS_SOFTWARE_CHROME_{{ chrome_report.result }}"

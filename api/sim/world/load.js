@@ -1,0 +1,59 @@
+"use strict";
+const fs = require("node:fs");
+const path = require("node:path");
+const { createHash } = require("node:crypto");
+const { validateWorld } = require("./schema");
+
+function indexWorld(w) {
+  const people = new Map(w.people.map(p => [p.id, p]));
+  const sites = new Map(w.sites.map(s => [s.id, s]));
+  const devices = new Map(w.devices.map(d => [d.id, d]));
+  const apps = new Map(w.apps.ai.map(a => [a.id, a]));
+  // Stable per-person IP inside their site LAN (synthetic people) or the bound VM's IP (heroes).
+  const ipOf = new Map();
+  const counters = new Map();
+  for (const p of w.people) {
+    const dev = devices.get(p.device);
+    if (dev.binding?.observed_ip) { ipOf.set(p.id, dev.binding.observed_ip); continue; }
+    const site = sites.get(p.site), base = site.lan.split("/")[0].split(".").map(Number);
+    const n = (counters.get(site.id) || 20) + 1; counters.set(site.id, n);
+    ipOf.set(p.id, `${base[0]}.${base[1]}.${base[2]}.${n}`);
+  }
+  // The existing single TARGET1 user (detections-first pilot, before the 25 Entra users exist).
+  let singleUser = null;
+  if (w.single_user) {
+    const dev = devices.get(w.single_user.device);
+    singleUser = { ...w.single_user, site: dev.site, ip: dev.binding?.observed_ip || null };
+    if (singleUser.ip) ipOf.set(singleUser.id, singleUser.ip);
+    if (!people.has(singleUser.id)) {
+      // Give render() a person-like record for the demo user (no UPN until Entra sync).
+      people.set(singleUser.id, { id: singleUser.id, name: singleUser.display || singleUser.id,
+        upn: singleUser.upn || (singleUser.id + "@" + w.domain), role: null, site: dev.site, device: dev.id,
+        windows_login: singleUser.windows_login, synthetic_user: true });
+    }
+  }
+  return { world: w, people, sites, devices, apps, ipOf, singleUser };
+}
+function worldHash(w) { return createHash("sha256").update(JSON.stringify(w)).digest("hex").slice(0, 12); }
+// The bundled world uses a neutral placeholder tenant domain. A deployment whose Entra/M365 tenant
+// uses a real domain can set LABOPS_WORLD_DOMAIN so generated UPNs and tenant IDs match it.
+const PLACEHOLDER_DOMAIN = "figops.example";
+function worldDomainOverride(env = process.env) {
+  const d = String(env.LABOPS_WORLD_DOMAIN || "").trim().toLowerCase();
+  if (!d) return null;
+  if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d)) {
+    throw new Error("LABOPS_WORLD_DOMAIN must be a plain DNS domain such as contoso.com");
+  }
+  return d === PLACEHOLDER_DOMAIN ? null : d;
+}
+function loadWorld(file) {
+  let text = fs.readFileSync(file, "utf8");
+  const override = worldDomainOverride();
+  if (override) text = text.split(PLACEHOLDER_DOMAIN).join(override);
+  const w = JSON.parse(text);
+  const errors = validateWorld(w);
+  if (errors.length) throw Object.assign(new Error("Invalid world: " + errors.join("; ")), { errors });
+  return { ...indexWorld(w), hash: worldHash(w) };
+}
+const defaultWorldFile = path.join(__dirname, "worlds", "fig-operations.json");
+module.exports = { worldDomainOverride, PLACEHOLDER_DOMAIN, loadWorld, indexWorld, worldHash, defaultWorldFile };

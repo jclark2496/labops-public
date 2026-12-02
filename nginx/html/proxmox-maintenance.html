@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Proxmox maintenance guide · LabOps</title>
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="shared.css">
+</head>
+<body>
+  <main class="maintenance-guide">
+    <header>
+      <a href="./#/system/proxmox">Back to Proxmox settings</a>
+      <h1>Proxmox maintenance guide</h1>
+      <p>Run these commands from the LabOps checkout on the host you maintain.</p>
+    </header>
+    <nav aria-label="Guide sections">
+      <a href="#settings">Settings and backups</a>
+      <a href="#updates">Updates and rollback</a>
+      <a href="#wsl">WSL prerequisites</a>
+    </nav>
+    <section id="settings" aria-labelledby="settings-heading">
+      <h2 id="settings-heading">Settings and backups</h2>
+      <p>Use <strong>System → Proxmox</strong> to change the server address, token or inventory scope. Applying the saved connection checks access and activates it in read-only mode. The API keeps browser-managed connection settings in its private settings file, configurable with <code>LABOPS_SETTINGS_FILE</code>.</p>
+      <p>For host environment settings, the local helper reads the checkout’s <code>.env</code> by default. Use <code>--config PATH</code> before the subcommand to choose a different file. Status masks secrets. Secret edits prompt twice with input hidden.</p>
+      <pre>make settings-status
+python3 scripts/manage-settings.py set PROXMOX_URL --value https://proxmox.example.invalid:8006
+python3 scripts/manage-settings.py set PROXMOX_TOKEN_SECRET</pre>
+      <p>Both settings writers replace their target file atomically. By default, previous contents are retained in <code>.labops/settings-backups/</code> beside the target file. Backups can contain credentials. The directory is owner-only (mode <code>0700</code>) and files are owner-readable and writable (mode <code>0600</code>). Keep backups in protected host storage and exclude them from Git and release bundles.</p>
+      <p>After editing the host environment, run <code>make preflight</code> before applying it with your deployment procedure. The shipped API container has no Docker socket. Container restarts and deployment are host operations.</p>
+    </section>
+    <section id="updates" aria-labelledby="updates-heading">
+      <h2 id="updates-heading">Updates and rollback</h2>
+      <p>Choose a commit already available in the local repository. In the commands below, replace <code>FULL_SHA</code> with its full lowercase 40-character commit ID and <code>SHORT_SHA</code> with its first 12 characters.</p>
+      <h3>Review the revision</h3>
+      <p>Review lists the current commit, target commit and changed tracked paths.</p>
+      <pre>python3 scripts/platform-update.py review --revision FULL_SHA</pre>
+      <h3>Stage and validate</h3>
+      <p>Start with a clean checkout. Staging creates a detached worktree under <code>.labops/updates/</code>, runs <code>make validate</code>, checks the Compose configuration and builds with <code>--pull=false</code>. A failed checkout stays available for inspection.</p>
+      <pre>python3 scripts/platform-update.py stage --revision FULL_SHA --execute \
+  --ack "STAGE LABOPS UPDATE SHORT_SHA"</pre>
+      <h3>Approve the staged revision</h3>
+      <p>After validation, record the target and retain the current commit as a rollback candidate. Keep the rollback ref printed by the helper. Activate the approved revision through your installation’s deployment procedure.</p>
+      <pre>python3 scripts/platform-update.py approve --revision FULL_SHA --execute \
+  --ack "APPROVE LABOPS REVISION SHORT_SHA"</pre>
+      <h3>Prepare a rollback</h3>
+      <p>Replace <code>ROLLBACK_REF</code> with the retained ref and <code>PREVIOUS_SHORT_SHA</code> with the first 12 characters of the commit it resolves to. The helper stages and validates that revision. Switching traffic or restoring runtime data requires a separate host operation.</p>
+      <pre>python3 scripts/platform-update.py rollback --ref ROLLBACK_REF --execute \
+  --ack "STAGE LABOPS ROLLBACK PREVIOUS_SHORT_SHA"</pre>
+    </section>
+    <details id="wsl">
+      <summary>Windows hosts using WSL</summary>
+      <p>From a clone in the Linux filesystem, run <code>make wsl-review</code> to check the environment, required tools and Docker availability. Enable WSL and Docker Desktop’s WSL integration on Windows if needed.</p>
+      <p>If the review identifies missing <code>make</code>, <code>git</code> or <code>python3</code> packages, the following command installs the missing packages with apt. Execution requires WSL and a checkout outside Windows-mounted drive paths.</p>
+      <pre>python3 scripts/wsl-bootstrap.py --execute \
+  --ack "INSTALL LABOPS WSL PREREQUISITES"</pre>
+    </details>
+  </main>
+</body>
+</html>

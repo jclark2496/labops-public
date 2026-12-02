@@ -1,0 +1,15 @@
+proxmox_endpoint     = "https://lab-hypervisor.example.invalid:8006"
+proxmox_token_id     = "operator@example!terraform"
+proxmox_token_secret = "set-in-an-untracked-private-file"
+node_name             = "lab-node-1"
+datastore_id          = "lab-lvm"
+network_bridge        = "vmbr0"
+
+workstation_template_id = 9000
+unmanaged_template_id   = 9001
+server_template_id      = 9002
+
+workstation_count = 2
+unmanaged_count   = 1
+server_count      = 1
+start_after_apply = false

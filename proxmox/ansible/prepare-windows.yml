@@ -1,0 +1,79 @@
+---
+- name: Prepare a Windows guest through reviewed WinRM HTTPS
+  hosts: windows
+  gather_facts: false
+  serial: 1
+  vars:
+    expected_ack: "PREPARE WINDOWS GUEST {{ inventory_hostname }}"
+    labops_ack: "{{ lookup('env', 'LABOPS_GUEST_ACK') }}"
+    enable_remote_desktop: false
+  pre_tasks:
+    - name: Require exact per-guest acknowledgement
+      ansible.builtin.assert:
+        that:
+          - labops_ack == expected_ack
+        fail_msg: "Refusing guest preparation; expected exact acknowledgement: {{ expected_ack }}"
+      no_log: true
+
+    - name: Require WinRM HTTPS inventory settings
+      ansible.builtin.assert:
+        that:
+          - ansible_connection == 'winrm'
+          - ansible_port | int == 5986
+          - ansible_winrm_scheme | default('https') == 'https'
+          - ansible_winrm_server_cert_validation | default('validate') == 'validate'
+        fail_msg: WinRM HTTPS on port 5986 with certificate validation is required.
+
+  tasks:
+    - name: Install QEMU Guest Agent from operator-provided MSI
+      ansible.windows.win_package:
+        path: "{{ qemu_guest_agent_msi }}"
+        state: present
+      when: qemu_guest_agent_msi is defined
+
+    - name: Install operator-provided VirtIO drivers
+      ansible.windows.win_command:
+        argv:
+          - pnputil.exe
+          - /add-driver
+          - "{{ virtio_driver_root }}\\*.inf"
+          - /subdirs
+          - /install
+      when: virtio_driver_root is defined
+      register: virtio_install
+      changed_when: virtio_install.rc == 0
+
+    - name: Ensure QEMU Guest Agent is enabled
+      ansible.windows.win_service:
+        name: QEMU-GA
+        start_mode: auto
+        state: started
+
+    - name: Keep WinRM configured for encrypted transport
+      ansible.windows.win_powershell:
+        script: |
+          Set-Item WSMan:\localhost\Service\AllowUnencrypted -Value $false
+          Set-Item WSMan:\localhost\Service\Auth\Basic -Value $false
+          Set-Service WinRM -StartupType Automatic
+          Start-Service WinRM
+
+    - name: Enable Remote Desktop when explicitly selected
+      ansible.windows.win_regedit:
+        path: HKLM:\System\CurrentControlSet\Control\Terminal Server
+        name: fDenyTSConnections
+        data: 0
+        type: dword
+      when: enable_remote_desktop | bool
+
+    - name: Require Network Level Authentication when RDP is enabled
+      ansible.windows.win_regedit:
+        path: HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp
+        name: UserAuthentication
+        data: 1
+        type: dword
+      when: enable_remote_desktop | bool
+
+    - name: Enable only the built-in Remote Desktop firewall group
+      ansible.windows.win_powershell:
+        script: Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'
+      when: enable_remote_desktop | bool

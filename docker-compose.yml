@@ -1,0 +1,193 @@
+name: labops
+networks:
+  frontend:
+    driver: bridge
+  remote-broker:
+    driver: bridge
+    internal: true
+  guacd-net:
+    driver: bridge
+    internal: true
+  # Outbound only, for guacd to reach lab instances over RDP/VNC. guacd is the only service on it,
+  # nothing is published from it, and the broker and database networks above stay internal.
+  console-egress:
+    driver: bridge
+    driver_opts:
+      com.docker.network.bridge.enable_icc: "false"
+  database:
+    driver: bridge
+    internal: true
+volumes:
+  guac-db:
+  labops-state:
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /var/cache/nginx
+      - /var/run
+    ports:
+      - "${LAB_BIND_ADDRESS:?set LAB_BIND_ADDRESS}:${NGINX_PORT:?set NGINX_PORT}:${LABOPS_WEB_CONTAINER_PORT:-8080}"
+    volumes:
+      - ./nginx/html:/usr/share/nginx/html:ro
+      - ./nginx/conf/default.conf:/etc/nginx/conf.d/default.conf:ro
+      # Only legacy loopback installs pass setup credentials through nginx.
+      - ./nginx/conf/setup${LABOPS_INSTALL_MODE:+-network}.conf:/etc/nginx/labops/setup.conf:ro
+    depends_on:
+      - api
+      - guacamole
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - SETGID
+      - SETUID
+    networks:
+      - frontend
+      - remote-broker
+  api:
+    image: labops-local-https:c4827db-1396796-v1
+    build:
+      context: .
+      dockerfile: api/Dockerfile
+    # The saved Proxmox hostname is public DNS with a private LAN answer. Docker
+    # must resolve it without depending on the stopped Tailscale DNS route.
+    dns:
+      - 1.1.1.1
+    restart: unless-stopped
+    read_only: true
+    init: true
+    tmpfs:
+      - /tmp
+    environment:
+      API_BIND_ADDRESS: 0.0.0.0
+      PLATFORM_API_KEY: ${PLATFORM_API_KEY:?run make init-config}
+      LABOPS_SETUP_TOKEN: ${LABOPS_SETUP_TOKEN:?run make init-config}
+      LABOPS_INSTALL_MODE: ${LABOPS_INSTALL_MODE:-}
+      LABOPS_BROWSER_SETUP_ENABLED: ${LABOPS_BROWSER_SETUP_ENABLED:-true}
+      LABOPS_SETUP_ALLOWED_ORIGINS: ${LABOPS_SETUP_ALLOWED_ORIGINS:-http://127.0.0.1:18080}
+      LABOPS_SETUP_MODE: ${LABOPS_SETUP_MODE:-local}
+      LABOPS_PUBLIC_ORIGIN: ${LABOPS_PUBLIC_ORIGIN:-}
+      LABOPS_SETUP_PAIRING_FILE: /var/lib/labops/setup-pairing.json
+      LABOPS_SETTINGS_FILE: /var/lib/labops/settings.env
+      LABOPS_AUTH_FILE: /var/lib/labops/auth.json
+      LABOPS_SESSION_IDLE_MS: ${LABOPS_SESSION_IDLE_MS:-1800000}
+      LABOPS_SESSION_ABSOLUTE_MS: ${LABOPS_SESSION_ABSOLUTE_MS:-28800000}
+      LABOPS_SECURE_COOKIES: ${LABOPS_SECURE_COOKIES:-false}
+      LABOPS_DEMO_MODE: ${LABOPS_DEMO_MODE:-false}
+      LABOPS_WORLD_DOMAIN: ${LABOPS_WORLD_DOMAIN:-}
+      LABOPS_MUTATIONS_ENABLED: ${LABOPS_MUTATIONS_ENABLED:-false}
+      LABOPS_GUEST_JOBS_ENABLED: ${LABOPS_GUEST_JOBS_ENABLED:-false}
+      LABOPS_GUEST_JOB_VM_IDS: ${LABOPS_GUEST_JOB_VM_IDS:-}
+      LABOPS_TEMPLATE_PREPARATION_VM_IDS: ${LABOPS_TEMPLATE_PREPARATION_VM_IDS:-}
+      LABOPS_AGENT_ARTIFACT_URL: ${LABOPS_AGENT_ARTIFACT_URL:-}
+      LABOPS_AGENT_ARTIFACT_SHA256: ${LABOPS_AGENT_ARTIFACT_SHA256:-}
+      LABOPS_AGENT_SERVER_URL: ${LABOPS_AGENT_SERVER_URL:-}
+      LABOPS_ENDPOINT_ARTIFACT_URL: ${LABOPS_ENDPOINT_ARTIFACT_URL:-}
+      LABOPS_ENDPOINT_ARTIFACT_SHA256: ${LABOPS_ENDPOINT_ARTIFACT_SHA256:-}
+      LABOPS_BROWSER_ARTIFACT_URL: ${LABOPS_BROWSER_ARTIFACT_URL:-}
+      LABOPS_BROWSER_ARTIFACT_SHA256: ${LABOPS_BROWSER_ARTIFACT_SHA256:-}
+      LABOPS_GUEST_CREDENTIAL_STORE: /var/lib/labops/guest-credentials.enc.json
+      LABOPS_ALLOWED_NODES: ${LABOPS_ALLOWED_NODES:-}
+      LABOPS_ALLOWED_VM_IDS: ${LABOPS_ALLOWED_VM_IDS:-}
+      LABOPS_ALLOWED_TEMPLATE_IDS: ${LABOPS_ALLOWED_TEMPLATE_IDS:-}
+      LABOPS_ALLOWED_DELETE_VM_IDS: ${LABOPS_ALLOWED_DELETE_VM_IDS:-}
+      LABOPS_ALLOWED_STORAGES: ${LABOPS_ALLOWED_STORAGES:-}
+      LABOPS_ALLOWED_BRIDGES: ${LABOPS_ALLOWED_BRIDGES:-}
+      LABOPS_RESET_SNAPSHOT: ${LABOPS_RESET_SNAPSHOT:-baseline}
+      LABOPS_TASK_POLL_MS: ${LABOPS_TASK_POLL_MS:-1000}
+      LABOPS_TASK_TIMEOUT_MS: ${LABOPS_TASK_TIMEOUT_MS:-900000}
+      LABOPS_HEALTH_ENDPOINTS: ${LABOPS_HEALTH_ENDPOINTS:-}
+      LABOPS_HEALTH_TIMEOUT_MS: ${LABOPS_HEALTH_TIMEOUT_MS:-3000}
+      LABOPS_HEALTH_CA_FILE: ${LABOPS_HEALTH_CA_FILE:-}
+      LABOPS_LAB_RESOURCES: ${LABOPS_LAB_RESOURCES:-}
+      LABOPS_LAB_RESOURCE_PROVIDER_URL: ${LABOPS_LAB_RESOURCE_PROVIDER_URL:-}
+      LABOPS_LAB_RESOURCE_PROVIDER_TOKEN: ${LABOPS_LAB_RESOURCE_PROVIDER_TOKEN:-}
+      LABOPS_LAB_RESOURCE_CA_FILE: ${LABOPS_LAB_RESOURCE_CA_FILE:-}
+      LABOPS_LAB_RESOURCE_ACTIONS_ENABLED: ${LABOPS_LAB_RESOURCE_ACTIONS_ENABLED:-false}
+      LABOPS_LAB_RESOURCE_TIMEOUT_MS: ${LABOPS_LAB_RESOURCE_TIMEOUT_MS:-5000}
+      LABOPS_STATE_FILE: /var/lib/labops/state.json
+      LABOPS_CONSOLE_ENABLED: ${LABOPS_CONSOLE_ENABLED:-false}
+      LABOPS_CONSOLE_TTL_MS: ${LABOPS_CONSOLE_TTL_MS:-300000}
+      LABOPS_CONSOLE_CREDENTIALS_FILE: ${LABOPS_CONSOLE_CREDENTIALS_FILE:-/run/labops-config/console-credentials.json}
+      GUACAMOLE_INTERNAL_URL: ${GUACAMOLE_INTERNAL_URL:-http://guacamole:8080/guacamole}
+      GUACAMOLE_CA_FILE: ${GUACAMOLE_CA_FILE:-}
+      GUAC_ADMIN_USER: ${GUAC_ADMIN_USER:-labops-broker}
+      GUAC_ADMIN_PASSWORD: ${GUAC_ADMIN_PASSWORD:?run make init-config}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-}
+      PROXMOX_URL: ${PROXMOX_URL:-}
+      PROXMOX_TOKEN_ID: ${PROXMOX_TOKEN_ID:-}
+      PROXMOX_TOKEN_SECRET: ${PROXMOX_TOKEN_SECRET:-}
+      PROXMOX_CA_FILE: ${PROXMOX_CA_FILE:-}
+    volumes:
+      - ./config:/run/labops-config:ro
+      - labops-state:/var/lib/labops
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - frontend
+      - remote-broker
+  guac-postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: guacamole_db
+      POSTGRES_USER: guacamole
+      POSTGRES_PASSWORD: ${GUAC_DB_PASSWORD:?run make init-config}
+    volumes:
+      - guac-db:/var/lib/postgresql/data
+      - ./guacamole/init:/docker-entrypoint-initdb.d:ro
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER
+      - SETGID
+      - SETUID
+    networks:
+      - database
+  guacd:
+    image: guacamole/guacd:1.5.5
+    platform: ${GUACAMOLE_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /home/guacd:uid=1000,gid=1000,mode=0700
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - guacd-net
+      - console-egress
+  guacamole:
+    image: guacamole/guacamole:1.5.5
+    platform: ${GUACAMOLE_PLATFORM:-linux/amd64}
+    restart: unless-stopped
+    environment:
+      GUACD_HOSTNAME: guacd
+      POSTGRESQL_HOSTNAME: guac-postgres
+      POSTGRESQL_DATABASE: guacamole_db
+      POSTGRESQL_USER: guacamole
+      POSTGRESQL_PASSWORD: ${GUAC_DB_PASSWORD:?run make init-config}
+    depends_on:
+      - guacd
+      - guac-postgres
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    networks:
+      - remote-broker
+      - guacd-net
+      - database

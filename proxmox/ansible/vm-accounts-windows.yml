@@ -1,0 +1,41 @@
+---
+- name: Manage local accounts on the selected Windows VM
+  hosts: labops-target
+  gather_facts: false
+  tasks:
+    - name: Run the fixed local account recipe
+      no_log: true
+      ansible.windows.win_powershell:
+        error_action: stop
+        sensitive_parameters:
+          - name: AccountData
+            value: "{{ vm_account_data }}"
+        script: |
+          param([SecureString]$AccountData)
+          {{ lookup('ansible.builtin.file', playbook_dir + '/files/vm_accounts.ps1') }}
+          $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Net.NetworkCredential]::new('', $AccountData).Password))
+          $report = Invoke-AccountRecipe (ConvertFrom-Json -InputObject $json)
+          $Ansible.Result = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Depth 4 -Compress -InputObject $report)))
+          $Ansible.Changed = $report.status -in @('created','disabled','password-reset')
+      register: account_report
+      ignore_unreachable: true
+
+    # Keep the raw transport exception censored. Only the WinRM plugin's
+    # explicit authentication refusal is a login denial. A generic access
+    # error or unknown transport message cannot supply that evidence.
+    - name: Report a bounded connection result
+      when: account_report is unreachable
+      vars:
+        transport_error: "{{ account_report.msg | default('') }}"
+        connection_result: >-
+          {{ 'login-rejected' if transport_error is search('(?i)ntlm: the specified credentials were rejected by the server')
+             else 'trust-failed' if transport_error is search('(?i)CERTIFICATE_VERIFY_FAILED|certificate verify failed')
+             else 'transport-failed' if transport_error is search('(?i)connection refused|timed out|no route to host|connection reset')
+             else 'connection-unconfirmed' }}
+      ansible.builtin.debug:
+        msg: "LABOPS_VM_ACCOUNTS_{{ {'status': connection_result} | to_json | b64encode }}"
+
+    - name: Report the guest result
+      when: account_report is reachable
+      ansible.builtin.debug:
+        msg: "LABOPS_VM_ACCOUNTS_{{ account_report.result }}"

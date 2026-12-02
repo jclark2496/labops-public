@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "providerId": "replace-with-this-provider-instance-id",
+  "resources": {
+    "dvwa": {
+      "containerId": "replace-with-the-full-64-character-immutable-container-id"
+    }
+  }
+}

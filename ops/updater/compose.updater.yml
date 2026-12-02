@@ -1,0 +1,20 @@
+# Opt-in updater sidecar. Enable with:
+#   docker compose -f docker-compose.yml -f ops/updater/compose.updater.yml up -d
+# This is the ONLY service granted the Docker socket. Keep it out of the default compose file so the
+# socket is never mounted unless an operator explicitly turns the updater on.
+services:
+  updater:
+    image: docker:27-cli
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/labops/labops-updater.sh"]
+    environment:
+      LABOPS_UPDATE_DIR: /updates
+      LABOPS_COMPOSE_DIR: /compose
+      LABOPS_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-labops}
+      LABOPS_API_SERVICE: api
+      LABOPS_HEALTH_URL: http://api:8081/health
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./ops/updater:/opt/labops:ro
+      - ./:/compose:ro
+      - labops-data:/updates   # same volume the API writes intent.json into (mounted at /var/lib/labops/updates)

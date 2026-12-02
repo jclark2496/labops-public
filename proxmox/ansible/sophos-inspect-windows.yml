@@ -1,0 +1,22 @@
+---
+- name: Inspect the selected Windows Sophos installation
+  hosts: labops-target
+  gather_facts: false
+  tasks:
+    - name: Check the guest connection
+      ansible.windows.win_ping:
+
+    - name: Compare local registration and inspect communication services
+      no_log: true
+      ansible.windows.win_powershell:
+        error_action: stop
+        script: |
+          {{ lookup('ansible.builtin.file', playbook_dir + '/files/sophos_inspect.ps1') }}
+          $report = Get-SophosInspection '{{ sophos_tenant }}' '{{ sophos_endpoint }}' '{{ sophos_mac }}'
+          $Ansible.Result = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $report)))
+          $Ansible.Changed = $false
+      register: inspected
+
+    - name: Return bounded guest evidence
+      ansible.builtin.debug:
+        msg: "LABOPS_SOPHOS_INSPECT_{{ inspected.result }}"

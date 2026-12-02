@@ -1,0 +1,17 @@
+.git
+.env
+.env.*
+!.env.example
+.labops
+certs
+data
+config/console-credentials.json
+config/guest-credentials.json
+config/lab-resources-provider.json
+guacamole/init/02-bootstrap.sql
+**/__pycache__
+**/*.key
+**/*.pem
+**/*.pfx
+**/*.p12
+private-backups/

@@ -1,0 +1,47 @@
+---
+# Install (or update) the LabOps Detection Pack on the selected Windows VM. Idempotent: win_copy only
+# changes files whose checksum differs, and the pack holds no secrets. This is the "software deploy"
+# role for the pack; pair it with run-detections-windows.yml to actually run scenarios.
+- name: Deploy the LabOps Detection Pack to the selected Windows VM
+  hosts: labops-target
+  gather_facts: false
+  vars:
+    labops_detect_src: "{{ playbook_dir }}/../../detect-pack"
+    labops_detect_root: 'C:\ProgramData\LabOpsDetect'
+  tasks:
+    - name: Check the guest connection
+      ansible.windows.win_ping:
+
+    - name: Ensure the install root exists
+      ansible.windows.win_file:
+        path: "{{ labops_detect_root }}"
+        state: directory
+
+    - name: Stage the pack manifest and CLI
+      ansible.windows.win_copy:
+        src: "{{ labops_detect_src }}/{{ item }}"
+        dest: "{{ labops_detect_root }}\\{{ item }}"
+      loop:
+        - manifest.json
+        - labops-detect.ps1
+        - README.md
+
+    - name: Stage the pack module and scenarios
+      ansible.windows.win_copy:
+        src: "{{ labops_detect_src }}/LabOpsDetect/"
+        dest: "{{ labops_detect_root }}\\LabOpsDetect\\"
+
+    - name: Import the module and report pack version
+      no_log: true
+      ansible.windows.win_powershell:
+        error_action: stop
+        script: |
+          {{ lookup('ansible.builtin.file', playbook_dir + '/files/labops_detect.ps1') }}
+          $report = Invoke-LabOpsDetectInstall
+          $Ansible.Result = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $report)))
+          $Ansible.Changed = $false
+      register: labops_detect_report
+
+    - name: Report Detection Pack install evidence
+      ansible.builtin.debug:
+        msg: "LABOPS_SOFTWARE_LABOPS_DETECT_{{ labops_detect_report.result }}"

@@ -1,0 +1,198 @@
+---
+- name: Configure one explicitly selected Windows lab target
+  hosts: windows
+  gather_facts: false
+  vars:
+    selected: "{{ lab_bench_options | default([]) }}"
+  tasks:
+    - name: Enable Remote Desktop
+      when: "'rdp' in selected"
+      ansible.windows.win_shell: |
+        Set-ItemProperty 'HKLM:\System\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0
+        Enable-NetFirewallRule -DisplayGroup 'Remote Desktop'
+        Set-Service TermService -StartupType Automatic
+        Start-Service TermService
+
+    - name: Disable Windows Firewall for the isolated lab target
+      when: "'firewall' in selected"
+      ansible.windows.win_shell: Set-NetFirewallProfile -Profile Domain,Public,Private -Enabled False
+
+    - name: Disable Microsoft Defender protections for the isolated lab target
+      when: "'defender' in selected"
+      ansible.windows.win_shell: |
+        Set-MpPreference -DisableRealtimeMonitoring $true
+        Set-MpPreference -DisableIOAVProtection $true
+        Set-MpPreference -DisableBehaviorMonitoring $true
+        Set-MpPreference -DisableScriptScanning $true
+
+    - name: Disable Windows Update for the disposable lab target
+      when: "'windows-update' in selected"
+      ansible.windows.win_shell: |
+        Stop-Service wuauserv -Force -ErrorAction SilentlyContinue
+        Set-Service wuauserv -StartupType Disabled
+
+    - name: Disable LSASS RunAsPPL protection
+      when: "'lsass' in selected"
+      ansible.windows.win_regedit:
+        path: HKLM:\SYSTEM\CurrentControlSet\Control\Lsa
+        name: RunAsPPL
+        data: 0
+        type: dword
+
+    - name: Disable Credential Guard
+      when: "'credential-guard' in selected"
+      ansible.windows.win_shell: |
+        $key='HKLM:\SYSTEM\CurrentControlSet\Control\DeviceGuard'
+        if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
+        Set-ItemProperty $key EnableVirtualizationBasedSecurity 0
+        Set-ItemProperty $key RequirePlatformSecurityFeatures 0
+
+    - name: Disable SMB signing requirements
+      when: "'smb-signing' in selected"
+      ansible.windows.win_shell: |
+        Set-SmbServerConfiguration -RequireSecuritySignature $false -Force
+        Set-SmbClientConfiguration -RequireSecuritySignature $false -Force
+
+    - name: Disable User Account Control
+      when: "'uac' in selected"
+      ansible.windows.win_regedit:
+        path: HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System
+        name: EnableLUA
+        data: 0
+        type: dword
+
+    - name: Configure auto-login for the supplied lab account
+      when: "'autologin' in selected"
+      no_log: true
+      ansible.windows.win_shell: |
+        $key='HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon'
+        Set-ItemProperty $key AutoAdminLogon '1'
+        Set-ItemProperty $key DefaultUsername '{{ ansible_user | replace("'", "''") }}'
+        Set-ItemProperty $key DefaultPassword '{{ ansible_password | replace("'", "''") }}'
+
+    - name: Create the LabOps state folder for the always-signed-in helpers
+      when: "'signed-in' in selected or 'signed-in-restore' in selected"
+      ansible.windows.win_file:
+        path: C:\ProgramData\LabOps
+        state: directory
+
+    - name: Deploy the always-signed-in helper scripts
+      when: "'signed-in' in selected or 'signed-in-restore' in selected"
+      ansible.windows.win_copy:
+        src: "{{ item.src }}"
+        dest: "{{ item.dest }}"
+      loop:
+        - { src: files/labops_signed_in.ps1, dest: 'C:\ProgramData\LabOps\labops-signed-in.ps1' }
+        - { src: files/labops_return_to_console.ps1, dest: 'C:\ProgramData\LabOps\return-to-console.ps1' }
+
+    - name: Keep the lab user signed in for simulations (auto-logon, no lock/idle limits, return-to-console task)
+      when: "'signed-in' in selected"
+      no_log: true
+      environment:
+        LABOPS_SI_USER: "{{ ansible_user }}"
+        LABOPS_SI_PASSWORD: "{{ ansible_password }}"
+      ansible.windows.win_shell: powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\LabOps\labops-signed-in.ps1" -Mode Enable
+
+    - name: Put the sign-in, lock, remote-session and power settings back from the backup
+      when: "'signed-in-restore' in selected"
+      no_log: true
+      ansible.windows.win_shell: powershell.exe -NoProfile -ExecutionPolicy Bypass -File "C:\ProgramData\LabOps\labops-signed-in.ps1" -Mode Restore
+
+    - name: Do not restart for updates while someone is signed in
+      when: "'no-auto-reboot' in selected"
+      ansible.windows.win_shell: |
+        $k='HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU'
+        if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
+        New-ItemProperty $k -Name NoAutoRebootWithLoggedOnUsers -Value 1 -PropertyType DWord -Force | Out-Null
+
+    - name: Quiet Chrome and Edge first-run, default-browser, sign-in and sync prompts
+      when: "'browser-quiet' in selected"
+      ansible.windows.win_shell: |
+        $sets=@{
+          'HKLM:\SOFTWARE\Policies\Google\Chrome'=@{ DefaultBrowserSettingEnabled=0; MetricsReportingEnabled=0; PromotionalTabsEnabled=0; BrowserSignin=0; SyncDisabled=1; PasswordManagerEnabled=0 }
+          'HKLM:\SOFTWARE\Policies\Microsoft\Edge'=@{ HideFirstRunExperience=1; DefaultBrowserSettingEnabled=0; BrowserSignin=0; SyncDisabled=1; PasswordManagerEnabled=0; StartupBoostEnabled=0 }
+        }
+        foreach ($k in $sets.Keys) {
+          if (-not (Test-Path $k)) { New-Item $k -Force | Out-Null }
+          foreach ($n in $sets[$k].Keys) { New-ItemProperty $k -Name $n -Value $sets[$k][$n] -PropertyType DWord -Force | Out-Null }
+        }
+
+    - name: Disable sleep and screensaver for demos
+      when: "'sleep' in selected"
+      ansible.windows.win_shell: |
+        powercfg /change standby-timeout-ac 0
+        powercfg /change standby-timeout-dc 0
+        powercfg /change monitor-timeout-ac 0
+        powercfg /change monitor-timeout-dc 0
+        $key='HKLM:\SOFTWARE\Policies\Microsoft\Windows\Control Panel\Desktop'
+        if (-not (Test-Path $key)) { New-Item $key -Force | Out-Null }
+        Set-ItemProperty $key ScreenSaveActive '0'
+
+    - name: Archive desktop shortcut clutter without deleting personal files
+      when: "'clean-desktop' in selected"
+      ansible.windows.win_shell: |
+        $stamp=(Get-Date).ToUniversalTime().ToString('yyyyMMddTHHmmssZ')
+        $root="C:\Users\Public\LabOps Desktop Shortcut Archive\$stamp"
+        $sources=@(
+          @{ Name='Public'; Path=[Environment]::GetFolderPath('CommonDesktopDirectory') },
+          @{ Name='CurrentUser'; Path=[Environment]::GetFolderPath('Desktop') }
+        )
+        foreach ($source in $sources) {
+          if (-not (Test-Path $source.Path)) { continue }
+          $items=@(Get-ChildItem $source.Path -Filter '*.lnk' -File)
+          if ($items.Count -eq 0) { continue }
+          $destination=Join-Path $root $source.Name
+          New-Item -ItemType Directory -Path $destination -Force | Out-Null
+          foreach ($item in $items) {
+            $target=Join-Path $destination $item.Name
+            if (Test-Path $target) { throw "desktop shortcut archive collision: $($item.Name)" }
+            Move-Item -LiteralPath $item.FullName -Destination $target
+          }
+        }
+
+    - name: Generate neutral LabOps demo wallpaper
+      when: "'wallpaper' in selected"
+      ansible.windows.win_shell: |
+        Add-Type -AssemblyName System.Drawing
+        $bmp=New-Object Drawing.Bitmap 1920,1080
+        $g=[Drawing.Graphics]::FromImage($bmp); $g.Clear([Drawing.Color]::FromArgb(7,16,31))
+        $accent=New-Object Drawing.SolidBrush ([Drawing.Color]::FromArgb(0,168,224))
+        $white=New-Object Drawing.SolidBrush ([Drawing.Color]::White)
+        $g.FillRectangle($accent,0,0,1920,8)
+        $g.DrawString('LAB_OPS // AUTHORIZED LAB', (New-Object Drawing.Font 'Segoe UI',48,[Drawing.FontStyle]::Bold), $white, 120,390)
+        $g.DrawString($env:COMPUTERNAME, (New-Object Drawing.Font 'Segoe UI',28), $accent, 120,480)
+        $path='C:\Users\Public\labops-wallpaper.png'; $bmp.Save($path,[Drawing.Imaging.ImageFormat]::Png)
+        $g.Dispose(); $bmp.Dispose()
+        Set-ItemProperty 'HKCU:\Control Panel\Desktop' Wallpaper $path
+        Set-ItemProperty 'HKCU:\Control Panel\Desktop' WallpaperStyle '10'
+        rundll32.exe user32.dll,UpdatePerUserSystemParameters
+
+    - name: Install configured browser package
+      when: "'browser' in selected"
+      ansible.windows.win_shell: |
+        $dest="$env:TEMP\labops-browser-installer.exe"
+        Invoke-WebRequest -Uri '{{ lab_bench_browser_url }}' -OutFile $dest
+        if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne '{{ lab_bench_browser_sha256 }}') { throw 'browser artifact checksum mismatch' }
+        Start-Process $dest -ArgumentList '/silent /install' -Wait
+        Remove-Item $dest -Force
+
+    - name: Deploy configured security-test agent
+      when: "'agent' in selected"
+      ansible.windows.win_shell: |
+        $dest='C:\Users\Public\labops-security-test-agent.exe'
+        Invoke-WebRequest -Uri '{{ lab_bench_agent_url }}' -OutFile $dest
+        if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne '{{ lab_bench_agent_sha256 }}') { throw 'agent artifact checksum mismatch' }
+        $action=New-ScheduledTaskAction -Execute $dest -Argument '-server {{ lab_bench_agent_server }} -group red'
+        $trigger=New-ScheduledTaskTrigger -AtStartup
+        $principal=New-ScheduledTaskPrincipal -UserId SYSTEM -LogonType ServiceAccount -RunLevel Highest
+        Register-ScheduledTask -TaskName LabOpsSecurityTestAgent -Action $action -Trigger $trigger -Principal $principal -Force | Out-Null
+        Start-ScheduledTask -TaskName LabOpsSecurityTestAgent
+
+    - name: Install configured endpoint provider package
+      when: "'endpoint-provider' in selected"
+      ansible.windows.win_shell: |
+        $dest="$env:TEMP\labops-endpoint-installer.exe"
+        Invoke-WebRequest -Uri '{{ lab_bench_endpoint_url }}' -OutFile $dest
+        if ((Get-FileHash $dest -Algorithm SHA256).Hash.ToLower() -ne '{{ lab_bench_endpoint_sha256 }}') { throw 'endpoint artifact checksum mismatch' }
+        Start-Process $dest -ArgumentList '--quiet' -Wait
+        Remove-Item $dest -Force

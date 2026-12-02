@@ -1,0 +1,11 @@
+---
+# Signs in to one Linux guest over SSH, checks that sudo accepts the password, and changes nothing.
+# LabOps runs this when an administrator asks it to check a saved sign-in. It uses the raw module
+# so the guest needs no Python.
+- name: Check that the saved Linux sign-in is accepted
+  hosts: linux
+  gather_facts: false
+  tasks:
+    - name: Sign in and use sudo
+      ansible.builtin.raw: "true"
+      changed_when: false

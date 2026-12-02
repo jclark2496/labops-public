@@ -1,0 +1,2034 @@
+{
+  "description": "Data-driven firewall (SFOS/FortiGate/Palo Alto) and M365/Entra log variety for the container lane (HTTP Ingest / collector syslog). Includes a GenAI activity set (AI app visits, large API uploads, Entra OAuth sign-in/consent, Copilot/Purview events) plus broader MITRE coverage. Adding a realistic variant is a data edit here; api/container-log-variety.js renders each entry via the sim emitters. Benign simulation only.",
+  "entries": [
+    {
+      "id": "fw-port-scan",
+      "category": "firewall",
+      "vendor": "fortigate",
+      "kind": "port-scan",
+      "title": "Inbound TCP port scan (FortiGate IPS/anomaly)",
+      "sophosShouldShow": "A port-scan / reconnaissance detection from the firewall",
+      "build": {
+        "signatureId": "18433",
+        "name": "anomaly: tcp_port_scan",
+        "severity": 7,
+        "ext": [
+          [
+            "cat",
+            "ips"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "anomaly"
+          ],
+          [
+            "FTNTFGTeventtype",
+            "anomaly"
+          ],
+          [
+            "FTNTFGTlevel",
+            "alert"
+          ],
+          [
+            "act",
+            "detected"
+          ],
+          [
+            "src",
+            "185.220.101.44"
+          ],
+          [
+            "spt",
+            "51234"
+          ],
+          [
+            "dst",
+            "10.30.10.21"
+          ],
+          [
+            "dpt",
+            "0"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "FTNTFGTcrlevel",
+            "critical"
+          ],
+          [
+            "FTNTFGTattack",
+            "tcp_port_scan"
+          ],
+          [
+            "msg",
+            "anomaly: tcp_port_scan, 2000 > threshold 300"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "fw-c2-beacon-fgt",
+      "category": "firewall",
+      "vendor": "fortigate",
+      "kind": "c2-beacon",
+      "title": "C2 beacon to a known-bad domain, blocked (FortiGate web filter)",
+      "sophosShouldShow": "A blocked connection to a command-and-control / malicious domain",
+      "build": {
+        "webfilter": true,
+        "dhost": "sync-update-cdn.cc",
+        "path": "/gate.php?id=7f3a",
+        "act": "blocked",
+        "categoryId": 26,
+        "categoryName": "Malicious Websites",
+        "dst": "185.220.101.44",
+        "bytesOut": 212,
+        "msg": "URL belongs to a denied category in policy",
+        "signatureId": "13057",
+        "name": "utm:webfilter ftgd_blk blocked",
+        "severity": 6,
+        "crlevel": "critical"
+      }
+    },
+    {
+      "id": "fw-malware-download",
+      "category": "firewall",
+      "vendor": "fortigate",
+      "kind": "malware-download",
+      "title": "Blocked malware download at the gateway (FortiGate antivirus)",
+      "sophosShouldShow": "A gateway antivirus block of a malicious file download",
+      "build": {
+        "signatureId": "0211008192",
+        "name": "utm:virus blocked",
+        "severity": 8,
+        "ext": [
+          [
+            "cat",
+            "utm:virus"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "virus"
+          ],
+          [
+            "FTNTFGTeventtype",
+            "infected"
+          ],
+          [
+            "FTNTFGTlevel",
+            "warning"
+          ],
+          [
+            "act",
+            "blocked"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "185.220.101.44"
+          ],
+          [
+            "dhost",
+            "sync-update-cdn.cc"
+          ],
+          [
+            "request",
+            "/download/invoice.exe"
+          ],
+          [
+            "FTNTFGTfilename",
+            "invoice.exe"
+          ],
+          [
+            "FTNTFGTvirus",
+            "EICAR_TEST_FILE"
+          ],
+          [
+            "FTNTFGTanalyticscksum",
+            "275a021bbfb6489e54d471899f7db9d1663fc695ec2fe2a2c4538aabf651fd0f"
+          ],
+          [
+            "msg",
+            "File is infected."
+          ]
+        ]
+      }
+    },
+    {
+      "id": "fw-vpn-bruteforce",
+      "category": "firewall",
+      "vendor": "fortigate",
+      "kind": "vpn-bruteforce",
+      "title": "SSL-VPN brute force: repeated failed logins (FortiGate event)",
+      "sophosShouldShow": "A burst of failed VPN authentications from one source (brute force)",
+      "build": {
+        "signatureId": "0101039424",
+        "name": "event:vpn ssl-login-fail",
+        "severity": 5,
+        "repeat": 8,
+        "ext": [
+          [
+            "cat",
+            "event"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "vpn"
+          ],
+          [
+            "FTNTFGTeventtype",
+            "ssl-login-fail"
+          ],
+          [
+            "FTNTFGTlevel",
+            "alert"
+          ],
+          [
+            "action",
+            "ssl-login-fail"
+          ],
+          [
+            "src",
+            "185.220.101.44"
+          ],
+          [
+            "suser",
+            "admin"
+          ],
+          [
+            "FTNTFGTreason",
+            "sslvpn_login_authentication_failed"
+          ],
+          [
+            "msg",
+            "SSL VPN login fail"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "fw-data-exfil",
+      "category": "firewall",
+      "vendor": "fortigate",
+      "kind": "data-exfil",
+      "title": "Large outbound transfer / data exfiltration volume (FortiGate traffic)",
+      "sophosShouldShow": "An unusually large outbound data transfer (possible exfiltration)",
+      "build": {
+        "signatureId": "0000000013",
+        "name": "traffic:forward accept",
+        "severity": 3,
+        "ext": [
+          [
+            "cat",
+            "traffic"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "forward"
+          ],
+          [
+            "FTNTFGTlevel",
+            "notice"
+          ],
+          [
+            "act",
+            "accept"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "185.220.101.44"
+          ],
+          [
+            "dhost",
+            "mega-sync.example"
+          ],
+          [
+            "dpt",
+            "443"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "app",
+            "HTTPS"
+          ],
+          [
+            "out",
+            "5368709120"
+          ],
+          [
+            "in",
+            "84213"
+          ],
+          [
+            "duration",
+            "1830"
+          ],
+          [
+            "FTNTFGTdstcountry",
+            "Russian Federation"
+          ],
+          [
+            "msg",
+            "forward traffic accept, 5.0 GB sent"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "fw-c2-beacon-pan",
+      "category": "firewall",
+      "vendor": "paloalto",
+      "kind": "c2-beacon",
+      "title": "C2 beacon to a known-bad URL, denied (Palo Alto THREAT)",
+      "sophosShouldShow": "A denied command-and-control connection reported by Palo Alto",
+      "build": {
+        "url": "sync-update-cdn.cc/gate.php",
+        "urlCategory": "command-and-control",
+        "action": "deny",
+        "dst": "185.220.101.44",
+        "sequenceNo": "7345678901234560001",
+        "ruleUuid": "a1b2c3d4-e5f6-4071-8213-c2beacon0001"
+      }
+    },
+    {
+      "id": "m365-impossible-travel",
+      "category": "m365",
+      "vendor": "entra",
+      "kind": "impossible-travel",
+      "title": "Impossible-travel sign-in (Entra ID)",
+      "sophosShouldShow": "Two sign-ins from distant locations within minutes (impossible travel)",
+      "build": {
+        "signins": [
+          {
+            "result": "success",
+            "city": "Dallas",
+            "state": "Texas",
+            "country": "US",
+            "ip": "203.0.113.32",
+            "delayMin": 0
+          },
+          {
+            "result": "success",
+            "city": "Lagos",
+            "state": "Lagos",
+            "country": "NG",
+            "ip": "102.89.23.14",
+            "delayMin": 7
+          }
+        ]
+      }
+    },
+    {
+      "id": "m365-mfa-fatigue",
+      "category": "m365",
+      "vendor": "entra",
+      "kind": "mfa-fatigue",
+      "title": "MFA fatigue: repeated push prompts (Entra ID)",
+      "sophosShouldShow": "Many MFA challenges in quick succession (MFA fatigue / prompt bombing)",
+      "build": {
+        "repeat": 10,
+        "intervalMin": 1,
+        "result": "failure",
+        "resultType": "50074",
+        "failureReason": "User did not pass the MFA challenge.",
+        "authRequirement": "multiFactorAuthentication",
+        "city": "Dallas",
+        "state": "Texas",
+        "country": "US",
+        "ip": "203.0.113.32"
+      }
+    },
+    {
+      "id": "m365-forwarding-rule",
+      "category": "m365",
+      "vendor": "m365",
+      "kind": "mailbox-forwarding-rule",
+      "title": "Mailbox auto-forwarding rule to an external address (Exchange)",
+      "sophosShouldShow": "A new inbox rule forwarding mail to an external domain",
+      "build": {
+        "workload": "Exchange",
+        "operation": "New-InboxRule",
+        "ruleName": "Forward all",
+        "forwardTo": "exfil.collector@proton.me"
+      }
+    },
+    {
+      "id": "m365-oauth-consent",
+      "category": "m365",
+      "vendor": "m365",
+      "kind": "oauth-consent",
+      "title": "OAuth consent granted to a risky third-party app (Entra/AAD)",
+      "sophosShouldShow": "A user consent grant to a risky OAuth application",
+      "build": {
+        "workload": "AzureActiveDirectory",
+        "operation": "Consent to application.",
+        "appName": "PDF Reader Pro Sync",
+        "appId": "f0a1b2c3-d4e5-4678-9012-oauthrisky01",
+        "adminConsent": false,
+        "scopes": "Mail.ReadWrite Files.ReadWrite.All offline_access"
+      }
+    },
+    {
+      "id": "m365-mass-download",
+      "category": "m365",
+      "vendor": "m365",
+      "kind": "mass-sharepoint-download",
+      "title": "Mass file download from SharePoint (data staging)",
+      "sophosShouldShow": "A large number of SharePoint file downloads in a short window",
+      "build": {
+        "workload": "SharePoint",
+        "operation": "FileDownloaded",
+        "recordType": 6,
+        "repeat": 25,
+        "intervalMin": 0,
+        "site": "finance",
+        "file": "Q3-financials.xlsx"
+      }
+    },
+    {
+      "id": "genai-sfos-chatgpt",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "GenAI visit: ChatGPT (chatgpt.com) via Sophos Firewall",
+      "sophosShouldShow": "AI / Generative AI category activity for ChatGPT",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "chatgpt.com",
+        "path": "/",
+        "dst": "198.51.100.10",
+        "app": "ChatGPT",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      }
+    },
+    {
+      "id": "genai-sfos-upload-chatgpt",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-api-large-upload",
+      "title": "Large upload to ChatGPT API (api.openai.com)",
+      "sophosShouldShow": "Large outbound transfer to a GenAI API (ChatGPT) \u2014 possible sensitive data paste/upload",
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "confidence": "likely",
+      "build": {
+        "domain": "api.openai.com",
+        "path": "/v1/chat/completions",
+        "dst": "198.51.100.10",
+        "app": "ChatGPT API",
+        "category": "Generative AI",
+        "bytesOut": 4500000,
+        "bytesIn": 82000
+      }
+    },
+    {
+      "id": "genai-sfos-claude",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "GenAI visit: Claude (claude.ai) via Sophos Firewall",
+      "sophosShouldShow": "AI / Generative AI category activity for Claude",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "claude.ai",
+        "path": "/",
+        "dst": "198.51.100.11",
+        "app": "Claude",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      }
+    },
+    {
+      "id": "genai-sfos-upload-claude",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-api-large-upload",
+      "title": "Large upload to Claude API (api.anthropic.com)",
+      "sophosShouldShow": "Large outbound transfer to a GenAI API (Claude) \u2014 possible sensitive data paste/upload",
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "confidence": "likely",
+      "build": {
+        "domain": "api.anthropic.com",
+        "path": "/v1/chat/completions",
+        "dst": "198.51.100.11",
+        "app": "Claude API",
+        "category": "Generative AI",
+        "bytesOut": 4500000,
+        "bytesIn": 82000
+      }
+    },
+    {
+      "id": "genai-sfos-gemini",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "GenAI visit: Gemini (gemini.google.com) via Sophos Firewall",
+      "sophosShouldShow": "AI / Generative AI category activity for Gemini",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "gemini.google.com",
+        "path": "/",
+        "dst": "198.51.100.12",
+        "app": "Gemini",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      }
+    },
+    {
+      "id": "genai-sfos-upload-gemini",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-api-large-upload",
+      "title": "Large upload to Gemini API (generativelanguage.googleapis.com)",
+      "sophosShouldShow": "Large outbound transfer to a GenAI API (Gemini) \u2014 possible sensitive data paste/upload",
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "confidence": "likely",
+      "build": {
+        "domain": "generativelanguage.googleapis.com",
+        "path": "/v1/chat/completions",
+        "dst": "198.51.100.12",
+        "app": "Gemini API",
+        "category": "Generative AI",
+        "bytesOut": 4500000,
+        "bytesIn": 82000
+      }
+    },
+    {
+      "id": "genai-sfos-copilot",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "GenAI visit: Microsoft Copilot (copilot.microsoft.com) via Sophos Firewall",
+      "sophosShouldShow": "AI / Generative AI category activity for Microsoft Copilot",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "copilot.microsoft.com",
+        "path": "/",
+        "dst": "198.51.100.13",
+        "app": "Microsoft Copilot",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      }
+    },
+    {
+      "id": "genai-sfos-upload-copilot",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-api-large-upload",
+      "title": "Large upload to Microsoft Copilot API (api.cognitive.microsoft.com)",
+      "sophosShouldShow": "Large outbound transfer to a GenAI API (Microsoft Copilot) \u2014 possible sensitive data paste/upload",
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "confidence": "likely",
+      "build": {
+        "domain": "api.cognitive.microsoft.com",
+        "path": "/v1/chat/completions",
+        "dst": "198.51.100.13",
+        "app": "Microsoft Copilot API",
+        "category": "Generative AI",
+        "bytesOut": 4500000,
+        "bytesIn": 82000
+      }
+    },
+    {
+      "id": "genai-sfos-perplexity",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "GenAI visit: Perplexity (perplexity.ai) via Sophos Firewall",
+      "sophosShouldShow": "AI / Generative AI category activity for Perplexity",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "perplexity.ai",
+        "path": "/",
+        "dst": "198.51.100.14",
+        "app": "Perplexity",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      }
+    },
+    {
+      "id": "genai-sfos-upload-perplexity",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-api-large-upload",
+      "title": "Large upload to Perplexity API (api.perplexity.ai)",
+      "sophosShouldShow": "Large outbound transfer to a GenAI API (Perplexity) \u2014 possible sensitive data paste/upload",
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "confidence": "likely",
+      "build": {
+        "domain": "api.perplexity.ai",
+        "path": "/v1/chat/completions",
+        "dst": "198.51.100.14",
+        "app": "Perplexity API",
+        "category": "Generative AI",
+        "bytesOut": 4500000,
+        "bytesIn": 82000
+      }
+    },
+    {
+      "id": "genai-sfos-deepseek",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "GenAI visit: DeepSeek (chat.deepseek.com) via Sophos Firewall",
+      "sophosShouldShow": "AI / Generative AI category activity for DeepSeek",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "chat.deepseek.com",
+        "path": "/",
+        "dst": "198.51.100.15",
+        "app": "DeepSeek",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      }
+    },
+    {
+      "id": "genai-sfos-upload-deepseek",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-api-large-upload",
+      "title": "Large upload to DeepSeek API (api.deepseek.com)",
+      "sophosShouldShow": "Large outbound transfer to a GenAI API (DeepSeek) \u2014 possible sensitive data paste/upload",
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "confidence": "likely",
+      "build": {
+        "domain": "api.deepseek.com",
+        "path": "/v1/chat/completions",
+        "dst": "198.51.100.15",
+        "app": "DeepSeek API",
+        "category": "Generative AI",
+        "bytesOut": 4500000,
+        "bytesIn": 82000
+      }
+    },
+    {
+      "id": "genai-sfos-grok",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "GenAI visit: Grok (grok.x.ai) via Sophos Firewall",
+      "sophosShouldShow": "AI / Generative AI category activity for Grok",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "grok.x.ai",
+        "path": "/",
+        "dst": "198.51.100.16",
+        "app": "Grok",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      }
+    },
+    {
+      "id": "genai-sfos-upload-grok",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-api-large-upload",
+      "title": "Large upload to Grok API (api.x.ai)",
+      "sophosShouldShow": "Large outbound transfer to a GenAI API (Grok) \u2014 possible sensitive data paste/upload",
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "confidence": "likely",
+      "build": {
+        "domain": "api.x.ai",
+        "path": "/v1/chat/completions",
+        "dst": "198.51.100.16",
+        "app": "Grok API",
+        "category": "Generative AI",
+        "bytesOut": 4500000,
+        "bytesIn": 82000
+      }
+    },
+    {
+      "id": "genai-sfos-poe",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "GenAI visit: Poe (poe.com) via Sophos Firewall",
+      "sophosShouldShow": "AI / Generative AI category activity for Poe",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "poe.com",
+        "path": "/",
+        "dst": "198.51.100.17",
+        "app": "Poe",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      }
+    },
+    {
+      "id": "genai-sfos-upload-poe",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-api-large-upload",
+      "title": "Large upload to Poe API (api.poe.com)",
+      "sophosShouldShow": "Large outbound transfer to a GenAI API (Poe) \u2014 possible sensitive data paste/upload",
+      "mitre": [
+        "T1567",
+        "T1048"
+      ],
+      "confidence": "likely",
+      "build": {
+        "domain": "api.poe.com",
+        "path": "/v1/chat/completions",
+        "dst": "198.51.100.17",
+        "app": "Poe API",
+        "category": "Generative AI",
+        "bytesOut": 4500000,
+        "bytesIn": 82000
+      }
+    },
+    {
+      "id": "genai-fgt-chatgpt",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-webfilter",
+      "title": "GenAI web filter: ChatGPT allowed (FortiGate)",
+      "sophosShouldShow": "FortiGate webfilter Generative AI / IT category hit for ChatGPT",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "webfilter": true,
+        "dhost": "chatgpt.com",
+        "path": "/",
+        "act": "passthrough",
+        "categoryId": 52,
+        "categoryName": "Generative AI",
+        "dst": "198.51.100.10",
+        "bytesOut": 2400,
+        "msg": "URL belongs to a category in policy",
+        "signatureId": "13056",
+        "name": "utm:webfilter ftgd_allow passthrough",
+        "severity": 1,
+        "crlevel": "low"
+      }
+    },
+    {
+      "id": "genai-fgt-upload-chatgpt",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-large-upload",
+      "title": "Large HTTPS POST to ChatGPT API (FortiGate traffic)",
+      "sophosShouldShow": "Large outbound HTTPS volume toward api.openai.com",
+      "mitre": [
+        "T1567"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "0000000013",
+        "name": "traffic:forward accept",
+        "severity": 3,
+        "ext": [
+          [
+            "cat",
+            "traffic"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "forward"
+          ],
+          [
+            "FTNTFGTlevel",
+            "notice"
+          ],
+          [
+            "act",
+            "accept"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "198.51.100.10"
+          ],
+          [
+            "dhost",
+            "api.openai.com"
+          ],
+          [
+            "dpt",
+            "443"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "app",
+            "HTTPS"
+          ],
+          [
+            "out",
+            "5242880"
+          ],
+          [
+            "in",
+            "96000"
+          ],
+          [
+            "duration",
+            "42"
+          ],
+          [
+            "FTNTFGTdstcountry",
+            "United States"
+          ],
+          [
+            "msg",
+            "forward traffic accept, GenAI API upload to ChatGPT"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "genai-fgt-claude",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-webfilter",
+      "title": "GenAI web filter: Claude allowed (FortiGate)",
+      "sophosShouldShow": "FortiGate webfilter Generative AI / IT category hit for Claude",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "webfilter": true,
+        "dhost": "claude.ai",
+        "path": "/",
+        "act": "passthrough",
+        "categoryId": 52,
+        "categoryName": "Generative AI",
+        "dst": "198.51.100.11",
+        "bytesOut": 2400,
+        "msg": "URL belongs to a category in policy",
+        "signatureId": "13056",
+        "name": "utm:webfilter ftgd_allow passthrough",
+        "severity": 1,
+        "crlevel": "low"
+      }
+    },
+    {
+      "id": "genai-fgt-upload-claude",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-large-upload",
+      "title": "Large HTTPS POST to Claude API (FortiGate traffic)",
+      "sophosShouldShow": "Large outbound HTTPS volume toward api.anthropic.com",
+      "mitre": [
+        "T1567"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "0000000013",
+        "name": "traffic:forward accept",
+        "severity": 3,
+        "ext": [
+          [
+            "cat",
+            "traffic"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "forward"
+          ],
+          [
+            "FTNTFGTlevel",
+            "notice"
+          ],
+          [
+            "act",
+            "accept"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "198.51.100.11"
+          ],
+          [
+            "dhost",
+            "api.anthropic.com"
+          ],
+          [
+            "dpt",
+            "443"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "app",
+            "HTTPS"
+          ],
+          [
+            "out",
+            "5242880"
+          ],
+          [
+            "in",
+            "96000"
+          ],
+          [
+            "duration",
+            "42"
+          ],
+          [
+            "FTNTFGTdstcountry",
+            "United States"
+          ],
+          [
+            "msg",
+            "forward traffic accept, GenAI API upload to Claude"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "genai-fgt-gemini",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-webfilter",
+      "title": "GenAI web filter: Gemini allowed (FortiGate)",
+      "sophosShouldShow": "FortiGate webfilter Generative AI / IT category hit for Gemini",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "webfilter": true,
+        "dhost": "gemini.google.com",
+        "path": "/",
+        "act": "passthrough",
+        "categoryId": 52,
+        "categoryName": "Generative AI",
+        "dst": "198.51.100.12",
+        "bytesOut": 2400,
+        "msg": "URL belongs to a category in policy",
+        "signatureId": "13056",
+        "name": "utm:webfilter ftgd_allow passthrough",
+        "severity": 1,
+        "crlevel": "low"
+      }
+    },
+    {
+      "id": "genai-fgt-upload-gemini",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-large-upload",
+      "title": "Large HTTPS POST to Gemini API (FortiGate traffic)",
+      "sophosShouldShow": "Large outbound HTTPS volume toward generativelanguage.googleapis.com",
+      "mitre": [
+        "T1567"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "0000000013",
+        "name": "traffic:forward accept",
+        "severity": 3,
+        "ext": [
+          [
+            "cat",
+            "traffic"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "forward"
+          ],
+          [
+            "FTNTFGTlevel",
+            "notice"
+          ],
+          [
+            "act",
+            "accept"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "198.51.100.12"
+          ],
+          [
+            "dhost",
+            "generativelanguage.googleapis.com"
+          ],
+          [
+            "dpt",
+            "443"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "app",
+            "HTTPS"
+          ],
+          [
+            "out",
+            "5242880"
+          ],
+          [
+            "in",
+            "96000"
+          ],
+          [
+            "duration",
+            "42"
+          ],
+          [
+            "FTNTFGTdstcountry",
+            "United States"
+          ],
+          [
+            "msg",
+            "forward traffic accept, GenAI API upload to Gemini"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "genai-fgt-copilot",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-webfilter",
+      "title": "GenAI web filter: Microsoft Copilot allowed (FortiGate)",
+      "sophosShouldShow": "FortiGate webfilter Generative AI / IT category hit for Microsoft Copilot",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "webfilter": true,
+        "dhost": "copilot.microsoft.com",
+        "path": "/",
+        "act": "passthrough",
+        "categoryId": 52,
+        "categoryName": "Generative AI",
+        "dst": "198.51.100.13",
+        "bytesOut": 2400,
+        "msg": "URL belongs to a category in policy",
+        "signatureId": "13056",
+        "name": "utm:webfilter ftgd_allow passthrough",
+        "severity": 1,
+        "crlevel": "low"
+      }
+    },
+    {
+      "id": "genai-fgt-upload-copilot",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-large-upload",
+      "title": "Large HTTPS POST to Microsoft Copilot API (FortiGate traffic)",
+      "sophosShouldShow": "Large outbound HTTPS volume toward api.cognitive.microsoft.com",
+      "mitre": [
+        "T1567"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "0000000013",
+        "name": "traffic:forward accept",
+        "severity": 3,
+        "ext": [
+          [
+            "cat",
+            "traffic"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "forward"
+          ],
+          [
+            "FTNTFGTlevel",
+            "notice"
+          ],
+          [
+            "act",
+            "accept"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "198.51.100.13"
+          ],
+          [
+            "dhost",
+            "api.cognitive.microsoft.com"
+          ],
+          [
+            "dpt",
+            "443"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "app",
+            "HTTPS"
+          ],
+          [
+            "out",
+            "5242880"
+          ],
+          [
+            "in",
+            "96000"
+          ],
+          [
+            "duration",
+            "42"
+          ],
+          [
+            "FTNTFGTdstcountry",
+            "United States"
+          ],
+          [
+            "msg",
+            "forward traffic accept, GenAI API upload to Microsoft Copilot"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "genai-fgt-perplexity",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-webfilter",
+      "title": "GenAI web filter: Perplexity allowed (FortiGate)",
+      "sophosShouldShow": "FortiGate webfilter Generative AI / IT category hit for Perplexity",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "webfilter": true,
+        "dhost": "perplexity.ai",
+        "path": "/",
+        "act": "passthrough",
+        "categoryId": 52,
+        "categoryName": "Generative AI",
+        "dst": "198.51.100.14",
+        "bytesOut": 2400,
+        "msg": "URL belongs to a category in policy",
+        "signatureId": "13056",
+        "name": "utm:webfilter ftgd_allow passthrough",
+        "severity": 1,
+        "crlevel": "low"
+      }
+    },
+    {
+      "id": "genai-fgt-upload-perplexity",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-large-upload",
+      "title": "Large HTTPS POST to Perplexity API (FortiGate traffic)",
+      "sophosShouldShow": "Large outbound HTTPS volume toward api.perplexity.ai",
+      "mitre": [
+        "T1567"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "0000000013",
+        "name": "traffic:forward accept",
+        "severity": 3,
+        "ext": [
+          [
+            "cat",
+            "traffic"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "forward"
+          ],
+          [
+            "FTNTFGTlevel",
+            "notice"
+          ],
+          [
+            "act",
+            "accept"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "198.51.100.14"
+          ],
+          [
+            "dhost",
+            "api.perplexity.ai"
+          ],
+          [
+            "dpt",
+            "443"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "app",
+            "HTTPS"
+          ],
+          [
+            "out",
+            "5242880"
+          ],
+          [
+            "in",
+            "96000"
+          ],
+          [
+            "duration",
+            "42"
+          ],
+          [
+            "FTNTFGTdstcountry",
+            "United States"
+          ],
+          [
+            "msg",
+            "forward traffic accept, GenAI API upload to Perplexity"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "genai-fgt-deepseek",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-webfilter",
+      "title": "GenAI web filter: DeepSeek allowed (FortiGate)",
+      "sophosShouldShow": "FortiGate webfilter Generative AI / IT category hit for DeepSeek",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "webfilter": true,
+        "dhost": "chat.deepseek.com",
+        "path": "/",
+        "act": "passthrough",
+        "categoryId": 52,
+        "categoryName": "Generative AI",
+        "dst": "198.51.100.15",
+        "bytesOut": 2400,
+        "msg": "URL belongs to a category in policy",
+        "signatureId": "13056",
+        "name": "utm:webfilter ftgd_allow passthrough",
+        "severity": 1,
+        "crlevel": "low"
+      }
+    },
+    {
+      "id": "genai-fgt-upload-deepseek",
+      "category": "genai-logs",
+      "vendor": "fortigate",
+      "kind": "ai-large-upload",
+      "title": "Large HTTPS POST to DeepSeek API (FortiGate traffic)",
+      "sophosShouldShow": "Large outbound HTTPS volume toward api.deepseek.com",
+      "mitre": [
+        "T1567"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "0000000013",
+        "name": "traffic:forward accept",
+        "severity": 3,
+        "ext": [
+          [
+            "cat",
+            "traffic"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "forward"
+          ],
+          [
+            "FTNTFGTlevel",
+            "notice"
+          ],
+          [
+            "act",
+            "accept"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "198.51.100.15"
+          ],
+          [
+            "dhost",
+            "api.deepseek.com"
+          ],
+          [
+            "dpt",
+            "443"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "app",
+            "HTTPS"
+          ],
+          [
+            "out",
+            "5242880"
+          ],
+          [
+            "in",
+            "96000"
+          ],
+          [
+            "duration",
+            "42"
+          ],
+          [
+            "FTNTFGTdstcountry",
+            "United States"
+          ],
+          [
+            "msg",
+            "forward traffic accept, GenAI API upload to DeepSeek"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "genai-pan-chatgpt",
+      "category": "genai-logs",
+      "vendor": "paloalto",
+      "kind": "ai-url-filter",
+      "title": "GenAI URL filter: ChatGPT (Palo Alto)",
+      "sophosShouldShow": "Palo Alto URL filtering Generative-AI category for ChatGPT",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "url": "chatgpt.com/",
+        "urlCategory": "artificial-intelligence",
+        "action": "allow",
+        "dst": "198.51.100.10",
+        "sequenceNo": "834567890123459699",
+        "ruleUuid": "a1b2c3d4-e5f6-4071-8213-genaichat"
+      }
+    },
+    {
+      "id": "genai-pan-claude",
+      "category": "genai-logs",
+      "vendor": "paloalto",
+      "kind": "ai-url-filter",
+      "title": "GenAI URL filter: Claude (Palo Alto)",
+      "sophosShouldShow": "Palo Alto URL filtering Generative-AI category for Claude",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "url": "claude.ai/",
+        "urlCategory": "artificial-intelligence",
+        "action": "allow",
+        "dst": "198.51.100.11",
+        "sequenceNo": "834567890123455463",
+        "ruleUuid": "a1b2c3d4-e5f6-4071-8213-genaiclau"
+      }
+    },
+    {
+      "id": "genai-pan-gemini",
+      "category": "genai-logs",
+      "vendor": "paloalto",
+      "kind": "ai-url-filter",
+      "title": "GenAI URL filter: Gemini (Palo Alto)",
+      "sophosShouldShow": "Palo Alto URL filtering Generative-AI category for Gemini",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "url": "gemini.google.com/",
+        "urlCategory": "artificial-intelligence",
+        "action": "allow",
+        "dst": "198.51.100.12",
+        "sequenceNo": "834567890123455965",
+        "ruleUuid": "a1b2c3d4-e5f6-4071-8213-genaigemi"
+      }
+    },
+    {
+      "id": "genai-pan-copilot",
+      "category": "genai-logs",
+      "vendor": "paloalto",
+      "kind": "ai-url-filter",
+      "title": "GenAI URL filter: Microsoft Copilot (Palo Alto)",
+      "sophosShouldShow": "Palo Alto URL filtering Generative-AI category for Microsoft Copilot",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "url": "copilot.microsoft.com/",
+        "urlCategory": "artificial-intelligence",
+        "action": "allow",
+        "dst": "198.51.100.13",
+        "sequenceNo": "834567890123452144",
+        "ruleUuid": "a1b2c3d4-e5f6-4071-8213-genaicopi"
+      }
+    },
+    {
+      "id": "genai-entra-signin-chatgpt",
+      "category": "genai-logs",
+      "vendor": "entra",
+      "kind": "ai-oauth-signin",
+      "title": "Entra sign-in to ChatGPT (shadow-IT AI app)",
+      "sophosShouldShow": "Authentication to third-party GenAI app ChatGPT",
+      "mitre": [
+        "T1078",
+        "T1528"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "result": "success",
+        "appId": "openai-chatgpt-oauth-01",
+        "appName": "ChatGPT",
+        "city": "Dallas",
+        "state": "Texas",
+        "country": "US"
+      }
+    },
+    {
+      "id": "genai-m365-consent-chatgpt",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "ai-oauth-consent",
+      "title": "User consent to ChatGPT OAuth app",
+      "sophosShouldShow": "OAuth consent grant for GenAI application ChatGPT",
+      "mitre": [
+        "T1528",
+        "T1098"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "workload": "AzureActiveDirectory",
+        "operation": "Consent to application.",
+        "appName": "ChatGPT",
+        "appId": "openai-chatgpt-oauth-01",
+        "adminConsent": false,
+        "scopes": "openid profile email offline_access"
+      }
+    },
+    {
+      "id": "genai-entra-signin-claude",
+      "category": "genai-logs",
+      "vendor": "entra",
+      "kind": "ai-oauth-signin",
+      "title": "Entra sign-in to Claude by Anthropic (shadow-IT AI app)",
+      "sophosShouldShow": "Authentication to third-party GenAI app Claude by Anthropic",
+      "mitre": [
+        "T1078",
+        "T1528"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "result": "success",
+        "appId": "anthropic-claude-oauth-01",
+        "appName": "Claude by Anthropic",
+        "city": "Dallas",
+        "state": "Texas",
+        "country": "US"
+      }
+    },
+    {
+      "id": "genai-m365-consent-claude",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "ai-oauth-consent",
+      "title": "User consent to Claude by Anthropic OAuth app",
+      "sophosShouldShow": "OAuth consent grant for GenAI application Claude by Anthropic",
+      "mitre": [
+        "T1528",
+        "T1098"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "workload": "AzureActiveDirectory",
+        "operation": "Consent to application.",
+        "appName": "Claude by Anthropic",
+        "appId": "anthropic-claude-oauth-01",
+        "adminConsent": false,
+        "scopes": "openid profile email"
+      }
+    },
+    {
+      "id": "genai-entra-signin-gemini",
+      "category": "genai-logs",
+      "vendor": "entra",
+      "kind": "ai-oauth-signin",
+      "title": "Entra sign-in to Google Gemini (shadow-IT AI app)",
+      "sophosShouldShow": "Authentication to third-party GenAI app Google Gemini",
+      "mitre": [
+        "T1078",
+        "T1528"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "result": "success",
+        "appId": "google-gemini-oauth-01",
+        "appName": "Google Gemini",
+        "city": "Dallas",
+        "state": "Texas",
+        "country": "US"
+      }
+    },
+    {
+      "id": "genai-m365-consent-gemini",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "ai-oauth-consent",
+      "title": "User consent to Google Gemini OAuth app",
+      "sophosShouldShow": "OAuth consent grant for GenAI application Google Gemini",
+      "mitre": [
+        "T1528",
+        "T1098"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "workload": "AzureActiveDirectory",
+        "operation": "Consent to application.",
+        "appName": "Google Gemini",
+        "appId": "google-gemini-oauth-01",
+        "adminConsent": false,
+        "scopes": "openid email https://www.googleapis.com/auth/cloud-platform"
+      }
+    },
+    {
+      "id": "genai-entra-signin-copilot",
+      "category": "genai-logs",
+      "vendor": "entra",
+      "kind": "ai-oauth-signin",
+      "title": "Entra sign-in to Microsoft Copilot (shadow-IT AI app)",
+      "sophosShouldShow": "Authentication to third-party GenAI app Microsoft Copilot",
+      "mitre": [
+        "T1078",
+        "T1528"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "result": "success",
+        "appId": "ms-copilot-oauth-01",
+        "appName": "Microsoft Copilot",
+        "city": "Dallas",
+        "state": "Texas",
+        "country": "US"
+      }
+    },
+    {
+      "id": "genai-m365-consent-copilot",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "ai-oauth-consent",
+      "title": "User consent to Microsoft Copilot OAuth app",
+      "sophosShouldShow": "OAuth consent grant for GenAI application Microsoft Copilot",
+      "mitre": [
+        "T1528",
+        "T1098"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "workload": "AzureActiveDirectory",
+        "operation": "Consent to application.",
+        "appName": "Microsoft Copilot",
+        "appId": "ms-copilot-oauth-01",
+        "adminConsent": false,
+        "scopes": "User.Read Files.Read.All Chat.ReadWrite"
+      }
+    },
+    {
+      "id": "genai-entra-signin-perplexity",
+      "category": "genai-logs",
+      "vendor": "entra",
+      "kind": "ai-oauth-signin",
+      "title": "Entra sign-in to Perplexity AI (shadow-IT AI app)",
+      "sophosShouldShow": "Authentication to third-party GenAI app Perplexity AI",
+      "mitre": [
+        "T1078",
+        "T1528"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "result": "success",
+        "appId": "perplexity-oauth-01",
+        "appName": "Perplexity AI",
+        "city": "Dallas",
+        "state": "Texas",
+        "country": "US"
+      }
+    },
+    {
+      "id": "genai-m365-consent-perplexity",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "ai-oauth-consent",
+      "title": "User consent to Perplexity AI OAuth app",
+      "sophosShouldShow": "OAuth consent grant for GenAI application Perplexity AI",
+      "mitre": [
+        "T1528",
+        "T1098"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "workload": "AzureActiveDirectory",
+        "operation": "Consent to application.",
+        "appName": "Perplexity AI",
+        "appId": "perplexity-oauth-01",
+        "adminConsent": false,
+        "scopes": "openid profile email"
+      }
+    },
+    {
+      "id": "genai-m365-copilot-m365app",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "copilot-interaction",
+      "title": "Copilot interaction via Microsoft 365 Copilot",
+      "sophosShouldShow": "Microsoft Copilot / Purview AI interaction event (Microsoft 365 Copilot)",
+      "mitre": [
+        "T1082"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "workload": "Copilot",
+        "operation": "CopilotInteraction",
+        "recordType": 261,
+        "appHost": "M365App",
+        "repeat": 1
+      }
+    },
+    {
+      "id": "genai-m365-copilot-teams",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "copilot-interaction",
+      "title": "Copilot interaction via Copilot in Teams",
+      "sophosShouldShow": "Microsoft Copilot / Purview AI interaction event (Copilot in Teams)",
+      "mitre": [
+        "T1082"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "workload": "Copilot",
+        "operation": "CopilotInteraction",
+        "recordType": 261,
+        "appHost": "Teams",
+        "repeat": 1
+      }
+    },
+    {
+      "id": "genai-m365-copilot-word",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "copilot-interaction",
+      "title": "Copilot interaction via Copilot in Word",
+      "sophosShouldShow": "Microsoft Copilot / Purview AI interaction event (Copilot in Word)",
+      "mitre": [
+        "T1082"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "workload": "Copilot",
+        "operation": "CopilotInteraction",
+        "recordType": 261,
+        "appHost": "Word",
+        "repeat": 1
+      }
+    },
+    {
+      "id": "genai-m365-copilot-excel",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "copilot-interaction",
+      "title": "Copilot interaction via Copilot in Excel",
+      "sophosShouldShow": "Microsoft Copilot / Purview AI interaction event (Copilot in Excel)",
+      "mitre": [
+        "T1082"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "workload": "Copilot",
+        "operation": "CopilotInteraction",
+        "recordType": 261,
+        "appHost": "Excel",
+        "repeat": 1
+      }
+    },
+    {
+      "id": "genai-m365-purview-dlp",
+      "category": "genai-logs",
+      "vendor": "m365",
+      "kind": "purview-ai-dlp",
+      "title": "Purview DLP: sensitive content toward GenAI destination",
+      "sophosShouldShow": "A DLP / Purview alert for sensitive data shared with an AI tool",
+      "mitre": [
+        "T1567"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "workload": "SecurityComplianceCenter",
+        "operation": "DLPRuleMatch",
+        "recordType": 13,
+        "policy": "Block sensitive data to GenAI",
+        "ruleName": "Credit card to ChatGPT",
+        "file": "customer-cards.xlsx"
+      }
+    },
+    {
+      "id": "fw-dns-tunnel",
+      "category": "firewall",
+      "vendor": "fortigate",
+      "kind": "dns-tunnel",
+      "title": "Suspicious DNS query volume (possible DNS tunneling)",
+      "sophosShouldShow": "Unusual DNS query pattern / tunneling indicator from the firewall",
+      "mitre": [
+        "T1071.004"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "15005",
+        "name": "utm:dns ftgd_dns_query",
+        "severity": 5,
+        "repeat": 12,
+        "ext": [
+          [
+            "cat",
+            "utm:dns"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "dns"
+          ],
+          [
+            "FTNTFGTeventtype",
+            "dns-query"
+          ],
+          [
+            "FTNTFGTlevel",
+            "warning"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "8.8.8.8"
+          ],
+          [
+            "dpt",
+            "53"
+          ],
+          [
+            "proto",
+            "17"
+          ],
+          [
+            "msg",
+            "High rate of TXT queries to odd.labops-sim.example"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "fw-lateral-smb",
+      "category": "firewall",
+      "vendor": "fortigate",
+      "kind": "lateral-smb",
+      "title": "Internal SMB to unusual host (lateral movement)",
+      "sophosShouldShow": "East-west SMB connection flagged by the firewall",
+      "mitre": [
+        "T1021.002"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "0000000020",
+        "name": "traffic:forward accept",
+        "severity": 4,
+        "ext": [
+          [
+            "cat",
+            "traffic"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "forward"
+          ],
+          [
+            "FTNTFGTlevel",
+            "notice"
+          ],
+          [
+            "act",
+            "accept"
+          ],
+          [
+            "src",
+            "10.30.10.21"
+          ],
+          [
+            "dst",
+            "10.30.10.88"
+          ],
+          [
+            "dpt",
+            "445"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "app",
+            "SMB"
+          ],
+          [
+            "out",
+            "204800"
+          ],
+          [
+            "in",
+            "4096"
+          ],
+          [
+            "msg",
+            "internal SMB to non-file-server host"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "fw-rdp-bruteforce",
+      "category": "firewall",
+      "vendor": "fortigate",
+      "kind": "rdp-bruteforce",
+      "title": "Inbound RDP brute force blocked (FortiGate)",
+      "sophosShouldShow": "Repeated blocked RDP attempts from the internet",
+      "mitre": [
+        "T1110",
+        "T1021.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "signatureId": "18434",
+        "name": "anomaly: rdp_bruteforce",
+        "severity": 7,
+        "repeat": 6,
+        "ext": [
+          [
+            "cat",
+            "ips"
+          ],
+          [
+            "FTNTFGTsubtype",
+            "anomaly"
+          ],
+          [
+            "FTNTFGTeventtype",
+            "anomaly"
+          ],
+          [
+            "FTNTFGTlevel",
+            "alert"
+          ],
+          [
+            "act",
+            "dropped"
+          ],
+          [
+            "src",
+            "185.220.101.44"
+          ],
+          [
+            "dst",
+            "10.30.10.21"
+          ],
+          [
+            "dpt",
+            "3389"
+          ],
+          [
+            "proto",
+            "6"
+          ],
+          [
+            "FTNTFGTattack",
+            "rdp_bruteforce"
+          ],
+          [
+            "msg",
+            "anomaly: rdp_bruteforce"
+          ]
+        ]
+      }
+    },
+    {
+      "id": "fw-pan-malware-url",
+      "category": "firewall",
+      "vendor": "paloalto",
+      "kind": "malware-url",
+      "title": "Malware URL denied (Palo Alto THREAT)",
+      "sophosShouldShow": "Palo Alto threat log denying a malware URL",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "assumed",
+      "build": {
+        "url": "bad-cdn.example/payload.bin",
+        "urlCategory": "malware",
+        "action": "deny",
+        "dst": "185.220.101.50",
+        "sequenceNo": "7345678901234560099",
+        "ruleUuid": "a1b2c3d4-e5f6-4071-8213-malware0001"
+      }
+    },
+    {
+      "id": "m365-mailbox-login-fail",
+      "category": "m365",
+      "vendor": "entra",
+      "kind": "mailbox-bruteforce",
+      "title": "Burst of failed mailbox sign-ins (Entra)",
+      "sophosShouldShow": "Many failed authentications against a mailbox (password spray / brute force)",
+      "mitre": [
+        "T1110"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "repeat": 15,
+        "intervalMin": 0,
+        "result": "failure",
+        "resultType": "50126",
+        "failureReason": "Invalid username or password.",
+        "city": "Dallas",
+        "state": "Texas",
+        "country": "US",
+        "ip": "185.220.101.44"
+      }
+    },
+    {
+      "id": "m365-teams-external",
+      "category": "m365",
+      "vendor": "m365",
+      "kind": "teams-external",
+      "title": "Teams message to external participant",
+      "sophosShouldShow": "Microsoft Teams activity involving an external identity",
+      "mitre": [
+        "T1534"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "workload": "MicrosoftTeams",
+        "operation": "MemberAdded",
+        "recordType": 25
+      }
+    },
+    {
+      "id": "m365-onedrive-share-anon",
+      "category": "m365",
+      "vendor": "m365",
+      "kind": "anon-share",
+      "title": "Anonymous OneDrive sharing link created",
+      "sophosShouldShow": "Creation of an anonymous sharing link (possible data exposure)",
+      "mitre": [
+        "T1567",
+        "T1537"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "workload": "OneDrive",
+        "operation": "SharingSet",
+        "recordType": 14,
+        "file": "roadmap-confidential.docx",
+        "site": "engineering"
+      }
+    }
+  ]
+}

@@ -1,0 +1,13 @@
+services:
+  nginx:
+    cap_add:
+      # The master reads the installer's mode-0600 key, owned by the host user.
+      - DAC_OVERRIDE
+    volumes:
+      - ./nginx/conf/network-tls.conf:/etc/nginx/labops/listeners/network-tls.conf:ro
+      - type: bind
+        source: ./.labops/network/tls/served
+        target: /etc/labops-tls
+        read_only: true
+        bind:
+          create_host_path: false

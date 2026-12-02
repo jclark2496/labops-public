@@ -1,0 +1,51 @@
+---
+- name: Generalize one reviewed Windows image guest
+  hosts: windows
+  gather_facts: false
+  serial: 1
+  vars:
+    expected_ack: "GENERALIZE WINDOWS GUEST {{ inventory_hostname }}"
+    labops_ack: "{{ lookup('env', 'LABOPS_GUEST_ACK') }}"
+  pre_tasks:
+    - name: Require exact destructive acknowledgement
+      ansible.builtin.assert:
+        that:
+          - labops_ack == expected_ack
+        fail_msg: "Refusing destructive generalization; expected exact acknowledgement: {{ expected_ack }}"
+      no_log: true
+
+    - name: Require WinRM HTTPS inventory settings
+      ansible.builtin.assert:
+        that:
+          - ansible_connection == 'winrm'
+          - ansible_port | int == 5986
+          - ansible_winrm_scheme | default('https') == 'https'
+          - ansible_winrm_server_cert_validation | default('validate') == 'validate'
+        fail_msg: WinRM HTTPS on port 5986 with certificate validation is required.
+
+    - name: Verify the Windows Sysprep executable exists
+      ansible.windows.win_stat:
+        path: C:\Windows\System32\Sysprep\Sysprep.exe
+      register: sysprep
+
+    - name: Refuse when Sysprep is unavailable
+      ansible.builtin.assert:
+        that: sysprep.stat.exists
+        fail_msg: Sysprep is unavailable on this guest.
+
+  tasks:
+    - name: Start built-in Sysprep generalize, OOBE, and shutdown
+      ansible.windows.win_powershell:
+        script: |
+          $process = Start-Process `
+            -FilePath "$env:WINDIR\System32\Sysprep\Sysprep.exe" `
+            -ArgumentList '/generalize /oobe /shutdown /quiet' `
+            -PassThru
+          [pscustomobject]@{ ProcessId = $process.Id; State = 'started' }
+      async: 45
+      poll: 0
+      register: sysprep_launch
+
+    - name: Report launch boundary without guest output
+      ansible.builtin.debug:
+        msg: Sysprep launch was accepted; verify shutdown in the hypervisor before template conversion.

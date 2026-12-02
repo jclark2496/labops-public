@@ -1,0 +1,32 @@
+---
+# Installs Sophos Protection for Linux in one Linux guest.
+#
+# The installer link comes from the connected Sophos tenant at the moment of the job and carries a
+# registration token, so the task output is never logged. Sophos publishes no checksum or
+# signature for this script: its integrity rests on being downloaded over HTTPS from Sophos.
+#
+# For a VM that will become a template, the device is deregistered after the install, as Sophos
+# documents for Linux gold images, so each clone registers itself on first start.
+#
+# The installer finishing is not enrollment. LabOps checks Sophos for the device afterwards.
+- name: Install Sophos protection on one explicitly selected Linux lab target
+  hosts: linux
+  gather_facts: false
+  tasks:
+    - name: Download and run the Sophos installer
+      no_log: true
+      ansible.builtin.raw: |
+        set -eu
+        work=$(mktemp -d)
+        trap 'rm -rf "$work"' EXIT
+        if command -v curl >/dev/null 2>&1; then
+          curl -fsSL --proto '=https' --tlsv1.2 -o "$work/SophosSetup.sh" '{{ sophos_server_url }}'
+        else
+          wget -q --https-only -O "$work/SophosSetup.sh" '{{ sophos_server_url }}'
+        fi
+        head -c 2 "$work/SophosSetup.sh" | grep -q '#!'
+        chmod 700 "$work/SophosSetup.sh"
+        "$work/SophosSetup.sh" --group='{{ sophos_group }}'
+        if [ '{{ sophos_gold_image | bool | lower }}' = 'true' ]; then
+          /opt/sophos-spl/base/bin/registerCentral --deregister
+        fi

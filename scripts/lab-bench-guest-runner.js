@@ -1,0 +1,251 @@
+#!/usr/bin/env node
+"use strict";
+const fs = require("fs"), http = require("http"), https = require("https"), net = require("net"), tls = require("tls"), crypto = require("crypto"), { spawn } = require("child_process"), path = require("path");
+const os = require("os");
+const ROOT = path.resolve(__dirname, "..");
+// Detection Pack (run-detections / software-labops-detect) share the server's strict parameter validator
+// and the pack manifest's scenario allowlist, so the runner and the API agree on what may run.
+// The catalog module lives beside the API (repo: ../api/) but is also copied next to this runner in the
+// container image (/scripts/detect-pack-catalog.js), so try the local copy first and fall back to the repo path.
+let detectShared; try { detectShared = require("./detect-pack-catalog.js"); } catch (e) { detectShared = require("../api/detect-pack-catalog.js"); }
+const { validateDetectRun, loadManifest, chainIds } = detectShared;
+const DETECT_JOBS = new Set(["run-detections", "software-labops-detect"]);
+function detectScenarioIds() { try { return loadManifest().scenarios.map(s => s.id); } catch { return []; } }
+function detectChainIds() { try { return chainIds ? chainIds() : []; } catch { return []; } }
+const HOST_KEY = /^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|ssh-rsa) ([A-Za-z0-9+/]{40,1200}={0,2})$/;
+const OPTIONS = new Set(["agent", "wallpaper", "endpoint-provider", "rdp", "firewall", "defender", "windows-update", "lsass", "credential-guard", "smb-signing", "uac", "autologin", "sleep", "clean-desktop", "browser", "signed-in", "signed-in-restore", "no-auto-reboot", "browser-quiet"]);
+function emit(phase, status) { process.stdout.write(`${JSON.stringify({ phase, status })}\n`); }
+function readInput() {
+  const value = JSON.parse(fs.readFileSync(0, "utf8"));
+  if (!value || !Number.isInteger(value.vmid) || !/^\d{1,3}(?:\.\d{1,3}){3}$/.test(value.address || "")) throw new Error("invalid bounded guest job");
+  if (value.port !== undefined && (!Number.isInteger(value.port) || value.port < 1 || value.port > 65535)) throw new Error("invalid bounded guest job");
+  // Reading a Linux guest's SSH host key needs no sign-in and sends none.
+  if (value.jobType === "ssh-host-key") return { jobType: "ssh-host-key", vmid: value.vmid, address: value.address, port: value.port, fixtureUrl: value.fixtureUrl };
+  if (![undefined, "windows", "linux"].includes(value.os)) throw new Error("invalid bounded guest job");
+  if (value.os === "linux" && !["sign-in-check", "sophos-install"].includes(value.jobType)) throw new Error("this job is not available for Linux guests");
+  if (!Array.isArray(value.options) || value.options.length > OPTIONS.size || new Set(value.options).size !== value.options.length || value.options.some(item => !OPTIONS.has(item))) throw new Error("invalid Lab Bench option set");
+  if (!["lab-bench-configure", "template-preparation", "sign-in-check", "sophos-install", "run-detections", "software-labops-detect"].includes(value.jobType || "lab-bench-configure")) throw new Error("invalid bounded guest job type");
+  if (value.jobType === "sophos-install") {
+    // The installer links carry a registration token. They go to the guest and nowhere else.
+    const link = (text) => text === "" || (typeof text === "string" && text.length <= 2048 && /^https:\/\/[^\s'"`$]+$/.test(text)) || (process.env.NODE_ENV === "test" && /^http:\/\/127\.0\.0\.1:\d+\/[^\s'"`$]*$/.test(text));
+    const s = value.sophos;
+    if (value.os === "linux" && !s?.serverUrl) throw new Error("invalid Sophos install job");
+    if (value.options.length || !s || !link(s.computerUrl) || !link(s.serverUrl) || !(s.computerUrl || s.serverUrl) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(s.group || "") || typeof s.goldImage !== "boolean")
+      throw new Error("invalid Sophos install job");
+  }
+  if (DETECT_JOBS.has(value.jobType)) {
+    // Detection Pack jobs are Windows-only, carry no Lab Bench options, and (for run-detections) are
+    // validated by the same allowlist-driven checker the API uses. software-labops-detect only installs.
+    if (value.os === "linux") throw new Error("this job is not available for Linux guests");
+    if (value.options.length) throw new Error("a Detection Pack job takes no Lab Bench options");
+    if (value.jobType === "run-detections") value.detect = validateDetectRun(value.detect, detectScenarioIds(), detectChainIds());
+  }
+  if (value.jobType === "sign-in-check" && value.options.length) throw new Error("a sign-in check makes no changes");
+  const trust = value.trust;
+  if (!trust || !(trust.mode === "ca" && typeof trust.ca === "string" && trust.ca.includes("BEGIN CERTIFICATE") && typeof trust.caFile === "string" && trust.caFile) &&
+      !(trust.mode === "pin" && /^[0-9a-f]{64}$/.test(trust.sha256 || "")) &&
+      !(trust.mode === "ssh" && HOST_KEY.test(trust.hostKey || ""))) throw new Error("TLS trust is not configured");
+  // A Linux guest is trusted by its confirmed SSH host key and nothing else; a Windows guest never is.
+  if ((value.os === "linux") !== (trust.mode === "ssh")) throw new Error("TLS trust is not configured");
+  if ((value.jobType || "lab-bench-configure") === "lab-bench-configure" && !value.options.length) throw new Error("invalid Lab Bench option set");
+  if (!value.credential || typeof value.credential.username !== "string" || typeof value.credential.password !== "string") throw new Error("credential provider record is incomplete");
+  if (value.credential.transport !== "ntlm") throw new Error("this workflow requires an explicitly provisioned NTLM WinRM credential");
+  return value;
+}
+/* For a guest whose certificate an administrator confirmed by fingerprint: a listener on loopback
+   that forwards each connection to the guest over TLS, and only after the certificate the guest
+   presents matches the confirmed SHA-256. Chain and name checks cannot apply to a self-signed
+   certificate reached by address, so the exact certificate is what is verified, on every
+   connection. Nothing is forwarded when it differs. */
+function pinnedTunnel(host, port, sha256) {
+  const expected = Buffer.from(sha256, "hex");
+  const server = net.createServer((local) => {
+    local.pause();
+    const remote = tls.connect({ host, port, rejectUnauthorized: false });
+    const drop = () => { local.destroy(); remote.destroy(); };
+    local.on("error", drop); remote.on("error", drop);
+    remote.setTimeout(30000, drop);
+    remote.once("secureConnect", () => {
+      const raw = remote.getPeerCertificate()?.raw;
+      const presented = raw ? crypto.createHash("sha256").update(raw).digest() : Buffer.alloc(0);
+      if (presented.length !== expected.length || !crypto.timingSafeEqual(presented, expected)) { server.mismatch = true; return drop(); }
+      remote.setTimeout(0);
+      local.pipe(remote); remote.pipe(local); local.resume();
+    });
+  });
+  return new Promise((resolve, reject) => { server.once("error", reject); server.listen(0, "127.0.0.1", () => resolve(server)); });
+}
+/* ---------- Linux guests over SSH ----------
+   The host key an administrator confirmed is written to a private known_hosts file for the one
+   connection, with strict checking on. SSH refuses a guest that presents any other key. */
+function reach(host, port) {
+  return new Promise((resolve) => {
+    const socket = net.connect({ host, port });
+    const done = (value) => { socket.destroy(); resolve(value); };
+    socket.setTimeout(6000, () => done("timeout"));
+    socket.once("connect", () => done("open"));
+    socket.once("error", (error) => done(error.code === "ECONNREFUSED" ? "refused" : ["EHOSTUNREACH", "ENETUNREACH"].includes(error.code) ? "unreachable" : "failed"));
+  });
+}
+/* Test mode only: the loopback fixture has no SSH server, so its TLS certificate stands in for a
+   host key. The digest of that certificate is used as the key material, which lets the same
+   confirm-then-verify path run end to end. */
+function fixtureHostKey(input) {
+  return new Promise((resolve) => {
+    const target = new URL(input.fixtureUrl);
+    if (process.env.NODE_ENV !== "test" || !["127.0.0.1", "::1", "localhost"].includes(target.hostname)) return resolve(null);
+    const socket = tls.connect({ host: target.hostname, port: Number(target.port), rejectUnauthorized: false });
+    socket.setTimeout(6000, () => { socket.destroy(); resolve(null); });
+    socket.once("error", () => resolve(null));
+    socket.once("secureConnect", () => { const raw = socket.getPeerCertificate()?.raw; socket.destroy(); resolve(raw ? `ssh-ed25519 ${crypto.createHash("sha256").update(raw).digest("base64")}` : null); });
+  });
+}
+async function hostKey(input) {
+  if (input.fixtureUrl) { const key = await fixtureHostKey(input); return key ? { status: "found", key } : { status: "refused" }; }
+  const port = input.port || 22, state = await reach(input.address, port);
+  if (state !== "open") return { status: state };
+  return new Promise((resolve) => {
+    const child = spawn("ssh-keyscan", ["-T", "8", "-p", String(port), "-t", "ed25519,ecdsa,rsa", input.address], { stdio: ["ignore", "pipe", "ignore"] });
+    let output = "";
+    child.stdout.on("data", (chunk) => { if (output.length < 16384) output += chunk.toString("utf8"); });
+    child.once("error", () => resolve({ status: "failed" }));
+    child.once("close", () => {
+      const keys = output.split("\n").map((line) => line.trim().split(/\s+/).slice(1).join(" ")).filter((line) => HOST_KEY.test(line));
+      const key = ["ssh-ed25519", "ecdsa-sha2", "ssh-rsa"].map((type) => keys.find((line) => line.startsWith(type))).find(Boolean);
+      resolve(key ? { status: "found", key } : { status: "not-ssh" });
+    });
+  });
+}
+function knownHosts(input) {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), "labops-ssh-")), file = path.join(directory, "known_hosts"), port = input.port || 22;
+  fs.writeFileSync(file, `${port === 22 ? input.address : `[${input.address}]:${port}`} ${input.trust.hostKey}\n`, { mode: 0o600 });
+  return { file, remove: () => fs.rmSync(directory, { recursive: true, force: true }) };
+}
+function linuxInventory(input, hosts) {
+  return JSON.stringify({ linux: { hosts: { "labops-target": {
+    ansible_connection: "ssh", ansible_host: input.address, ansible_port: input.port || 22,
+    ansible_user: input.credential.username, ansible_password: input.credential.password,
+    ansible_become: true, ansible_become_method: "sudo", ansible_become_password: input.credential.password,
+    ansible_ssh_common_args: `-o UserKnownHostsFile=${hosts.file} -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=${input.trust.hostKey.split(" ")[0]} -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o ConnectTimeout=15`,
+    sophos_server_url: input.sophos?.serverUrl || "", sophos_group: input.sophos?.group || "", sophos_gold_image: input.sophos?.goldImage === true,
+  } } } });
+}
+function fixture(input, tunnel) {
+  return new Promise((resolve, reject) => {
+    const target = new URL(input.fixtureUrl);
+    if (process.env.NODE_ENV !== "test" || target.protocol !== "https:" || !["127.0.0.1", "::1", "localhost"].includes(target.hostname)) throw new Error("the HTTPS fixture is restricted to loopback test mode");
+    const body = JSON.stringify({ outcome: input.jobType || "lab-bench-configure", options: input.options, profile: input.profile, vmid: input.vmid, ...(input.os === "linux" ? { os: "linux" } : {}),
+      ...(input.jobType === "sophos-install" ? { group: input.sophos.group, goldImage: input.sophos.goldImage, installers: [input.sophos.computerUrl, input.sophos.serverUrl].filter(Boolean).length } : {}) });
+    const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: `Basic ${Buffer.from(`${input.credential.username}:${input.credential.password}`).toString("base64")}` };
+    const done = (res) => { let raw = ""; res.on("data", c => { if (raw.length < 65536) raw += c; }); res.on("end", () => res.statusCode === 200 ? resolve() : reject(Object.assign(new Error(`fixture returned ${res.statusCode}`), { rejected: res.statusCode === 401 }))); };
+    const req = tunnel
+      ? http.request({ host: "127.0.0.1", port: tunnel.address().port, path: target.pathname, method: "POST", headers }, done)
+      : https.request(target, { method: "POST", rejectUnauthorized: true, ca: input.trust.ca, headers }, done);
+    req.setTimeout(10000, () => req.destroy(new Error("fixture timeout"))); req.on("error", reject); req.end(body);
+  });
+}
+function inventoryFor(input, tunnel) {
+  // Through the tunnel the TLS session to the guest is already established and its certificate
+  // already matched, so Ansible speaks plain HTTP to loopback and adds no message-level layer.
+  const transport = tunnel
+    ? { ansible_host: "127.0.0.1", ansible_port: tunnel.address().port, ansible_winrm_scheme: "http", ansible_winrm_message_encryption: "never" }
+    : { ansible_host: input.address, ansible_port: input.port || 5986, ansible_winrm_scheme: "https", ansible_winrm_server_cert_validation: "validate", ansible_winrm_ca_trust_path: input.trust.caFile };
+  return JSON.stringify({ windows: { hosts: { "labops-target": {
+    ...transport, ansible_connection: "winrm", ansible_winrm_transport: input.credential.transport,
+    ansible_user: input.credential.domain ? `${input.credential.domain}\\${input.credential.username}` : input.credential.username,
+    ansible_password: input.credential.password, lab_bench_options: input.options,
+    lab_bench_agent_url: input.providers.agent?.artifactUrl || "", lab_bench_agent_sha256: input.providers.agent?.sha256 || "", lab_bench_agent_server: input.providers.agent?.serverUrl || "",
+    lab_bench_endpoint_url: input.providers.endpoint?.artifactUrl || "", lab_bench_endpoint_sha256: input.providers.endpoint?.sha256 || "",
+    lab_bench_browser_url: input.providers.browser?.artifactUrl || "", lab_bench_browser_sha256: input.providers.browser?.sha256 || "",
+    sophos_computer_url: input.sophos?.computerUrl || "", sophos_server_url: input.sophos?.serverUrl || "", sophos_group: input.sophos?.group || "", sophos_gold_image: input.sophos?.goldImage === true,
+    run_verb: input.detect?.verb || "list", run_scenario: input.detect?.scenarioId || "all", run_id: input.detect?.runId || "", run_chain: input.detect?.chainId || "", run_step: input.detect?.step || 0, run_from_step: input.detect?.fromStep || 0,
+    run_test_lab_ack: input.detect?.testLabAck === true, run_cleanup_all: input.detect?.all === true,
+  } } } });
+}
+function ansibleWorkdir() {
+  const dir = process.env.ANSIBLE_HOME || path.join(os.tmpdir(), "labops-ansible");
+  try { fs.mkdirSync(dir, { recursive: true, mode: 0o700 }); fs.accessSync(dir, fs.constants.W_OK); } catch { throw Object.assign(new Error("controller-init"), { diagnostic: "controller-init" }); }
+  return dir;
+}
+function playbook(input, tunnel, filename, acknowledgement, capture) {
+  const ansibleHome = ansibleWorkdir();
+  // The inventory carries the guest credential. Node's stdio "pipe" is a UNIX socket, and Linux cannot
+  // open() a socket through /dev/fd/N, so the old `--inventory /dev/fd/3` gave Ansible an EMPTY inventory
+  // ("no hosts matched", exit 0) and crashed this process with an unhandled ECONNRESET. Use a private
+  // 0600 file in a 0700 directory on the RAM-backed temp mount instead, and remove it as soon as the
+  // playbook ends.
+  const invDir = fs.mkdtempSync(path.join(os.tmpdir(), "labops-inv-"));
+  const invFile = path.join(invDir, "inventory.json");
+  try { fs.writeFileSync(invFile, input.os === "linux" ? linuxInventory(input, input.hosts) : inventoryFor(input, tunnel), { mode: 0o600, flag: "wx" }); }
+  catch (error) { try { fs.rmSync(invDir, { recursive: true, force: true }); } catch {} throw error; }
+  const dropInventory = () => { try { fs.rmSync(invDir, { recursive: true, force: true }); } catch {} };
+  return new Promise((resolve, reject) => {
+    const child = spawn("ansible-playbook", ["--inventory", invFile, "--limit", "labops-target", path.join(ROOT, "proxmox/ansible", filename)], {
+      stdio: ["ignore", capture ? "pipe" : "ignore", "ignore"], env: { ...process.env, ...(acknowledgement ? { LABOPS_GUEST_ACK: acknowledgement } : {}), ANSIBLE_DISPLAY_ARGS_TO_STDOUT: "false", ANSIBLE_LOG_PATH: "/dev/null",
+        // The API image runs with a read-only root and HOME=/home/node, so Ansible's default ~/.ansible
+        // cannot be created and ansible-playbook dies in under a second ("Read-only file system").
+        // Keep its working files in the writable temp mount instead.
+        ANSIBLE_HOME: ansibleHome, HOME: process.env.HOME || ansibleHome, ...(capture ? {} : { ANSIBLE_NO_LOG: "true" }) },
+    });
+    let output = "";
+    if (capture) child.stdout.on("data", chunk => { if (output.length < 65536) output += chunk.toString("utf8"); });
+    child.once("error", error => { dropInventory(); reject(error); });
+    child.once("close", code => { dropInventory(); code === 0 ? resolve(output) : reject(Object.assign(new Error("allowlisted WinRM workflow failed"), { output })); });
+  });
+}
+async function ansible(input, tunnel) {
+  if (input.jobType === "software-labops-detect") return playbook(input, tunnel, "software-labops-detect-windows.yml");
+  // Detection runs capture the playbook output so the pack's own result (carried in one debug line that holds
+  // no secrets; the pack task itself is no_log) can be reported back, and a failure can be classified.
+  if (input.jobType === "run-detections") return playbook(input, tunnel, "run-detections-windows.yml", undefined, true);
+  if (input.jobType === "sophos-install") return playbook(input, tunnel, input.os === "linux" ? "sophos-install-linux.yml" : "sophos-install-windows.yml");
+  if (input.options.length) await playbook(input, tunnel, "lab-bench-configure.yml");
+  if (input.jobType === "template-preparation") await playbook(input, tunnel, "generalize-windows.yml", "GENERALIZE WINDOWS GUEST labops-target");
+}
+/* Signs in and does nothing else. The playbook's output is read here only to tell a rejected
+   sign-in from a guest that could not be reached; it is never passed on. */
+async function signInCheck(input, tunnel) {
+  try {
+    if (input.fixtureUrl) await fixture(input, tunnel); else await playbook(input, tunnel, input.os === "linux" ? "guest-sign-in-check-linux.yml" : "guest-sign-in-check.yml", null, true);
+    return "accepted";
+  } catch (error) {
+    if (tunnel?.mismatch) return "unreachable";
+    if (error.rejected || /credentials were rejected|401|Unauthorized|access is denied|Permission denied|Invalid\/incorrect password|Incorrect sudo password|Missing sudo password|not in the sudoers/i.test(error.output || "")) return "rejected";
+    if (/timed out|Connection refused|unreachable|Max retries|ConnectTimeout|Connection reset|RemoteDisconnected/i.test(error.output || "") || !error.output) return "unreachable";
+    return "unknown";
+  }
+}
+(async () => {
+  let tunnel = null, cleanup = () => {};
+  try {
+    const input = readInput();
+    if (input.jobType === "ssh-host-key") { process.stdout.write(`${JSON.stringify({ phase: "host-key", ...(await hostKey(input)) })}\n`); return; }
+    emit("preflight", "started");
+    const target = input.fixtureUrl ? new URL(input.fixtureUrl) : null;
+    if (input.trust.mode === "pin") tunnel = await pinnedTunnel(target ? target.hostname : input.address, target ? Number(target.port) : (input.port || 5986), input.trust.sha256);
+    // In test mode the fixture's certificate digest is the stand-in host key, so it is checked the same way.
+    if (input.trust.mode === "ssh" && target) tunnel = await pinnedTunnel(target.hostname, Number(target.port), Buffer.from(input.trust.hostKey.split(" ")[1], "base64").toString("hex"));
+    if (input.trust.mode === "ssh" && !target) { input.hosts = knownHosts(input); cleanup = input.hosts.remove; }
+    emit("preflight", "complete");
+    if (input.jobType === "sign-in-check") { emit("sign-in", await signInCheck(input, tunnel)); return; }
+    emit("preparing", "started");
+    if (input.fixtureUrl) await fixture(input, tunnel); else await ansible(input, tunnel);
+    emit("preparing", "complete");
+    if (input.jobType === "template-preparation") emit("verifying", input.fixtureUrl ? "fixture-accepted" : "ansible-exit-zero-guest-shutdown-unverified");
+    emit("runner-complete", input.fixtureUrl ? "fixture-accepted" : "ansible-exit-zero");
+  } catch (error) {
+    // A fixed, secret-free reason the API already knows how to report (exit code must match its table).
+    const out = String((error && error.output) || "");
+    const pack = /Detection Pack status=([a-z-]+)/i.exec(out);
+    const diagnostic = error && error.diagnostic === "controller-init" ? "controller-init"
+      : pack ? "guest-script"
+      : /credentials were rejected|401|Unauthorized|Invalid\/incorrect password|Incorrect password/i.test(out) ? "guest-auth"
+      : /UNREACHABLE|timed out|Connection refused|ConnectTimeout|Max retries|Connection reset/i.test(out) ? "guest-transport"
+      : /FAILED!|fatal:/i.test(out) ? "guest-script" : null;
+    const codes = { "controller-init": 10, "guest-auth": 13, "guest-transport": 12, "guest-script": 27 };
+    if (diagnostic) { process.stdout.write(`${JSON.stringify({ phase: "failed", status: "unverified", diagnostic })}\n`); process.exitCode = codes[diagnostic]; }
+    else { emit("failed", "failed"); process.exitCode = 1; }
+  }
+  // Connections kept alive through the tunnel would hold the process open after the work is done.
+  finally { try { cleanup(); } catch {} if (tunnel) { tunnel.close(); process.exit(process.exitCode || 0); } }
+})();

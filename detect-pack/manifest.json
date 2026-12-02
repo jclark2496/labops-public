@@ -1,0 +1,479 @@
+{
+  "schemaVersion": 1,
+  "packName": "LabOpsDetect",
+  "packVersion": "0.6.1",
+  "chainsDir": "LabOpsDetect/chains",
+  "description": "Portable, self-contained Windows endpoint/AI detection pack. Benign test artifacts only (EICAR string, Microsoft AMSI test string, inert LOLBin flag patterns, Sophos test URLs). Single source of truth for both the PowerShell package and the LabOps UI catalog.",
+  "lanes": {
+    "endpoint": "A real, safe action the interactive user runs on the Windows host -> Sophos Endpoint detection.",
+    "ai": "A real AI-app visit from the host through the real firewall -> Sophos AI Defense activity/detection."
+  },
+  "scenarios": [
+    {
+      "id": "web-filter-block",
+      "file": "scenarios/web-filter-block.ps1",
+      "title": "Endpoint web control block (phishing-and-fraud test URL)",
+      "lane": "endpoint",
+      "phase": "A",
+      "mechanism": "browser",
+      "requiresInteractive": true,
+      "cleanup": false,
+      "confidence": "proven",
+      "needs": "Host online with Sophos Endpoint web control on (default).",
+      "expect": {
+        "detection": "Mal/HTMLGen-A: URL activity blocked",
+        "central": "Event::Endpoint::WebFilteringBlocked",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 30
+      },
+      "allowlist": {
+        "urls": [
+          "https://www.sophostest.com/web/phishing-and-fraud/index.html"
+        ],
+        "commands": []
+      },
+      "category": "web-url"
+    },
+    {
+      "id": "eicar-av",
+      "file": "scenarios/eicar-av.ps1",
+      "title": "Endpoint on-access antivirus: EICAR test file",
+      "lane": "endpoint",
+      "phase": "A",
+      "mechanism": "onaccess-av",
+      "requiresInteractive": false,
+      "cleanup": true,
+      "confidence": "proven",
+      "needs": "Host with Sophos Endpoint on-access scanning on (default).",
+      "expect": {
+        "detection": "EICAR-AV-Test / malware detected and cleaned",
+        "central": "Event::Endpoint::Threat::Detected",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 30
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "eicar-write"
+        ]
+      },
+      "category": "malware-av"
+    },
+    {
+      "id": "amsi",
+      "file": "scenarios/amsi.ps1",
+      "title": "AMSI script-scanning detection (EICAR via the script engine)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "amsi",
+      "requiresInteractive": true,
+      "cleanup": false,
+      "confidence": "likely",
+      "needs": "Host with Sophos Endpoint AMSI integration on (provider SophosAmsiProvider.dll registered).",
+      "expect": {
+        "detection": "EICAR evaluated in memory / malware detected",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 30,
+        "note": "Sophos does NOT flag Microsoft's 'AMSI Test Sample' string, so this evaluates the EICAR signature through the script engine, which Sophos's content scanner recognises."
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "amsi-eval"
+        ]
+      },
+      "category": "malware-av"
+    },
+    {
+      "id": "ps-hidden-encoded",
+      "file": "scenarios/ps-hidden-encoded.ps1",
+      "title": "Suspicious PowerShell: hidden encoded command (LOLBin)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "powershell-lolbin",
+      "requiresInteractive": false,
+      "cleanup": false,
+      "confidence": "likely",
+      "needs": "Sophos behavioural / Taegis watchlist coverage.",
+      "expect": {
+        "detection": "PowerShell Hidden Encoded Command",
+        "sensor": "ENDPOINT_SOPHOS",
+        "watchlist": "Taegis Watchlist",
+        "slaMin": 45
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "ps-encoded-benign"
+        ]
+      },
+      "category": "scripting"
+    },
+    {
+      "id": "ps-streamreader",
+      "file": "scenarios/ps-streamreader.ps1",
+      "title": "Suspicious PowerShell: remote StreamReader download pattern",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "powershell-lolbin",
+      "requiresInteractive": false,
+      "cleanup": false,
+      "confidence": "likely",
+      "needs": "Taegis watchlist coverage. Uses a Sophos test URL, not a live payload.",
+      "expect": {
+        "detection": "PowerShell StreamReader Command",
+        "sensor": "ENDPOINT_SOPHOS",
+        "watchlist": "Taegis Watchlist",
+        "slaMin": 45
+      },
+      "allowlist": {
+        "urls": [
+          "https://www.sophostest.com/web/general-business/index.html"
+        ],
+        "commands": [
+          "ps-streamreader-benign"
+        ]
+      },
+      "category": "scripting"
+    },
+    {
+      "id": "ai-apps",
+      "file": "scenarios/ai-apps.ps1",
+      "title": "AI app activity (data-driven app list)",
+      "lane": "ai",
+      "category": "ai-apps",
+      "phase": "A",
+      "mechanism": "browser",
+      "requiresInteractive": true,
+      "cleanup": false,
+      "confidence": "proven",
+      "dataFile": "ai-apps.json",
+      "needs": "Firewall AI telemetry on. Visits each app in ai-apps.json from the host and dwells so the firewall classifies the AI app. Add or remove apps by editing ai-apps.json.",
+      "expect": {
+        "rule": "DET-010",
+        "surface": "ai-activity",
+        "sensor": "FIREWALL",
+        "slaMin": 60,
+        "note": "AI Defense aggregates roughly hourly per app; a re-visit of an app already seen this hour may not raise a new alert. DET-011 (first-seen) fires once per app per tenant."
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [],
+        "dataFile": "ai-apps.json"
+      }
+    },
+    {
+      "id": "cred-dump-signature",
+      "file": "scenarios/cred-dump-signature.ps1",
+      "title": "Credential access: Mimikatz-style signature on the command line",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "credential-access-signature",
+      "requiresInteractive": false,
+      "cleanup": false,
+      "confidence": "likely",
+      "needs": "Sophos behavioural / AMSI / Taegis watchlist. Inert signature strings only - no LSASS access, no artifact.",
+      "expect": {
+        "detection": "Credential dumping tool signature (Mimikatz) detected",
+        "sophosShouldShow": "A credential-dumping (Mimikatz) command-line signature, flagged by behavioural/AMSI",
+        "sensor": "ENDPOINT_SOPHOS",
+        "watchlist": "Taegis Watchlist",
+        "slaMin": 45
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "cred-signature-benign"
+        ]
+      },
+      "category": "credential-access"
+    },
+    {
+      "id": "cred-lsass-dump",
+      "file": "scenarios/cred-lsass-dump.ps1",
+      "title": "Credential access: LSASS dump attempt (comsvcs MiniDump)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "comsvcs-minidump",
+      "requiresInteractive": false,
+      "cleanup": true,
+      "confidence": "likely",
+      "needs": "Sophos Intercept X Credential Theft Protection. Expected to BLOCK; any dump is deleted immediately and by cleanup.",
+      "expect": {
+        "detection": "Credential theft blocked: LSASS memory access (comsvcs MiniDump)",
+        "sophosShouldShow": "A blocked LSASS memory dump via rundll32 comsvcs.dll MiniDump",
+        "central": "Event::Endpoint::CredentialTheftProtection",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 30
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "comsvcs-minidump"
+        ]
+      },
+      "category": "credential-access"
+    },
+    {
+      "id": "lm-recon",
+      "file": "scenarios/lm-recon.ps1",
+      "title": "Lateral movement: host & domain discovery (recon)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "discovery-recon",
+      "requiresInteractive": false,
+      "cleanup": false,
+      "confidence": "likely",
+      "needs": "Sophos behavioural / Taegis watchlist. Read-only discovery commands; leaves nothing.",
+      "expect": {
+        "detection": "Host and domain discovery activity (recon)",
+        "sophosShouldShow": "A burst of discovery commands (whoami/net/nltest/arp)",
+        "sensor": "ENDPOINT_SOPHOS",
+        "watchlist": "Taegis Watchlist",
+        "slaMin": 45
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "discovery-recon"
+        ]
+      },
+      "category": "lateral-movement"
+    },
+    {
+      "id": "lm-remote-service",
+      "file": "scenarios/lm-remote-service.ps1",
+      "title": "Lateral movement: service creation & WMI spawn (localhost)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "remote-service-wmi",
+      "requiresInteractive": false,
+      "cleanup": true,
+      "confidence": "likely",
+      "needs": "Sophos behavioural. sc/WMI process-create against localhost only; the dummy service is deleted immediately and by cleanup.",
+      "expect": {
+        "detection": "Remote service creation / WMI process spawn (lateral movement)",
+        "sophosShouldShow": "A service install (sc) and a WMI process-create, PsExec-style",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 45
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "remote-service-localhost"
+        ]
+      },
+      "category": "lateral-movement"
+    },
+    {
+      "id": "ransom-canary",
+      "file": "scenarios/ransom-canary.ps1",
+      "title": "Ransomware behaviour: rapid encrypt of a canary folder (CryptoGuard)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "cryptoguard-canary",
+      "requiresInteractive": false,
+      "cleanup": true,
+      "confidence": "likely",
+      "needs": "Sophos Intercept X CryptoGuard. Only touches the pack-created canary folder; cleanup removes it.",
+      "expect": {
+        "detection": "Ransomware behaviour: rapid file encryption (CryptoGuard)",
+        "sophosShouldShow": "Mass rapid file rewrite/rename, detected by CryptoGuard",
+        "central": "Event::Endpoint::CryptoGuard",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 30
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "cryptoguard-canary"
+        ]
+      },
+      "category": "ransomware"
+    },
+    {
+      "id": "ransom-vss-delete",
+      "file": "scenarios/ransom-vss-delete.ps1",
+      "title": "Ransomware behaviour: shadow-copy deletion attempt (inhibit recovery)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "inhibit-recovery-vss",
+      "requiresInteractive": false,
+      "cleanup": false,
+      "confidence": "likely",
+      "needs": "Sophos CryptoGuard / behavioural. vssadmin delete-shadows aimed at an unused drive, so nothing real is deleted.",
+      "expect": {
+        "detection": "Shadow copy deletion attempt (inhibit recovery)",
+        "sophosShouldShow": "A vssadmin delete-shadows command line (T1490)",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 45
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "vss-delete-unused"
+        ]
+      },
+      "category": "ransomware"
+    },
+    {
+      "id": "exfil-collect",
+      "file": "scenarios/exfil-collect.ps1",
+      "title": "Data collection: discover fake confidential files (PII/cards/SSNs)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "data-collection",
+      "requiresInteractive": false,
+      "cleanup": true,
+      "confidence": "likely",
+      "needs": "Sophos behavioural / Taegis watchlist. Creates a throwaway folder of FAKE confidential docs (documented test card numbers, invalid/test-range SSNs, CONFIDENTIAL project text) under <DataRoot>\\exfil-lab, enumerates and pattern-matches them. No real data; cleanup removes the folder.",
+      "expect": {
+        "detection": "Bulk access / discovery of sensitive files (data collection)",
+        "sophosShouldShow": "A collection/discovery burst over a folder of sensitive-looking files (T1083/T1005)",
+        "sensor": "ENDPOINT_SOPHOS",
+        "watchlist": "Taegis Watchlist",
+        "slaMin": 45,
+        "note": "The fake PII only matters to DLP on an ACTUAL monitored transfer; this step creates/enumerates locally and performs no transfer."
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "exfil-collect-corpus"
+        ]
+      },
+      "category": "exfiltration"
+    },
+    {
+      "id": "exfil-stage",
+      "file": "scenarios/exfil-stage.ps1",
+      "title": "Data staging: compress the fake confidential corpus (archive)",
+      "lane": "endpoint",
+      "phase": "B",
+      "mechanism": "archive-staging",
+      "requiresInteractive": false,
+      "cleanup": true,
+      "confidence": "likely",
+      "needs": "Sophos behavioural. Compress-Archive of the fake corpus into one staged zip under <DataRoot>\\exfil-lab\\staged; cleanup removes it.",
+      "expect": {
+        "detection": "Data staged / archived before exfiltration (T1074.001/T1560.001)",
+        "sophosShouldShow": "A collect-then-compress staging pattern",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 45
+      },
+      "allowlist": {
+        "urls": [],
+        "commands": [
+          "exfil-archive"
+        ]
+      },
+      "category": "exfiltration"
+    },
+    {
+      "id": "exfil-ai-web",
+      "file": "scenarios/exfil-ai-web.ps1",
+      "title": "AI-tool exfil attempt: open GenAI apps and stage fake sensitive text",
+      "lane": "ai",
+      "phase": "A",
+      "mechanism": "browser-ai-exfil",
+      "requiresInteractive": true,
+      "cleanup": false,
+      "confidence": "proven",
+      "needs": "Interactive console user + Sophos Web Control 'Generative AI' category (and/or firewall AI telemetry). Opens ChatGPT/Claude/Gemini/Copilot and copies a FAKE sensitive snippet to the clipboard for pasting. No AI account login; no real data leaves the box.",
+      "expect": {
+        "detection": "GenAI website visit (Web Control: Generative AI category)",
+        "sophosShouldShow": "A Generative-AI web-category visit (allow/warn/block) and firewall/AI Defense AI-app activity",
+        "central": "Event::Endpoint::WebFilteringBlocked (if GenAI set to block) / AI Defense activity",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 60,
+        "note": "LIMITATION: Sophos does NOT inspect prompt text pasted/typed into the chat box (treated like webmail/IM message content, which Sophos lists as not scanned). Only an actual browser FILE upload of a CCL-matching file is DLP-inspectable; this chain performs no real upload."
+      },
+      "allowlist": {
+        "urls": [
+          "https://chatgpt.com/",
+          "https://claude.ai/",
+          "https://gemini.google.com/",
+          "https://copilot.microsoft.com/"
+        ],
+        "commands": []
+      },
+      "category": "exfiltration"
+    },
+    {
+      "id": "exfil-cloud-web",
+      "file": "scenarios/exfil-cloud-web.ps1",
+      "title": "Personal-cloud exfil attempt: open a personal file-sharing site",
+      "lane": "endpoint",
+      "phase": "A",
+      "mechanism": "browser-cloud-exfil",
+      "requiresInteractive": true,
+      "cleanup": false,
+      "confidence": "likely",
+      "needs": "Interactive console user + Sophos Web Control (file-storage / online-storage category). Opens personal file-sharing sites. No real upload of the corpus; no account login.",
+      "expect": {
+        "detection": "Personal file-sharing / cloud-storage visit (Web Control category)",
+        "sophosShouldShow": "A file-storage/online-storage web-category visit (allow/warn/block) and firewall destination logging",
+        "sensor": "ENDPOINT_SOPHOS",
+        "slaMin": 60,
+        "note": "The network data-exfil signal is represented by the fw-data-exfil container lane; this step visits the site but does not upload the corpus (no data leaves the box)."
+      },
+      "allowlist": {
+        "urls": [
+          "https://wetransfer.com/",
+          "https://file.io/"
+        ],
+        "commands": []
+      },
+      "category": "exfiltration"
+    }
+  ],
+  "categories": [
+    {
+      "id": "ai-apps",
+      "label": "AI apps / GenAI",
+      "lane": "ai",
+      "description": "Visit GenAI apps so Sophos AI Defense records activity. Apps are data-driven in LabOpsDetect/ai-apps.json."
+    },
+    {
+      "id": "malware-av",
+      "label": "Malware & AMSI",
+      "lane": "endpoint",
+      "description": "Benign EICAR test artifacts via on-access AV and the AMSI script engine."
+    },
+    {
+      "id": "scripting",
+      "label": "Scripting / PowerShell",
+      "lane": "endpoint",
+      "description": "Suspicious-but-benign PowerShell LOLBin patterns."
+    },
+    {
+      "id": "web-url",
+      "label": "Web / URL",
+      "lane": "endpoint",
+      "description": "Sophos web-control test URLs."
+    },
+    {
+      "id": "credential-access",
+      "label": "Credential access",
+      "lane": "endpoint",
+      "description": "Benign Mimikatz-style signatures and a blocked LSASS dump attempt."
+    },
+    {
+      "id": "lateral-movement",
+      "label": "Lateral movement & discovery",
+      "lane": "endpoint",
+      "description": "Recon commands and localhost service/WMI (PsExec-style) patterns."
+    },
+    {
+      "id": "ransomware",
+      "label": "Ransomware behaviour",
+      "lane": "endpoint",
+      "description": "CryptoGuard canary encryption and a shadow-copy deletion attempt."
+    },
+    {
+      "id": "exfiltration",
+      "label": "Data exfiltration / AI tools",
+      "lane": "endpoint",
+      "description": "Collect fake confidential files, stage/compress them, and attempt exfil via GenAI web apps and personal cloud storage, with firewall/M365 exfil log lanes. Fake test data only."
+    }
+  ]
+}

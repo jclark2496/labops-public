@@ -1,0 +1,39 @@
+---
+- name: Prepare a standard local account on the selected Windows image
+  hosts: labops-target
+  gather_facts: false
+  tasks:
+    - name: Create only a new local user and read back its status
+      no_log: true
+      ansible.windows.win_powershell:
+        error_action: stop
+        sensitive_parameters:
+          - name: AccountData
+            value: "{{ image_account_data }}"
+        script: |
+          param([SecureString]$AccountData)
+          $json = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String([Net.NetworkCredential]::new('', $AccountData).Password))
+          $account = ConvertFrom-Json -InputObject $json
+          if ((Get-CimInstance Win32_ComputerSystem).DomainRole -ge 4) { throw 'Local accounts require a member or standalone machine' }
+          if (Get-LocalUser | Where-Object Name -eq $account.username) {
+            $Ansible.Changed = $false
+            $Ansible.Result = 'exists'
+            return
+          }
+          $users = Get-LocalGroup -SID 'S-1-5-32-545'
+          $admins = Get-LocalGroup -SID 'S-1-5-32-544'
+          $password = ConvertTo-SecureString $account.password -AsPlainText -Force
+          $user = New-LocalUser -Name $account.username -Password $password -Disabled
+          if ($user.SID.Value -notin @((Get-LocalGroupMember -SID $users.SID).SID.Value)) {
+            Add-LocalGroupMember -SID $users.SID -Member $user
+          }
+          if ($user.SID.Value -notin @((Get-LocalGroupMember -SID $users.SID).SID.Value) -or
+              $user.SID.Value -in @((Get-LocalGroupMember -SID $admins.SID).SID.Value)) { throw 'Check group membership' }
+          Enable-LocalUser -SID $user.SID
+          if (!(Get-LocalUser -SID $user.SID).Enabled) { throw 'Check account status' }
+          $Ansible.Result = 'created'
+      register: local_user
+
+    - name: Report the guest result
+      ansible.builtin.debug:
+        msg: "LABOPS_IMAGE_USER_{{ local_user.result }}"

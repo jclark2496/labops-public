@@ -1,0 +1,36 @@
+---
+- name: Prepare one Linux guest for reusable lab access
+  hosts: linux
+  become: true
+  serial: 1
+  vars:
+    expected_ack: "PREPARE LINUX GUEST {{ inventory_hostname }}"
+    labops_ack: "{{ lookup('env', 'LABOPS_GUEST_ACK') }}"
+    ssh_service_name: ssh
+  pre_tasks:
+    - name: Require exact per-guest acknowledgement
+      ansible.builtin.assert:
+        that:
+          - labops_ack == expected_ack
+        fail_msg: "Refusing guest preparation; expected exact acknowledgement: {{ expected_ack }}"
+      no_log: true
+
+  tasks:
+    - name: Install QEMU Guest Agent and OpenSSH server
+      ansible.builtin.package:
+        name:
+          - qemu-guest-agent
+          - openssh-server
+        state: present
+
+    - name: Enable QEMU Guest Agent
+      ansible.builtin.service:
+        name: qemu-guest-agent
+        enabled: true
+        state: started
+
+    - name: Enable SSH without changing authentication policy
+      ansible.builtin.service:
+        name: "{{ ssh_service_name }}"
+        enabled: true
+        state: started

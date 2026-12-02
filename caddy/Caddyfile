@@ -1,0 +1,20 @@
+{
+	# The container must never attempt to modify its own or the host's trust
+	# stores. Operators distribute and approve the public root separately.
+	skip_install_trust
+}
+
+{$LABOPS_LAN_HOST} {
+	tls /run/labops-tls/fullchain.pem /run/labops-tls/privkey.pem
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "no-referrer"
+	}
+	reverse_proxy nginx:8080 {
+		# Keep Caddy's default Host forwarding so the client-visible authority,
+		# including a non-default port, reaches the API's fixed-origin checks.
+		header_up X-Forwarded-Proto https
+	}
+}
