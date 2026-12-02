@@ -2770,6 +2770,10 @@ function desktopMessage(id, text, action = null, error = false) {
   for (const element of $$('[data-desktop-feedback="' + id + '"]')) element.outerHTML = desktopFeedback(id);
   notice(text, error ? "error" : "success");
 }
+function noBrokerMessage() {
+  if (state.config?.mode === "demo") return "The synthetic demo has no live desktops. Install LabOps and connect Proxmox to open a machine's console.";
+  return "Desktop broker unavailable. Use an RDP or VNC client, or ask the server operator to configure Guacamole.";
+}
 function consoleCell(v) {
   const c = state.consoles, target = c?.targets[v.vmid];
   if (!c) return "Desktop settings could not be loaded. Refresh to try again.";
@@ -2782,7 +2786,7 @@ function consoleCell(v) {
   }
   if (c.fileUnavailable) return "The server console file could not be read. Ask the server operator to check it.";
   if (c.broker) return `Not set up <button class="btn small btn-quiet" type="button" data-console-setup="${v.vmid}">Set up</button>`;
-  return "Desktop broker unavailable. Use an RDP or VNC client, or ask the server operator to configure Guacamole.";
+  return noBrokerMessage();
 }
 function syncConsoleDialog() {
   const vnc = $("#consoleProtocol").value === "vnc", saved = $("#consoleUseSaved").checked && !vnc;
@@ -2895,7 +2899,7 @@ function connectDesktop(id, opener) {
   } else {
     const c = state.consoles, target = c?.targets[id];
     if (!c) return desktopMessage(id, "Desktop settings could not be loaded. Refresh to try again.", null, true);
-    if (!c.broker) return desktopMessage(id, "Desktop broker unavailable. Use an RDP or VNC client, or ask the server operator to configure Guacamole.");
+    if (!c.broker) return desktopMessage(id, noBrokerMessage());
     if (!target && c.fileUnavailable) return desktopMessage(id, "The server console file could not be read. Ask the server operator to check it.", null, true);
     if (!consoleReady(id)) return openConsoleDialog(id, opener);
   }

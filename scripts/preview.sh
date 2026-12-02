@@ -10,6 +10,13 @@ node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)
   || { echo "make preview needs Node.js 20 or later (found $(node --version))." >&2; exit 1; }
 dir="${LABOPS_PREVIEW_DIR:-data/preview}"
 port="${NGINX_PORT:-18180}"
+if [ "${1:-}" = "--reset" ]; then
+  # Start over: forget the preview administrator, settings and simulated history (preview state only).
+  case "$dir" in ""|/|.|..) echo "Refusing to reset LABOPS_PREVIEW_DIR=$dir" >&2; exit 1 ;; esac
+  rm -rf -- "$dir"
+  echo "Preview state cleared ($dir). Run make preview to start fresh."
+  exit 0
+fi
 mkdir -p "$dir"
 chmod 700 "$dir"
 secret() { [ -s "$dir/$1" ] || (umask 077; openssl rand "$2" "$3" > "$dir/$1"); }
@@ -28,4 +35,9 @@ export LABOPS_STATE_FILE="$dir/state.json"
 export LABOPS_AUTH_FILE="$dir/auth.json"
 export LABOPS_GUEST_CREDENTIAL_KEY_FILE="$dir/credential.key"
 export LABOPS_MUTATIONS_ENABLED=true
+# A synthetic Sophos Fusion tenant and simulated guest jobs, so every page has something to show.
+export LABOPS_PREVIEW_SYNTHETIC=true
+# Show the guest (Windows) setup panels for the synthetic machines.
+export LABOPS_GUEST_JOBS_ENABLED=true
+export LABOPS_GUEST_JOB_VM_IDS="${LABOPS_GUEST_JOB_VM_IDS:-201,202}"
 exec node scripts/demo-server.js

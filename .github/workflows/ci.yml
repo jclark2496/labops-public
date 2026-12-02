@@ -86,6 +86,12 @@ jobs:
           for i in $(seq 1 30); do curl -fsS http://127.0.0.1:18180/api/health && break; sleep 1; done
           curl -fsS http://127.0.0.1:18180/ | grep -q LabOps
           curl -fsS http://127.0.0.1:18180/api/health | grep -q '"mode":"demo"'
+          node tests/install/preview_smoke.js http://127.0.0.1:18180
+      - name: make preview-reset clears the preview state
+        run: |
+          test -d data/preview
+          make preview-reset
+          test ! -e data/preview
       - name: A bare docker run explains how to install
         run: |
           docker build -q -f api/Dockerfile -t labops-api:ci .
