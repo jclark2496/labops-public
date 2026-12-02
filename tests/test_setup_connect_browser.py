@@ -11,10 +11,11 @@ from pathlib import Path
 from playwright.sync_api import sync_playwright
 
 from test_distribution import FakeGuacamole, FakeProxmox, RealApiProcess, free_port
+from shots import shots
 
 ROOT = Path(__file__).resolve().parents[1]
 WEB = ROOT / 'nginx/html'
-SHOTS = ROOT / 'docs/screenshots/redesign'
+SHOTS = shots('redesign')
 PASSWORD = 'Synthetic-Setup-Password-42'
 
 

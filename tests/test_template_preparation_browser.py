@@ -12,6 +12,7 @@ import time
 import unittest
 
 from playwright.sync_api import sync_playwright  # type: ignore[import-not-found]
+from shots import shots
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -196,7 +197,7 @@ class TemplatePreparationBrowserTests(unittest.TestCase):
             page.wait_for_function("document.querySelector('#taskList .task[data-op=\"template-finalize\"][data-status=\"ok\"]')", timeout=8000)
             credential = page.evaluate("async () => { const response = await fetch('/api/guest-credentials/templates/9002'); return { status: response.status, body: await response.json() }; }")
             self.assertEqual((credential["status"], credential["body"]["state"]), (200, "saved"))
-            page.screenshot(path=str(ROOT / "docs/screenshots/template-preparation-workflow.png"), full_page=True)
+            page.screenshot(path=str(shots() / "template-preparation-workflow.png"), full_page=True)
             self.assertNotIn(self.guest_password, page.content())
             browser.close()
 

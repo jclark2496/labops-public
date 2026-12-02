@@ -1763,6 +1763,7 @@ class DistributionTests(unittest.TestCase):
         for path in (ROOT / 'api/server.js', ROOT / 'nginx/html/shared.js', ROOT / 'scripts/demo-server.js'):
             subprocess.run(['node', '--check', str(path)], check=True, capture_output=True, text=True)
 
+    @unittest.skipUnless(__import__('shutil').which('terraform'), 'terraform is not installed')
     def test_terraform_profile_is_static_validated_and_execution_is_guarded(self):
         subprocess.run(['terraform', 'fmt', '-check', '-recursive', str(ROOT / 'proxmox/terraform')],
                        check=True, capture_output=True, text=True)

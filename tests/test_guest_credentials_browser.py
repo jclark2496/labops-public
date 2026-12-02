@@ -9,6 +9,7 @@ import time
 import unittest
 
 from playwright.sync_api import sync_playwright
+from shots import shots
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -127,7 +128,7 @@ class GuestCredentialBrowserTests(unittest.TestCase):
             self.assertIn("saved", page.locator("#credentialState").inner_text().lower())
             self.assertEqual(page.locator("#credentialPassword").input_value(), "")
             self.assertEqual(page.locator("#credentialUsername").input_value(), "")
-            page.screenshot(path=str(ROOT / "docs/screenshots/windows-credential-workflow.png"), full_page=True)
+            page.screenshot(path=str(shots() / "windows-credential-workflow.png"), full_page=True)
 
             replacement = "Disposable-Browser-Guest-2!"
             page.locator("#credentialUsername").fill("fixture-admin-2")
