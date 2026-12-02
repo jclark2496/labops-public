@@ -94,7 +94,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
         self.assertEqual(self.wait_task(created["task"]["id"], cookie)["outcome"], "ok")
 
     def test_guest_jobs_are_default_disabled_and_fail_closed(self):
-        server = AuthServer()
+        server = AuthServer(idle_ms=10000, absolute_ms=30000)
         try:
             cookie, csrf = self.authenticate(server)
             status, options, _ = server.request("GET", "/lab-bench/options", headers={"Cookie": cookie})
@@ -111,7 +111,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
 
     def test_provider_bindings_report_only_readiness_and_reject_injection(self):
         digest = "a" * 64
-        server = AuthServer(extra_env={
+        server = AuthServer(idle_ms=10000, absolute_ms=30000, extra_env={
             "LABOPS_AGENT_ARTIFACT_URL": "https://artifacts.invalid/agent.msi",
             "LABOPS_AGENT_ARTIFACT_SHA256": digest,
             "LABOPS_AGENT_SERVER_URL": "https://agent.invalid/connect",
@@ -120,7 +120,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
             "LABOPS_BROWSER_ARTIFACT_URL": "https://artifacts.invalid/browser.msi",
             "LABOPS_BROWSER_ARTIFACT_SHA256": digest,
         })
-        rejected = AuthServer(extra_env={
+        rejected = AuthServer(idle_ms=10000, absolute_ms=30000, extra_env={
             "LABOPS_AGENT_ARTIFACT_URL": "https://artifacts.invalid/agent.msi'\nWrite-Host injected",
             "LABOPS_AGENT_ARTIFACT_SHA256": digest,
             "LABOPS_AGENT_SERVER_URL": "https://agent.invalid/connect",
@@ -144,7 +144,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
             rejected.close()
 
     def test_missing_credential_reference_is_unavailable_without_secret_output(self):
-        server = AuthServer(extra_env={
+        server = AuthServer(idle_ms=10000, absolute_ms=30000, extra_env={
             "LABOPS_GUEST_JOBS_ENABLED": "true",
             "LABOPS_GUEST_JOB_VM_IDS": "201",
             "LABOPS_GUEST_CREDENTIAL_KEY_FILE": str(self.key),
@@ -182,7 +182,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
         self.assertNotIn("input.ansibleCommand", runner)
 
     def test_guest_job_capability_allows_101_and_denies_200(self):
-        server = AuthServer(extra_env={
+        server = AuthServer(idle_ms=10000, absolute_ms=30000, extra_env={
             "LABOPS_ALLOWED_VM_IDS": "101,200",
             "LABOPS_GUEST_JOBS_ENABLED": "true",
             "LABOPS_GUEST_JOB_VM_IDS": "101",
@@ -202,7 +202,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
             server.close()
 
     def test_guest_job_dispatch_allowlist_is_fail_closed_before_credentials(self):
-        server = AuthServer(extra_env={
+        server = AuthServer(idle_ms=10000, absolute_ms=30000, extra_env={
             "LABOPS_GUEST_JOBS_ENABLED": "true",
             "LABOPS_GUEST_CREDENTIAL_KEY_FILE": str(self.key),
             "LABOPS_WINRM_CA_FILE": str(self.cert),
@@ -299,7 +299,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
         self.assertIn("not repeated", current["task"]["recoveryNote"])
 
     def test_template_preparation_scope_is_default_empty_even_with_broad_template_inventory(self):
-        server = AuthServer(extra_env={
+        server = AuthServer(idle_ms=10000, absolute_ms=30000, extra_env={
             "LABOPS_MUTATIONS_ENABLED": "true",
             "LABOPS_GUEST_JOBS_ENABLED": "true",
             "LABOPS_ALLOWED_TEMPLATE_IDS": "100-102,9000-9099",
