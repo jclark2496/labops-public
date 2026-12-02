@@ -2245,8 +2245,11 @@ async function saveOnboarding(change) {
 }
 async function maybeStartWizard() {
   if (state.role !== "owner" || state.mustChangePassword || !state.config || state.config.mode === "demo") return;
-  try { state.onboardingPrefs = await api("/onboarding"); } catch { return; }
+  let prefs;
+  try { prefs = await api("/onboarding"); } catch { return; }
   try { state.simDefaultTarget = (await api("/sophos/simulations/settings")).targetVmid || null; } catch { state.simDefaultTarget = null; }
+  // Set the preferences and decide on the setup steps in the same tick, so nothing sees one without the other.
+  state.onboardingPrefs = prefs;
   renderGettingStarted();
   if (state.onboardingPrefs.wizardDone || state.setupConnect || state.setupSophos) return;
   // An installation that is already connected has nothing to walk through.
