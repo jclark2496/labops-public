@@ -109,6 +109,11 @@ def main():
     check(code == 200, f"Sophos status answers without Sophos ({code})")
     code, status = c.call("/api/updates/status")
     check(code == 200, "updates status answers")
+    code, targets = c.call("/api/sophos/simulations/detect-pack/targets")
+    check(code == 200 and targets.get("targets") == [] and targets.get("default") is None,
+          f"no simulation target is assumed on a fresh install ({code}, {targets.get('targets')}, {targets.get('default')})")
+    code, catalog = c.call("/api/sophos/simulations/detect-pack/catalog")
+    check(code == 200 and len(catalog.get("categories") or []) > 0, "the Detect pack catalog answers with nothing connected")
     original = version["version"]
 
     if args.upgrade_to:

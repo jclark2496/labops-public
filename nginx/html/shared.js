@@ -146,7 +146,7 @@ async function api(path, options = {}) {
     throw new Error("Your session ended. Sign in again.");
   }
   if (!response.ok)
-    throw Object.assign(new Error(data.error || `Request failed (${response.status})`), {status:response.status});
+    throw Object.assign(new Error(data.error || data.message || data.detail || `Request failed (${response.status})`), {status:response.status, data});
   return data;
 }
 function notice(message, type = "success") {
@@ -3686,7 +3686,7 @@ function renderPilot(view) {
   else if (run && view.fresh && !view.sendEnabled && !message) message = "Activity checks are disabled for this connection.";
   else if (!message && !run) {
     if (!view.fresh) message = "Upload status unavailable. You can preview and download the event.";
-    else if (!tenant) message = "Connect a Fusion test tenant to enable the pilot.";
+    else if (!tenant) message = "Connect a Fusion tenant to enable the pilot.";
     else if (!view.sendEnabled) message = "Test uploads are disabled for this connection.";
     else if (!view.sha256) message = "This browser cannot verify the file’s SHA-256. Open LabOps over HTTPS to enable uploads.";
     else if (auth.status === "ready") message = "HTTP Ingest is configured. Review the event and confirm its destination.";

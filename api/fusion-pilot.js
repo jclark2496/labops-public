@@ -46,7 +46,7 @@ function buildSelfDeletingTask(scenario, { taskName }) {
 function guestJobFor(scenario, device) {
   if (scenario.mechanism === "firewall-ai")
     return { kind: "browse", jobType: "software-chrome", vmid: device.binding?.proxmox_vmid,
-      urls: (scenario.apps || []).map(a => a), note: "Visit each AI app from VM 200 through the real firewall." };
+      urls: (scenario.apps || []).map(a => a), note: "Visit each AI app from the default simulation target through the real firewall." };
   if (scenario.mechanism === "vm-endpoint" && scenario.action.kind === "browse")
     return { kind: "browse", jobType: "software-chrome", vmid: device.binding?.proxmox_vmid,
       urls: [scenario.action.url], note: scenario.action.note };
@@ -98,7 +98,8 @@ module.exports = function createFusionPilot(deps) {
     const runId = "pilot-batch-" + started.replace(/[^0-9]/g, "");
     const receipts = [];
     for (const sc of batch.scenarios) {
-      const device = { binding: { proxmox_vmid: 200 } }; // VM 200 / TARGET1 is the only pilot device
+      // The pilot device is the owner's default simulation target (none until one is chosen).
+      const device = { binding: { proxmox_vmid: (deps.simTarget ? deps.simTarget().vmid : null) || null } };
       const receipt = { runId, scenario: sc.id, phase: sc.phase, mechanism: sc.mechanism, confidence: sc.confidence,
         owner, tenantId: c.tenant.id, started, status: "prepared", expect: sc.expect };
       try {
@@ -138,7 +139,7 @@ module.exports = function createFusionPilot(deps) {
     const windowStart = new Date(Date.parse(run.started) - 10 * 60000).toISOString();
     // Ask Fusion for detections since the batch started, scoped to the pilot host.
     const found = sophos.detectionSearch
-      ? await sophos.detectionSearch({ tenantId: c.tenant.id, since: windowStart, host: input.host || "TARGET1" })
+      ? await sophos.detectionSearch({ tenantId: c.tenant.id, since: windowStart, host: input.host || (deps.simTarget ? deps.simTarget().host : null) || "" })
       : [];
     const observations = matchObservations(run.expectations, found, now());
     const results = evaluate({ expectations: run.expectations, events: expectationEvents(run), observations, nowMs: now() });

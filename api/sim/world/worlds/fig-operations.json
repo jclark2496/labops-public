@@ -921,7 +921,7 @@
       "binding": {
         "proxmox_vmid": 200,
         "central_endpoint_id": "auto",
-        "observed_ip": "192.168.1.138",
+        "observed_ip": "10.10.20.250",
         "rotation": "vm200-heroes"
       },
       "note": "Real enrolled VM behind the real Sophos Firewall. Hostname is kept as-is."

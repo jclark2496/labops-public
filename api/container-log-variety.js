@@ -3,7 +3,7 @@
 // is a data edit (api/sim/logvariety/container-log-variety.json). Each entry is turned into one or more wire
 // records via the existing sim emitters (SFOS, FortiGate CEF, Palo Alto JSON, M365 audit JSON, Entra sign-in JSON).
 // Actors (person/device/site IP/egress/geo/firewall identity) come from the Fig Operations world so Populate
-// Fusion spreads across the org instead of one hardcoded user. TARGET1 (observed_ip 192.168.1.138) is biased
+// Fusion spreads across the org instead of one hardcoded user. TARGET1 (its observed_ip; see LABOPS_SIM_TARGET_IP) is biased
 // into ~20–30% of events — especially GenAI/SFOS/firewall — so Fusion can correlate with the enrolled endpoint.
 // Delivery is NOT done here: inject via HTTP Ingest / Populate Fusion. Benign simulation only.
 const path = require("path");
@@ -22,7 +22,7 @@ const DEFAULT_CTX = {
   upn: "dave.calloway@figops.example",
   userName: "Dave Calloway",
   personId: "dcalloway",
-  srcInternal: "192.168.1.138",
+  srcInternal: "10.10.20.250",
   egressIp: "203.0.113.110",
   hostname: "TARGET1",
   deviceId: "target1",
@@ -58,7 +58,7 @@ const REMOTE_GEO = [
 // Lab-internal RFC1918 / known TARGET1 — rewritten to the actor's srcInternal. Attacker/external IPs stay.
 function isInternalLabIp(ip) {
   const s = String(ip || "");
-  return s === "10.30.10.21" || s === "192.168.1.138"
+  return s === "10.30.10.21" || s === "10.10.20.250"
     || /^10\.(10|30|255)\./.test(s) || /^192\.168\./.test(s);
 }
 // Site egress (TEST-NET-3, high octets) must not overlap AI/app destinations (198.51.100.10–17

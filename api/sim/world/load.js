@@ -46,14 +46,27 @@ function worldDomainOverride(env = process.env) {
   }
   return d === PLACEHOLDER_DOMAIN ? null : d;
 }
+// The bound lab VM's address in the bundled world is a placeholder. A deployment can set
+// LABOPS_SIM_TARGET_IP to the address its firewall really sees for that VM, so generated logs line up.
+const PLACEHOLDER_TARGET_IP = "10.10.20.250";
+function targetIpOverride(env = process.env) {
+  const ip = String(env.LABOPS_SIM_TARGET_IP || "").trim();
+  if (!ip) return null;
+  const parts = ip.split(".");
+  if (parts.length !== 4 || !parts.every(p => /^\d{1,3}$/.test(p) && Number(p) <= 255))
+    throw new Error("LABOPS_SIM_TARGET_IP must be an IPv4 address such as 10.0.0.25");
+  return ip === PLACEHOLDER_TARGET_IP ? null : ip;
+}
 function loadWorld(file) {
   let text = fs.readFileSync(file, "utf8");
   const override = worldDomainOverride();
   if (override) text = text.split(PLACEHOLDER_DOMAIN).join(override);
+  const ipOverride = targetIpOverride();
+  if (ipOverride) text = text.split(`"observed_ip": "${PLACEHOLDER_TARGET_IP}"`).join(`"observed_ip": "${ipOverride}"`);
   const w = JSON.parse(text);
   const errors = validateWorld(w);
   if (errors.length) throw Object.assign(new Error("Invalid world: " + errors.join("; ")), { errors });
   return { ...indexWorld(w), hash: worldHash(w) };
 }
 const defaultWorldFile = path.join(__dirname, "worlds", "fig-operations.json");
-module.exports = { worldDomainOverride, PLACEHOLDER_DOMAIN, loadWorld, indexWorld, worldHash, defaultWorldFile };
+module.exports = { worldDomainOverride, PLACEHOLDER_DOMAIN, targetIpOverride, PLACEHOLDER_TARGET_IP, loadWorld, indexWorld, worldHash, defaultWorldFile };

@@ -15,14 +15,16 @@ function createFusionSimulationsUI(api, esc, username) {
       if (epoch !== run) return;
       data = result;
       if (!data.tenant) {
-        message("Connect a Fusion test tenant in System → Sophos Fusion to run detections.");
-        el("ConnectionTitle").textContent = "Fusion connection";
-        el("Connection").textContent = "No tenant connected.";
+        // The catalog is always browsable; only sending needs a connection.
+        message("You can browse everything here. To send detections or logs, connect Sophos Fusion in System → Sophos Fusion.");
+        el("ConnectionTitle").textContent = "Sophos Fusion";
+        el("Connection").textContent = "Not connected.";
+        pilotMount();
         return;
       }
-      el("ConnectionTitle").textContent = "Fusion connected";
+      el("ConnectionTitle").textContent = "Sophos Fusion connected";
       el("Connection").textContent = (data.tenant.name || data.tenant.id) +
-        (data.integrationId ? " · HTTP Ingest " + data.integrationId : " · HTTP Ingest is not configured.");
+        (data.integrationId ? " · HTTP Ingest " + data.integrationId : " · HTTP Ingest is not set up.");
       message("");
       pilotMount();
     } catch (e) {
@@ -45,6 +47,18 @@ function createFusionSimulationsUI(api, esc, username) {
   const dpItemSel = new Set(); // scenario/step ids selected inside the open drawer
   let dpRunView = null, dpRunTimer = null, dpRunTick = 0, dpRunSkew = 0;
   const dpRunOpen = new Map();
+  let dpDefault = null, dpPopTimer = null;
+  const connected = () => Boolean(data && data.tenant);
+  const NOT_CONNECTED = "Connect Sophos Fusion first: open System → Sophos Fusion.";
+  // Local, unambiguous time for status lines (no hard-coded zone).
+  function dpWhen(ms) {
+    try { return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZoneName: "short" }); }
+    catch { return new Date(ms).toLocaleString(); }
+  }
+  function dpDefaultName() {
+    const d = dpDefault; if (!d) return null;
+    return d.name || d.host || ("VM " + d.vmid);
+  }
 
   function pilotEl(id) { return pilotNode ? pilotNode.querySelector("#simDp" + id) : null; }
   const dpGet = (sub) => api(path + "/detect-pack/" + sub);
@@ -157,7 +171,7 @@ function createFusionSimulationsUI(api, esc, username) {
             '<button type="button" data-act="populate">Populate Fusion (logs)</button>' +
             '<button type="button" data-act="preview">Preview log scenarios</button>' +
             '<button type="button" data-act="poll">Check results</button>' +
-            '<button type="button" data-act="cleanup" class="dp-menu-danger">Clean up TARGET1</button>' +
+            '<button type="button" data-act="cleanup" class="dp-menu-danger" id="simDpCleanup">Clean up default target</button>' +
           '</div></div>' +
       '</div></div>' +
       '<div id="simDpLatest" class="dp-strip" hidden></div>' +
@@ -171,6 +185,8 @@ function createFusionSimulationsUI(api, esc, username) {
       '<div id="simDpDrawer" class="dp-drawer" hidden></div>' +
       '<div id="simDpDrawerScrim" class="dp-drawer-scrim" hidden></div>' +
       '<details class="dp-options" id="simDpOptions"><summary>Options</summary>' +
+        '<label class="dp-day">Default target <select id="simDpDefault"><option value="">None</option></select></label>' +
+        '<p class="muted" id="simDpDefaultHelp">The VM that scheduled pilot runs and Clean up use. Nothing runs on a VM until you pick one.</p>' +
         '<label class="dp-day">Log record day <input id="simDpDay" type="date"></label>' +
         '<p class="muted">Used only by Preview / log telemetry. Defaults to today.</p>' +
       '</details>';
@@ -185,7 +201,9 @@ function createFusionSimulationsUI(api, esc, username) {
         dpGet("catalog"), dpGet("targets").catch(() => null), dpGet("schedules").catch(() => null), dpGet("chains").catch(() => null),
       ]);
       dpChains = (chains && chains.chains) || [];
-      dpCat = cat; dpTargets = (tgt && tgt.targets) || [{ vmid: 200, name: "TARGET1", isDefault: true, installed: true }];
+      dpCat = cat; dpTargets = (tgt && tgt.targets) || [];
+      dpDefault = (tgt && tgt.defaultTarget) || null;
+      dpRenderDefault();
       dpSchedules = (sched && sched.schedules) || []; dpRuns = (sched && sched.runs) || [];
       dpTargets.filter(t => t.isDefault).forEach(t => dpTgtSel.add(t.vmid));
       if (!dpTgtSel.size && dpTargets[0]) dpTgtSel.add(dpTargets[0].vmid);
@@ -193,7 +211,31 @@ function createFusionSimulationsUI(api, esc, username) {
       if (pack && pilotEl("Pack")) pilotEl("Pack").textContent = "LabOpsDetect v" + pack;
       dpRender();
       dpPollRun();
+      if (connected()) dpGet("populate-fusion").then(j => { if (j && j.status === "running") dpFollowPopulate(); }).catch(() => {});
     } catch (e) { if (pilotEl("List")) pilotEl("List").innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+  }
+  function dpRenderDefault() {
+    const sel = pilotEl("Default"); if (!sel) return;
+    const opts = ['<option value="">None</option>'].concat(dpTargets.map(t =>
+      '<option value="' + t.vmid + '">' + esc((t.name || ("VM " + t.vmid)) + " (" + t.vmid + ")") + '</option>'));
+    if (dpDefault && !dpTargets.some(t => t.vmid === dpDefault.vmid))
+      opts.push('<option value="' + dpDefault.vmid + '">' + esc(dpDefaultName() + " (" + dpDefault.vmid + ", not running)") + '</option>');
+    sel.innerHTML = opts.join("");
+    sel.value = dpDefault ? String(dpDefault.vmid) : "";
+    sel.onchange = async () => {
+      const v = sel.value ? Number(sel.value) : null;
+      const t = dpTargets.find(x => x.vmid === v);
+      try {
+        const saved = await api(path + "/settings", { method: "POST", body: JSON.stringify({ targetVmid: v,
+          targetHost: v ? (t && /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(t.name || "") ? t.name : (dpDefault && dpDefault.vmid === v ? dpDefault.host : null)) : null }) });
+        dpDefault = saved.targetVmid ? { vmid: saved.targetVmid, host: saved.targetHost, name: t ? t.name : saved.targetHost, running: !!t } : null;
+        dpTargets.forEach(x => x.isDefault = !!dpDefault && x.vmid === dpDefault.vmid);
+        pilotEl("Status").textContent = dpDefault ? "Default target is now " + dpDefaultName() + "." : "No default target. Nothing runs on a VM until you pick one.";
+      } catch (e) { pilotEl("Status").textContent = e.message; sel.value = dpDefault ? String(dpDefault.vmid) : ""; }
+      dpRender();
+    };
+    const c = pilotEl("Cleanup");
+    if (c) { c.disabled = !dpDefault; c.textContent = dpDefault ? "Clean up " + dpDefaultName() : "Clean up default target (none set)"; }
   }
   function dpCloseMenu() { if (dpMenuOpen) { dpMenuOpen = false; dpSyncMenu(); } }
   function dpSyncMenu() { const m = pilotEl("Menu"), b = pilotEl("More"); if (!m) return; m.hidden = !dpMenuOpen; b.setAttribute("aria-expanded", String(dpMenuOpen)); }
@@ -600,18 +642,34 @@ function createFusionSimulationsUI(api, esc, username) {
     const c = (dpCat && dpCat.categories || []).find(x => x.id === id);
     return (c && c.lane) || "vm";
   }
+  // Populate runs in the background on the server; this starts it and follows progress until it ends.
   async function dpPopulateFusion(categories) {
-    const res = await dpPost("populate-fusion", { categories: categories && categories.length ? categories : undefined, paceMs: 250 });
-    if (res.status === "blocked-no-ingest") {
-      pilotEl("Status").textContent = res.message || "HTTP Ingest is not configured. Configure it on the Fusion connection, then try again.";
-      return res;
-    }
-    const when = new Date(res.endedAt || Date.now()).toLocaleString();
-    pilotEl("Status").textContent = "Populate Fusion: accepted " + (res.accepted || 0) + "/" + (res.entryCount || 0) +
-      " log variants (" + (res.lineCount || 0) + " records) · finished " + when +
-      " CT. Check Central Data Lake / detections in ~5–15 min.";
-    dpLastRun = { at: res.endedAt || Date.now(), runId: "populate-" + (res.startedAt || Date.now()), results: res.results || [] };
-    return res;
+    await dpPost("populate-fusion", { categories: categories && categories.length ? categories : undefined, paceMs: 250 });
+    pilotEl("Status").textContent = "Populate Fusion started…";
+    return dpFollowPopulate();
+  }
+  function dpFollowPopulate() {
+    return new Promise((resolve) => {
+      const tick = async () => {
+        if (!pilotNode) return resolve(null);
+        let job = null; try { job = await dpGet("populate-fusion"); } catch (e) { pilotEl("Status").textContent = e.message; return resolve(null); }
+        if (job.status === "running") {
+          pilotEl("Status").textContent = "Populating Fusion: " + (job.sent || 0) + (job.total ? "/" + job.total : "") + " log variants sent, " + (job.accepted || 0) + " accepted…";
+          dpPopTimer = setTimeout(tick, 2000); return;
+        }
+        if (job.status === "completed") {
+          pilotEl("Status").textContent = "Populate Fusion: accepted " + (job.accepted || 0) + "/" + (job.entryCount || 0) +
+            " log variants (" + (job.lineCount || 0) + " records) · finished " + dpWhen(job.endedAt || Date.now()) +
+            ". Check Central Data Lake and detections in about 5–15 minutes.";
+          dpLastRun = { at: job.endedAt || Date.now(), runId: "populate-" + (job.startedAt || Date.now()), results: job.results || [] };
+          dpRender();
+        } else if (job.status !== "idle") {
+          pilotEl("Status").textContent = job.message || job.error || ("Populate Fusion ended: " + job.status);
+        }
+        resolve(job);
+      };
+      tick();
+    });
   }
   async function dpRun() {
     if (pilotBusy) return;
@@ -619,8 +677,10 @@ function createFusionSimulationsUI(api, esc, username) {
     const logCats = cats.filter(id => dpCatLane(id) === "logs");
     const vmCats = cats.filter(id => dpCatLane(id) !== "logs");
     if (!cats.length && !chains.length) return;
+    if (!connected()) { pilotEl("Status").textContent = NOT_CONNECTED; return; }
     if ((vmCats.length || chains.length) && !tgts.length) {
-      pilotEl("Status").textContent = "Select a target VM for VM categories or attack chains.";
+      pilotEl("Status").textContent = dpTargets.length ? "Select a target VM for VM categories or attack chains."
+        : "No running VMs to run on. Start a Windows VM in Lab, then come back.";
       return;
     }
     pilotBusy = true; dpRenderRunBar();
@@ -651,9 +711,12 @@ function createFusionSimulationsUI(api, esc, username) {
   async function dpMenuAction(act) {
     dpMenuOpen = false; dpSyncMenu();
     if (pilotBusy) return;
+    if (act !== "cleanup" && !connected()) { pilotEl("Status").textContent = NOT_CONNECTED; return; }
     if (act === "cleanup") {
-      pilotBusy = true; pilotEl("Status").textContent = "Cleaning up the Detection Pack on TARGET1…";
-      try { const r = await dpPost("cleanup", {}); dpLastRun = null; pilotEl("Status").textContent = "Cleaned up TARGET1 (" + esc(r.status || "requested") + ")."; dpRender(); }
+      if (!dpDefault) { pilotEl("Status").textContent = "Pick a default target under Options first."; return; }
+      const name = dpDefaultName();
+      pilotBusy = true; pilotEl("Status").textContent = "Cleaning up the Detect pack on " + name + "…";
+      try { const r = await dpPost("cleanup", { vmid: dpDefault.vmid }); dpLastRun = null; pilotEl("Status").textContent = "Cleaned up " + name + " (" + (r.status || "requested") + ")."; dpRender(); }
       catch (e) { pilotEl("Status").textContent = e.message; } finally { pilotBusy = false; dpRenderRunBar(); }
       return;
     }
@@ -771,6 +834,7 @@ function createFusionSimulationsUI(api, esc, username) {
     if (pilotNode && pilotNode.parentNode) pilotNode.parentNode.removeChild(pilotNode);
     if (dpChainTimer) { clearInterval(dpChainTimer); dpChainTimer = null; }
     if (dpRunTimer) { clearInterval(dpRunTimer); dpRunTimer = null; }
+    if (dpPopTimer) { clearTimeout(dpPopTimer); dpPopTimer = null; }
     dpRunView = null; dpDrawer = null;
     pilotNode = null; pilotBusy = false; dpLastRun = null; dpMenuOpen = false; dpSchedOpen = false;
     dpCatSel.clear(); dpTgtSel.clear(); dpChainSel.clear(); dpItemSel.clear();

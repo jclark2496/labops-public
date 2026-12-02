@@ -3590,6 +3590,8 @@ const DETECT_PACK_IDS = (() => { try { return detectCatalog.loadManifest().scena
 const detectSchedules = require("./detect-schedules.js");
 const labopsVersion = require("./version.js");
 const labopsUpdates = require("./updates.js");
+const simSettings = require("./sim-settings.js").createSimSettings({
+  file: nodePath.join(nodePath.dirname(STATE_FILE), "simulation-settings.json"), atomicWriteJson });
 const detectScheduleStore = detectSchedules.createStore({
   file: nodePath.join(nodePath.dirname(STATE_FILE), "detect-schedules.json"), atomicWriteJson });
 // Category ids available to validate schedule/run requests (vm + log lanes).
@@ -3599,18 +3601,20 @@ function detectCategoryIds() {
     return detectCatalog.buildCategories({ manifest: detectCatalog.loadManifest(), pilot: DETECT_PILOT, logVariety }).map(c => c.id);
   } catch { return []; }
 }
-// runGuest for the pilot flow ONLY: owner-gated, VM-200-only, pack-scenario-only, test-lab acknowledged.
+// runGuest for the pilot flow ONLY: owner-gated, default-target-only, pack-scenario-only, test-lab acknowledged.
 // It calls run-detections through the same sanctioned guest runner the Chrome/Sophos jobs use, so there is
 // no new privileged path. Anything it cannot safely resolve degrades to the batch's "prepared" behaviour.
-const DETECT_VMID = 200; // TARGET1 — the single pilot VM the Detection Pack runs on.
-// Resolve the guest connection for the pilot VM, reusing the exact helpers the Chrome/Sophos jobs use.
-async function resolveDetectTarget(vmid = DETECT_VMID) {
+// The default target is a setting (Simulations → Default target, or LABOPS_SIM_TARGET_VMID); there is none
+// until the owner picks one.
+function defaultDetectVmid() { return simSettings.get().targetVmid; }
+// Resolve the guest connection for a target VM, reusing the exact helpers the Chrome/Sophos jobs use.
+async function resolveDetectTarget(vmid = defaultDetectVmid()) {
   const kind = "vm", id = vmid;
-  if (!activeConnection) return null;
+  if (!activeConnection || !Number.isInteger(id)) return null;
   const { vm } = await guestTarget(kind, id);
   if (!vm || vm.status !== "running") return null;
   if ((await guestOs(kind, vm, true)).value !== "windows") return null;
-  const connection = await guestJobConnection(kind, vm, "Choose a reachable address for VM 200 in Guest setup before running detections");
+  const connection = await guestJobConnection(kind, vm, `Choose a reachable address for VM ${id} in Guest setup before running detections`);
   return { id, connection };
 }
 // Dispatch a validated run-detections job through the shared guest runner. Returns the terminal event,
@@ -3620,43 +3624,49 @@ async function resolveDetectTarget(vmid = DETECT_VMID) {
 function detectEventOk(event) {
   return Boolean(event) && event.phase === "runner-complete" && event.status !== "unverified" && !event.diagnostic;
 }
-async function dispatchDetectJob(detect, vmid = DETECT_VMID) {
+async function dispatchDetectJob(detect, vmid = defaultDetectVmid()) {
   const target = await resolveDetectTarget(vmid);
   if (!target) return null;
   return runGuestRunnerOnce(
     { jobType: "run-detections", vmid: target.id, options: [], ...target.connection, providers: {}, detect: { ...detect, vmid: target.id },
       fixtureUrl: TEST_GUEST_FIXTURE_URL || undefined }, "runner-complete", 13 * 60 * 1000);
 }
-// runGuest for the pilot flow ONLY: owner-gated, VM-200-only, pack-scenario-only, test-lab acknowledged.
+// runGuest for the pilot flow ONLY: owner-gated, default-target-only, pack-scenario-only, test-lab acknowledged.
 async function runDetectionsOnGuest(job, { scenario, owner }) {
   try {
     if (!simulationOptions.ownerEligible(owner)) return "blocked";
     if (!DETECT_PACK_IDS.includes(scenario)) return "prepared"; // log-only / non-pack scenario: leave prepared
+    const vmid = defaultDetectVmid();
+    if (!vmid) return "prepared"; // no default target chosen yet
     const detect = detectCatalog.validateDetectRun(
-      { vmid: DETECT_VMID, verb: "run", scenarioId: scenario, testLabAck: true, runId: ("pilot-" + Date.now()).slice(0, 120) },
+      { vmid, verb: "run", scenarioId: scenario, testLabAck: true, runId: ("pilot-" + Date.now()).slice(0, 120) },
       DETECT_PACK_IDS);
-    const event = await dispatchDetectJob(detect);
+    const event = await dispatchDetectJob(detect, vmid);
     if (!event) return "prepared";
     return detectCatalog.normalizeStatus(detectEventOk(event) ? "ran" : "error");
   } catch { return "error"; }
 }
 
 // Candidate targets for the Detection Pack: running VMs from the existing LabOps/Proxmox inventory. The
-// pack installs on any of them; TARGET1 (VM 200) is the default and is known-installed. Other VMs report
-// installed=null (unknown) until a version probe confirms the pack. Reuses the same cluster listing the
+// pack installs on any of them; the owner's default target (if any) is listed first. VMs report
+// installed=null (unknown) until a version probe confirms the pack. No VM is ever invented. Reuses the same cluster listing the
 // rest of LabOps uses -- no new inventory source.
 async function detectTargets() {
   let vms = [];
   try { vms = DEMO ? client.vms : (await client.request("GET", "/cluster/resources?type=vm")).filter(vm => isAllowedQemu(vm, false)); } catch {}
+  const settings = simSettings.get(), def = settings.targetVmid;
   const out = [];
   for (const vm of vms) {
     if (vm.status !== "running") continue;
     out.push({ vmid: vm.vmid, name: vm.name || ("VM " + vm.vmid), running: true,
-      isDefault: vm.vmid === DETECT_VMID, installed: vm.vmid === DETECT_VMID ? true : null });
+      isDefault: vm.vmid === def, installed: null });
   }
-  if (!out.some(t => t.vmid === DETECT_VMID)) out.unshift({ vmid: DETECT_VMID, name: "TARGET1", running: null, isDefault: true, installed: true });
   out.sort((a, b) => (b.isDefault - a.isDefault) || (a.vmid - b.vmid));
-  return { targets: out, default: DETECT_VMID };
+  // The default is reported even when it is stopped or missing, so the UI can say so instead of guessing.
+  const defaultTarget = def ? { vmid: def, host: settings.targetHost,
+    name: (out.find(t => t.vmid === def) || {}).name || settings.targetHost || ("VM " + def),
+    running: out.some(t => t.vmid === def) } : null;
+  return { targets: out, default: def || null, defaultTarget, settings };
 }
 
 // Run one or more categories on one or more targets. Categories are the unit; each VM-lane category maps to
@@ -3722,9 +3732,11 @@ function detectChainRunsView() {
 
 // Use case 1: inject a broad realistic log spread into Fusion via saved HTTP Ingest (no VM).
 // Paced posts so we stay under typical ingest rate limits; owner session must already have configured ingest.
-async function populateFusionLogs({ categories, entries, paceMs = 250, owner } = {}) {
+let populateJob = null;
+const POPULATE_NO_INGEST = "HTTP Ingest is not set up yet. Open System → Sophos Fusion, add HTTP Ingest, then run Populate Fusion again.";
+async function populateFusionLogs({ categories, entries, paceMs = 250, owner, onProgress } = {}) {
   let grant = null; try { grant = sophos.savedHttpIngest(); } catch { grant = null; }
-  if (!grant) return { status: "blocked-no-ingest", results: [], message: "HTTP Ingest is not configured on this LabOps connection. Open Simulations → AI Defense / Fusion connection and configure HTTP Ingest, then run Populate Fusion again while signed in as owner." };
+  if (!grant) return { status: "blocked-no-ingest", results: [], message: POPULATE_NO_INGEST };
   const pace = Math.max(50, Math.min(5000, Number(paceMs) || 250));
   const built = containerLogVariety.buildVariety({
     nowMs: Date.now(),
@@ -3746,6 +3758,7 @@ async function populateFusionLogs({ categories, entries, paceMs = 250, owner } =
     }
     results.push({ id: entry.id, category: entry.category, vendor: entry.vendor, count: entry.count,
       status: r.status, httpStatus: r.httpStatus, ...(r.error ? { error: r.error } : {}) });
+    if (onProgress) onProgress({ sent: i + 1, total: built.length, accepted: results.filter(x => x.status === "accepted").length });
     if (i + 1 < built.length) await new Promise(res => setTimeout(res, pace));
   }
   const accepted = results.filter(x => x.status === "accepted").length;
@@ -3864,6 +3877,7 @@ const simulationOptions = {
   // Guest execution for pilot triggers runs labops-detect on the resolved VM 200 target via the shared
   // guest runner (owner-gated, pack-scenario-only, test-lab acknowledged); see DEPLOY-PILOT.md.
   runGuest: runDetectionsOnGuest,
+  simTarget: () => simSettings.target(),
   collectorConfigured: false,
 };
 const simulations = require("./fusion-simulations")({ ...simulationOptions, reviewKey: KEY });
@@ -6091,6 +6105,8 @@ async function handleRequest(req, res) {
       ownerSession(req);
       if (path === "/sophos/simulations" && req.method === "GET")
         return send(res, 200, simulations.snapshot());
+      if (path === "/sophos/simulations/settings" && req.method === "GET")
+        return send(res, 200, simSettings.get());
       if (path === "/sophos/simulations/pilot/catalog" && req.method === "GET")
         return send(res, 200, { catalog: await simulations.pilotCatalog() });
       if (path === "/sophos/simulations/detect-pack/catalog" && req.method === "GET") {
@@ -6105,17 +6121,26 @@ async function handleRequest(req, res) {
         return send(res, 200, detectChainsView());
       if (path === "/sophos/simulations/detect-pack/chains/status" && req.method === "GET")
         return send(res, 200, detectChainRunsView());
+      if (path === "/sophos/simulations/detect-pack/populate-fusion" && req.method === "GET")
+        return send(res, 200, populateJob ? { ...populateJob } : { status: "idle" });
       if (path === "/sophos/simulations/detect-pack/log-variety" && req.method === "GET")
         return send(res, 200, { entries: containerLogVariety.buildVariety({ nowMs: Date.now() }) });
       if (req.method !== "POST") throw err(405, "Method not allowed");
       const input = await body(req), owner = ownerSession(req);
+      if (path === "/sophos/simulations/settings") {
+        const saved = simSettings.set({ targetVmid: input.targetVmid, targetHost: input.targetHost });
+        audit("simulations.settings", { username: owner.username, targetVmid: saved.targetVmid, targetHost: saved.targetHost });
+        return send(res, 200, saved);
+      }
       if (path === "/sophos/simulations/detect-pack/cleanup" && req.method === "POST") {
-        // Owner-gated pack cleanup on VM 200 (cleanup --all) through the same sanctioned runner. Needs no
-        // testLabAck because it only removes the Detection Pack's own scheduled tasks and ledger artifacts.
-        const detect = detectCatalog.validateDetectRun({ vmid: DETECT_VMID, verb: "cleanup", all: true }, DETECT_PACK_IDS);
-        const event = await dispatchDetectJob(detect);
-        audit("simulations.detect_cleanup", { username: owner.username, ran: !!event });
-        return send(res, 200, { status: event ? detectCatalog.normalizeStatus("ran") : "prepared" });
+        // Owner-gated pack cleanup (cleanup --all) on the named or default target through the same sanctioned
+        // runner. Needs no testLabAck because it only removes the Detection Pack's own tasks and ledger files.
+        const vmid = input.vmid === undefined ? defaultDetectVmid() : require("./sim-settings.js").validVmid(input.vmid);
+        if (!vmid) throw err(409, "Choose a default simulation target in Simulations first.");
+        const detect = detectCatalog.validateDetectRun({ vmid, verb: "cleanup", all: true }, DETECT_PACK_IDS);
+        const event = await dispatchDetectJob(detect, vmid);
+        audit("simulations.detect_cleanup", { username: owner.username, vmid, ran: !!event });
+        return send(res, 200, { status: event ? detectCatalog.normalizeStatus("ran") : "prepared", vmid });
       }
       if (path === "/sophos/simulations/detect-pack/run") {
         const run = await runDetectCategories({ categories: input.categories, targets: input.targets, owner: owner.username });
@@ -6157,12 +6182,21 @@ async function handleRequest(req, res) {
       }
 
       if (path === "/sophos/simulations/detect-pack/populate-fusion") {
+        // Populate takes a while (paced posts), so it runs in the background and the page polls
+        // GET .../populate-fusion for progress. One run at a time.
         if (!simulationOptions.ownerEligible(owner.username)) throw err(403, "Owner access required");
-        const out = await populateFusionLogs({
+        let grant = null; try { grant = sophos.savedHttpIngest(); } catch { grant = null; }
+        if (!grant) return send(res, 409, { status: "blocked-no-ingest", error: POPULATE_NO_INGEST, message: POPULATE_NO_INGEST });
+        if (populateJob && populateJob.status === "running") throw err(409, "Populate Fusion is already running.");
+        const job = populateJob = { status: "running", startedAt: Date.now(), sent: 0, total: null, accepted: 0, owner: owner.username };
+        populateFusionLogs({
           categories: input.categories, entries: input.entries, paceMs: input.paceMs, owner: owner.username,
-        });
-        audit("simulations.populate_fusion", { username: owner.username, entryCount: out.entryCount, accepted: out.accepted, rejected: out.rejected, status: out.status });
-        return send(res, out.status === "blocked-no-ingest" ? 409 : 200, out);
+          onProgress: p => Object.assign(job, p),
+        }).then(out => {
+          Object.assign(job, out, { status: out.status === "completed" ? "completed" : out.status });
+          audit("simulations.populate_fusion", { username: owner.username, entryCount: out.entryCount, accepted: out.accepted, rejected: out.rejected, status: out.status });
+        }).catch(e => Object.assign(job, { status: "error", error: String(e && e.message || e).slice(0, 200), endedAt: Date.now() }));
+        return send(res, 202, { status: "running", startedAt: job.startedAt });
       }
       if (path === "/sophos/simulations/pilot/preview")
         return send(res, 200, simulations.pilotPreview(input));

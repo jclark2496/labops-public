@@ -28,6 +28,7 @@ function fixture(t, over = {}) {
         env.integrationId && { tenantId: env.tenant, integrationId: env.integrationId, key: "private-fixture" },
     },
     ownerEligible: () => env.owner,
+    simTarget: over.simTarget || (() => ({ vmid: 200, host: "TARGET1" })),
     now: () => new Date(env.time),
     runGuest: over.runGuest === undefined
       ? async (job) => { env.guestJobs.push(job); return "prepared"; }
@@ -114,4 +115,12 @@ test("a repeated batch at the same time does not double-deliver (claim ledger)",
   const first = env.deliveries.length;
   await service.pilotRun({ tenantId: env.tenant, day: "2026-12-01" }, "owner");
   assert.equal(env.deliveries.length, first, "second identical batch is idempotent");
+});
+
+test("poll searches every host when no default simulation target is set", async (t) => {
+  const { env, service } = fixture(t, { simTarget: () => ({ vmid: null, host: null }), detections: [] });
+  const run = await service.pilotRun({ tenantId: env.tenant, day: "2026-12-01" }, "owner");
+  assert.ok(run.receipts.filter(r => r.guestJob).every(r => r.guestJob.vmid === null));
+  await service.pilotPoll({ tenantId: env.tenant, runId: run.runId });
+  assert.equal(env.lastSearch.host, "");
 });
