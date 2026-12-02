@@ -121,9 +121,7 @@ class SetupConnectBrowserTests(unittest.TestCase):
         page.locator('#setupPassword').fill(PASSWORD)
         page.locator('#setupConfirmPassword').fill(PASSWORD)
         page.locator('#setupButton').click()
-        page.locator('#continueToLogin').click()
-        page.locator('#password').fill(PASSWORD)
-        page.locator('#loginButton').click()
+        # Creating the administrator signs you in and goes straight to the Proxmox step.
         page.wait_for_function("document.body.classList.contains('setup-connect')")
 
     def fill_connection(self, page, address):
@@ -171,6 +169,8 @@ class SetupConnectBrowserTests(unittest.TestCase):
             page.set_viewport_size({'width': 1440, 'height': 900})
 
             page.locator('#scopeSubmit').click()
+
+            page.locator('#skipSophosBtn').click()
             page.locator('#instance-201').wait_for()
             self.assertFalse(page.evaluate("document.body.classList.contains('setup-connect')"))
             self.assertTrue(page.locator('.rail').is_visible())
@@ -184,6 +184,7 @@ class SetupConnectBrowserTests(unittest.TestCase):
         self.fill_connection(page, f'127.0.0.1:{self.fake.server.server_port}')
         page.locator('[data-confirm-certificate]').click()
         page.locator('#scopeSubmit').click()
+        page.locator('#skipSophosBtn').click()
         page.locator('#instance-201').wait_for()
 
     def writes(self):
@@ -379,7 +380,13 @@ class SetupConnectBrowserTests(unittest.TestCase):
             page = browser.new_page(viewport={'width': 1440, 'height': 900})
             self.create_administrator(page)
             page.locator('#skipConnectBtn').click()
+            # Step 3 (Sophos Fusion) is optional too.
+            page.wait_for_function("document.body.classList.contains('setup-sophos')")
+            self.assertIn('Step 3 of 3', page.locator('#sophosSetupHead').inner_text())
+            page.locator('#skipSophosBtn').click()
             page.wait_for_function("document.querySelector('#lab').classList.contains('active')")
+            self.assertTrue(page.locator('#gettingStarted').is_visible())
+            self.assertIn('Connect Proxmox', page.locator('#gettingStarted').inner_text())
             self.assertFalse(page.evaluate("document.body.classList.contains('setup-connect')"))
             self.assertIn('Connect a Proxmox server', page.locator('#vms').inner_text())
             self.assertFalse(page.locator('#lab .toolbar').is_visible())

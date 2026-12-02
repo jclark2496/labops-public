@@ -51,7 +51,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        path: [http-updater, local, supplied, manual]
+        path: [http-updater, local, supplied, manual, manual-port]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5

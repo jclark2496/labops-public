@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Fresh-install checks with nothing connected (no Proxmox, no Sophos). Used by CI and the release matrix.
-#   tests/install/ci-install.sh http-updater|local|supplied|manual [workdir]
+#   tests/install/ci-install.sh http-updater|local|supplied|manual|manual-port [workdir]
 # Runs in the current checkout. Needs Docker with Compose v2, Python 3 with Playwright + Chromium.
 set -euo pipefail
 path="$1"
@@ -64,6 +64,16 @@ case "$path" in
     make setup-admin
     smoke --url http://127.0.0.1:18080
     ui --url http://127.0.0.1:18080
+    ;;
+  manual-port)
+    # A non-default web port with an .env that still lists the default setup origin (the old example
+    # value): first-admin setup must still work.
+    make init-config
+    sed -i.bak -e 's/^NGINX_PORT=.*/NGINX_PORT=18555/' -e 's|^LABOPS_SETUP_ALLOWED_ORIGINS=.*|LABOPS_SETUP_ALLOWED_ORIGINS=http://127.0.0.1:18080|' .env
+    make up
+    make setup-admin
+    smoke --url http://127.0.0.1:18555
+    ui --url http://127.0.0.1:18555
     ;;
   *) echo "unknown path $path" >&2; exit 2 ;;
 esac

@@ -51,7 +51,9 @@ In the Library, every Proxmox template is a source you can deploy straight away.
 
 ## First-run setup
 
-Setup is two steps. The first creates the administrator. The second, **Connect your Proxmox server**, appears straight after the first sign-in on a real-mode install that has no connection yet. It is the same connection section that lives under System, shown on its own, with **Skip for now** always available. In the synthetic demo there is nothing to connect, so the step does not appear.
+Setup is three steps. The first creates the administrator, and you stay signed in. The second, **Connect your Proxmox server**, appears straight after that (or at the first owner sign-in) on a real-mode install that has no connection yet. It is the same connection section that lives under System, shown on its own. The third, **Connect Sophos Fusion**, is optional. Both have **Skip and add later**, and nothing else in LabOps needs them. After setup, Lab shows a **Getting started** list of anything skipped, which you can dismiss. An installation that is already connected skips the steps. In the synthetic demo there is nothing to connect, so the steps do not appear.
+
+The connection form checks the address, token ID and secret before sending anything and points at the field to fix. If Proxmox refuses the connection, what you typed (including the secret) stays in the form; editing any field clears messages about the previous attempt.
 
 Nothing records that the step was skipped. It is offered once, after the administrator is created; from then on the server's real connection state decides what is shown. While LabOps is not connected, Lab shows a single **Connect a Proxmox server** prompt that opens the same section.
 
