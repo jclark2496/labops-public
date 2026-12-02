@@ -3,6 +3,11 @@
 # Changes are enabled so every flow can be exercised against the in-memory demo lab.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+need() { command -v "$1" >/dev/null 2>&1 || { echo "make preview needs $1. Fix: $2" >&2; exit 1; }; }
+need node "install Node.js 20 or later (https://nodejs.org, or: sudo apt-get install -y nodejs / brew install node)"
+need openssl "sudo apt-get install -y openssl (or: brew install openssl)"
+node -e 'process.exit(Number(process.versions.node.split(".")[0]) >= 20 ? 0 : 1)' \
+  || { echo "make preview needs Node.js 20 or later (found $(node --version))." >&2; exit 1; }
 dir="${LABOPS_PREVIEW_DIR:-data/preview}"
 port="${NGINX_PORT:-18180}"
 mkdir -p "$dir"

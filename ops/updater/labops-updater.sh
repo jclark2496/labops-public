@@ -1,90 +1,156 @@
 #!/usr/bin/env sh
 # LabOps updater sidecar.
 # The ONLY component granted the Docker socket. It watches a shared intent file written by the LabOps
-# API (which has no socket) and performs a safe compose upgrade/rollback with health verification.
+# API (which has no socket) and performs a safe compose upgrade/rollback with a health check.
 #
-# Flow for an "upgrade" intent:
-#   1. Tag the currently-running api image as labops-local-https:rollback-auto (last-good).
-#   2. docker pull the target image.
-#   3. Recreate the api service (compose up -d) pointing at the target image.
-#   4. Poll the health endpoint; on success write status=success.
-#   5. On any failure, retag last-good back and recreate -> auto-rollback, status=rolled-back.
-# A "rollback" intent recreates from labops-local-https:rollback-auto on demand.
+# Upgrade intent:
+#   1. Tag the image the api container runs now as labops-api:rollback (last good).
+#   2. Pull the target image (or use it if it is already loaded locally, for offline installs).
+#   3. Recreate the api service on the target image and record LABOPS_API_IMAGE in .env.
+#   4. Wait for /health; on success write state=success.
+#   5. On any failure, recreate on the last good image again (auto-rollback), state=rolled-back.
+# Rollback intent: recreate on labops-api:rollback.
 #
 # Env:
-#   LABOPS_UPDATE_DIR   shared dir with intent.json/status.json (default /updates)
-#   LABOPS_COMPOSE_DIR  host project dir mounted read-only-ish for compose files
-#   LABOPS_COMPOSE_PROJECT compose -p name
-#   LABOPS_HEALTH_URL   health check URL (default http://api:8081/health)
-#   LABOPS_API_SERVICE  compose service name (default api)
-#   LABOPS_POLL_SECONDS interval (default 5)
+#   LABOPS_UPDATE_DIR        shared dir with intent.json / status.json / updater.json (default /state/updates)
+#   LABOPS_COMPOSE_DIR       project directory mounted into this container (default /compose)
+#   LABOPS_COMPOSE_PROJECT   compose project name
+#   LABOPS_API_SERVICE       compose service name (default api)
+#   LABOPS_UPDATE_IMAGE_REPO only images from this repository are accepted (default ghcr.io/jclark2496/labops)
+#   LABOPS_POLL_SECONDS      interval (default 5)
 set -eu
 
-DIR="${LABOPS_UPDATE_DIR:-/updates}"
+DIR="${LABOPS_UPDATE_DIR:-/state/updates}"
 INTENT="$DIR/intent.json"
 STATUS="$DIR/status.json"
+HEARTBEAT="$DIR/updater.json"
 COMPOSE_DIR="${LABOPS_COMPOSE_DIR:-/compose}"
 PROJECT="${LABOPS_COMPOSE_PROJECT:-labops}"
-HEALTH_URL="${LABOPS_HEALTH_URL:-http://api:8081/health}"
 SERVICE="${LABOPS_API_SERVICE:-api}"
+REPO="${LABOPS_UPDATE_IMAGE_REPO:-ghcr.io/jclark2496/labops}"
 POLL="${LABOPS_POLL_SECONDS:-5}"
-ROLLBACK_TAG="labops-local-https:rollback-auto"
+ROLLBACK_TAG="labops-api:rollback"
+UPDATER_VERSION=2
 
 log() { echo "[labops-updater] $(date -u +%FT%TZ) $*"; }
 
+json_escape() { printf '%s' "$1" | sed 's/\\/\\\\/g; s/"/\\"/g' | tr -d '\n\r'; }
+
 write_status() {
-  state="$1"; msg="$2"; id="${3:-}"
+  state="$1"; msg="$(json_escape "$2")"; id="${3:-}"
   tmp="$STATUS.tmp.$$"
-  printf '{"state":"%s","message":"%s","intentId":"%s","updatedAt":"%s"}\n' \
-    "$state" "$msg" "$id" "$(date -u +%FT%TZ)" > "$tmp"
-  mv "$tmp" "$STATUS"
+  printf '{"state":"%s","message":"%s","intentId":"%s","rollbackAvailable":%s,"updatedAt":"%s"}\n' \
+    "$state" "$msg" "$id" "$(rollback_available)" "$(date -u +%FT%TZ)" > "$tmp"
+  chmod 0644 "$tmp"; mv "$tmp" "$STATUS"
 }
 
+heartbeat() {
+  tmp="$HEARTBEAT.tmp.$$"
+  printf '{"updater":"labops-updater","version":%s,"project":"%s","rollbackAvailable":%s,"seenAt":"%s"}\n' \
+    "$UPDATER_VERSION" "$(json_escape "$PROJECT")" "$(rollback_available)" "$(date -u +%FT%TZ)" > "$tmp"
+  chmod 0644 "$tmp"; mv "$tmp" "$HEARTBEAT"
+}
+
+rollback_available() { docker image inspect "$ROLLBACK_TAG" >/dev/null 2>&1 && echo true || echo false; }
+
+# Compose resolves relative bind mounts (./config, ./nginx/conf) against the project directory, and the
+# Docker daemon needs those as host paths. Expose the mounted project at its real host path.
+HOST_DIR=""
+prepare_project_dir() {
+  # Host-side runner (launchd/systemd): the project directory is already the real host path.
+  if [ ! -f /.dockerenv ]; then HOST_DIR="$COMPOSE_DIR"; return 0; fi
+  self="$(hostname)"
+  HOST_DIR="$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "'"$COMPOSE_DIR"'"}}{{.Source}}{{end}}{{end}}' "$self" 2>/dev/null || true)"
+  if [ -z "$HOST_DIR" ]; then log "cannot find the host path of $COMPOSE_DIR; is the updater running under compose?"; return 1; fi
+  if [ "$HOST_DIR" != "$COMPOSE_DIR" ] && [ ! -e "$HOST_DIR" ]; then
+    mkdir -p "$(dirname "$HOST_DIR")"
+    ln -s "$COMPOSE_DIR" "$HOST_DIR"
+  fi
+}
+
+compose() { ( cd "$HOST_DIR" && docker compose --project-directory "$HOST_DIR" -p "$PROJECT" "$@" ); }
+
+api_container() { compose ps -q "$SERVICE" 2>/dev/null | head -1; }
+
 running_image() {
-  docker inspect --format '{{.Config.Image}}' "$(docker compose -p "$PROJECT" ps -q "$SERVICE" 2>/dev/null)" 2>/dev/null || echo ""
+  c="$(api_container)"; [ -n "$c" ] || { echo ""; return; }
+  docker inspect --format '{{.Config.Image}}' "$c" 2>/dev/null || echo ""
 }
 
 health_ok() {
-  for _ in 1 2 3 4 5 6 7 8 9 10 11 12; do
-    code="$(docker run --rm --network "container:$(docker compose -p "$PROJECT" ps -q "$SERVICE")" curlimages/curl:8.10.1 -sk -o /dev/null -w '%{http_code}' "$HEALTH_URL" 2>/dev/null || echo 000)"
-    [ "$code" = "200" ] && return 0
+  for _ in 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18; do
+    c="$(api_container)"
+    if [ -n "$c" ] && docker exec "$c" node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))" >/dev/null 2>&1; then
+      return 0
+    fi
     sleep "$POLL"
   done
   return 1
 }
 
-recreate() { ( cd "$COMPOSE_DIR" && docker compose -p "$PROJECT" up -d --no-deps "$SERVICE" ); }
+# Record the image in .env so a later plain `docker compose up -d` keeps it.
+persist_image() {
+  envfile="$COMPOSE_DIR/.env"; [ -f "$envfile" ] || return 0
+  tmp="$(mktemp)"
+  grep -v '^LABOPS_API_IMAGE=' "$envfile" > "$tmp" || true
+  printf 'LABOPS_API_IMAGE=%s\n' "$1" >> "$tmp"
+  cat "$tmp" > "$envfile"; rm -f "$tmp"
+}
+
+recreate() {
+  export LABOPS_API_IMAGE="$1"
+  compose up -d --no-deps --no-build "$SERVICE"
+}
+
+valid_target() {
+  case "$1" in
+    "$REPO":*) tag="${1#"$REPO":}" ;;
+    *) return 1 ;;
+  esac
+  printf '%s' "$tag" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$|^(latest|beta)$'
+}
 
 do_upgrade() {
   id="$1"; image="$2"
+  if ! valid_target "$image"; then write_status "failed" "refused image $image (only $REPO:<version> is allowed)" "$id"; return 1; fi
   write_status "upgrading" "pulling $image" "$id"
   cur="$(running_image)"
-  [ -n "$cur" ] && docker tag "$cur" "$ROLLBACK_TAG" || true
-  if ! docker pull "$image"; then write_status "failed" "pull failed" "$id"; return 1; fi
-  # Point the service at the new image via an override env the compose file honors.
-  export LABOPS_API_IMAGE="$image"
-  if recreate && health_ok; then
+  if [ -z "$cur" ]; then write_status "failed" "the api service is not running" "$id"; return 1; fi
+  docker tag "$cur" "$ROLLBACK_TAG"
+  if ! docker pull "$image" >/dev/null 2>&1; then
+    if docker image inspect "$image" >/dev/null 2>&1; then log "pull failed; using the locally loaded $image"
+    else write_status "failed" "could not pull $image" "$id"; return 1; fi
+  fi
+  write_status "upgrading" "starting $image" "$id"
+  if recreate "$image" && health_ok; then
+    persist_image "$image"
     write_status "success" "upgraded to $image" "$id"; return 0
   fi
-  log "health failed, auto-rolling back to $cur"
-  export LABOPS_API_IMAGE="$cur"
-  recreate || true
-  if health_ok; then write_status "rolled-back" "upgrade failed; restored $cur" "$id";
-  else write_status "failed" "upgrade AND rollback health failed; manual attention" "$id"; fi
+  log "health check failed, rolling back to $cur"
+  recreate "$ROLLBACK_TAG" || true
+  if health_ok; then persist_image "$ROLLBACK_TAG"; write_status "rolled-back" "upgrade failed; restored the previous version" "$id"
+  else write_status "failed" "upgrade and rollback health checks failed; check docker compose logs api" "$id"; fi
   return 1
 }
 
 do_rollback() {
   id="$1"
-  write_status "rolling-back" "restoring $ROLLBACK_TAG" "$id"
-  export LABOPS_API_IMAGE="$ROLLBACK_TAG"
-  if recreate && health_ok; then write_status "rolled-back" "restored $ROLLBACK_TAG" "$id";
-  else write_status "failed" "rollback health failed" "$id"; fi
+  if [ "$(rollback_available)" != true ]; then write_status "failed" "no earlier version to roll back to" "$id"; return 1; fi
+  write_status "rolling-back" "restoring the previous version" "$id"
+  if recreate "$ROLLBACK_TAG" && health_ok; then persist_image "$ROLLBACK_TAG"; write_status "rolled-back" "restored the previous version" "$id"
+  else write_status "failed" "rollback health check failed; check docker compose logs api" "$id"; fi
 }
 
-log "watching $INTENT (project=$PROJECT service=$SERVICE)"
-last=""
+if [ ! -d "$DIR" ]; then
+  mkdir -p "$DIR"
+  # The API runs as an unprivileged user and must be able to write intent.json here.
+  chown "$(stat -c %u:%g "$(dirname "$DIR")")" "$DIR" && chmod 0700 "$DIR"
+fi
+prepare_project_dir
+log "watching $INTENT (project=$PROJECT service=$SERVICE host_dir=$HOST_DIR)"
+last="$(sed -n 's/.*"intentId"[: ]*"\([^"]*\)".*/\1/p' "$STATUS" 2>/dev/null | head -1 || true)"
 while true; do
+  heartbeat || true
   if [ -f "$INTENT" ]; then
     id="$(sed -n 's/.*"id"[: ]*"\([^"]*\)".*/\1/p' "$INTENT" | head -1)"
     if [ -n "$id" ] && [ "$id" != "$last" ]; then

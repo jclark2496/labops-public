@@ -26,6 +26,7 @@ from network_tls import configure_tls
 
 ROOT = Path(__file__).resolve().parents[1]
 TLS_OVERLAY = "compose.network-tls.yml"
+UPDATER_OVERLAY = "ops/updater/compose.updater.yml"
 
 
 def host_names():
@@ -59,15 +60,36 @@ def host_addresses():
         with contextlib.suppress(OSError):
             sock.connect(("192.0.2.1", 9))
             add(sock.getsockname()[0])
-    command = ["ip", "-o", "-4", "addr", "show", "up"] if shutil.which("ip") else ["ifconfig", "-a"]
-    if shutil.which(command[0]):
-        result = subprocess.run(command, capture_output=True, text=True)
-        for address in re.findall(r"\binet\s+(?:addr:)?([0-9.]+)", result.stdout):
+    for interface, address in interface_addresses():
+        if not VIRTUAL_INTERFACE.match(interface):
             add(address)
     with contextlib.suppress(OSError):
         for row in socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET):
             add(row[4][0])
     return addresses
+
+
+# Docker, VM and container bridges are never reachable from another device, so never list them.
+VIRTUAL_INTERFACE = re.compile(r"^(docker\d*|br-[0-9a-f]+|veth|virbr|vboxnet|vmnet|cni|flannel|cali|vxlan|tunl|kube|podman|lxcbr|lxdbr)")
+
+
+def interface_addresses():
+    """(interface, IPv4) pairs from `ip` or `ifconfig`."""
+    if shutil.which("ip"):
+        result = subprocess.run(["ip", "-o", "-4", "addr", "show", "up"], capture_output=True, text=True)
+        return re.findall(r"^\d+:\s+([^\s:@]+)\S*\s+inet\s+([0-9.]+)", result.stdout, re.MULTILINE)
+    if shutil.which("ifconfig"):
+        result = subprocess.run(["ifconfig", "-a"], capture_output=True, text=True)
+        pairs, current = [], ""
+        for line in result.stdout.splitlines():
+            head = re.match(r"^([^\s:]+):?\s", line)
+            if head:
+                current = head[1]
+            found = re.search(r"\binet\s+(?:addr:)?([0-9.]+)", line)
+            if found:
+                pairs.append((current, found[1]))
+        return pairs
+    return []
 
 
 # Match whole assignments before editing so a line inside a quoted multiline
@@ -143,9 +165,12 @@ def choose_mode():
 
 def network_settings(old, mode, hostname, port):
     files = old.get("COMPOSE_FILE", "docker-compose.yml").split(old.get("COMPOSE_PATH_SEPARATOR", os.pathsep))
-    files = [name for name in files if name and name != TLS_OVERLAY]
+    files = [name for name in files if name and name not in (TLS_OVERLAY, UPDATER_OVERLAY)]
+    updater = UPDATER_OVERLAY in old.get("COMPOSE_FILE", "")
     if mode != "http":
         files.append(TLS_OVERLAY)
+    if updater:
+        files.append(UPDATER_OVERLAY)
     return {
         "LABOPS_INSTALL_MODE": mode, "LABOPS_INSTALL_HOST": hostname,
         "LAB_BIND_ADDRESS": "0.0.0.0", "NGINX_PORT": str(port),
@@ -292,6 +317,55 @@ def print_access_urls(mode, port, hostname, bind, ips, names, tls_dir, fingerpri
         print("For browser features that need a secure connection, use HTTPS or localhost.")
 
 
+def check_prerequisites(need_openssl=True):
+    """Stop early with the exact command that fixes a missing prerequisite."""
+    linux = sys.platform.startswith("linux")
+    if not shutil.which("docker"):
+        raise ValueError("Docker is not installed.\n  Fix: " + (
+            "curl -fsSL https://get.docker.com | sh   (then log out and back in)" if linux else
+            "install Docker Desktop from https://www.docker.com/products/docker-desktop/ and start it"))
+    compose = subprocess.run(["docker", "compose", "version"], capture_output=True, text=True)
+    if compose.returncode != 0:
+        raise ValueError("Docker Compose v2 is missing.\n  Fix: " + (
+            "sudo apt-get install -y docker-compose-plugin   (or: sudo dnf install -y docker-compose-plugin)" if linux else
+            "update Docker Desktop, which includes Compose v2"))
+    info = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], capture_output=True, text=True)
+    if info.returncode != 0:
+        detail = (info.stderr or info.stdout).strip().splitlines()[-1:] or [""]
+        if "permission denied" in detail[0].lower():
+            raise ValueError("This user cannot use Docker.\n  Fix: sudo usermod -aG docker $USER   (then log out and back in)")
+        raise ValueError("Docker is installed but not running (" + detail[0] + ").\n  Fix: " + (
+            "sudo systemctl enable --now docker" if linux else "start Docker Desktop and wait until it says it is running"))
+    if need_openssl and not shutil.which("openssl"):
+        raise ValueError("openssl is needed to create certificates.\n  Fix: " + (
+            "sudo apt-get install -y openssl" if linux else "brew install openssl") +
+            "\n  Or choose plain HTTP: python3 scripts/install.py --mode http")
+
+
+def ask(prompt, validate, default=""):
+    """Prompt until the answer validates. Optional answers never end the install."""
+    while True:
+        value = input(prompt).strip() or default
+        problem = validate(value)
+        if not problem:
+            return value
+        print(problem)
+
+
+def hostname_problem(value):
+    if value and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", value):
+        return "Enter a DNS hostname or IPv4 address, without a scheme, path or port (or press Enter to skip)."
+    return None
+
+
+def port_free(port):
+    try:
+        check_available_port(port)
+        return True
+    except ValueError:
+        return False
+
+
 def install(args):
     path = ROOT / ".env"
     pending = ROOT / ".labops/pending-config"
@@ -308,12 +382,11 @@ def install(args):
         raise ValueError("This installation already has a configured HTTPS origin. Manage its existing proxy with its Compose configuration.")
     if os.environ.get("COMPOSE_FILE") or os.environ.get("COMPOSE_PATH_SEPARATOR"):
         raise ValueError("Unset shell COMPOSE_FILE and COMPOSE_PATH_SEPARATOR so the installer can select and persist the right ingress.")
-    if not shutil.which("docker"):
-        raise ValueError("Install Docker Engine or Docker Desktop with Compose v2, then rerun setup.")
-    subprocess.run(["docker", "compose", "version"], check=True)
-    subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"], check=True, stdout=subprocess.DEVNULL)
+    check_prerequisites(need_openssl=False)
     project = compose_project(old)
     mode = args.mode or saved_mode or choose_mode()
+    if mode != "http":
+        check_prerequisites(need_openssl=True)
     if mode == "supplied" and not hasattr(ssl, "VERIFY_X509_PARTIAL_CHAIN"):
         raise ValueError("For a supplied TLS chain, run the wizard with Python 3.10 or later built with OpenSSL.")
     if mode != "supplied" and (args.cert or args.key):
@@ -327,9 +400,10 @@ def install(args):
         external = proxy_origin(external)
     hostname = args.hostname or old.get("LABOPS_INSTALL_HOST", "")
     if mode == "local" and not hostname and not saved_mode and args.mode is None:
-        hostname = input("Optional DNS or Tailscale hostname for the certificate [use detected names and IPs]: ").strip()
+        hostname = ask("Optional DNS hostname for the certificate [use detected names and IPs]: ", hostname_problem)
     if mode == "supplied" and not hostname:
-        hostname = input("Hostname or IP on your certificate: ").strip()
+        hostname = ask("Hostname or IP on your certificate: ",
+                       lambda v: hostname_problem(v) or (None if v else "The certificate's hostname or IP is required for this mode."))
     if hostname and not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9.-]{0,252}", hostname):
         raise ValueError("Enter a DNS hostname or IPv4 address, without a scheme, path or port.")
     if mode == "supplied" and not hostname:
@@ -337,8 +411,16 @@ def install(args):
     port = args.port if args.port is not None else int(old.get("NGINX_PORT", "18080"))
     if not 1 <= port <= 65535:
         raise ValueError("The web port must be between 1 and 65535.")
-    if not old:
-        check_available_port(port)
+    if not old and not port_free(port):
+        if args.port is not None or not sys.stdin.isatty():
+            check_available_port(port)
+        suggestion = next((p for p in range(port + 1, port + 200) if port_free(p)), None)
+        if suggestion is None:
+            check_available_port(port)
+        answer = ask(f"Port {port} is already in use. Web port [{suggestion}]: ",
+                     lambda v: None if v.isdigit() and 1 <= int(v) <= 65535 and port_free(int(v)) else "Choose a free port number.",
+                     str(suggestion))
+        port = int(answer)
     ips = host_addresses()
     names = list(dict.fromkeys(([hostname] if hostname else []) + host_names() + ips))
     tls_dir = ROOT / ".labops/network/tls"
@@ -351,6 +433,10 @@ def install(args):
         fingerprint = configure_tls(ROOT, mode, [hostname] if mode == "supplied" else names, cert, key)
     updates = network_settings(old, mode, hostname, port)
     updates["COMPOSE_PROJECT_NAME"] = project
+    if args.updater:
+        files = updates["COMPOSE_FILE"].split(":")
+        if UPDATER_OVERLAY not in files:
+            updates["COMPOSE_FILE"] = ":".join(files + [UPDATER_OVERLAY])
     if saved_mode and old.get("LAB_BIND_ADDRESS"):
         updates["LAB_BIND_ADDRESS"] = old["LAB_BIND_ADDRESS"]
     if external is None and saved_mode == mode and old.get("LABOPS_PUBLIC_ORIGIN"):
@@ -377,17 +463,25 @@ def install(args):
     def compose(*parts):
         subprocess.run(["docker", "compose", *parts], cwd=ROOT, env=process_env, check=True)
     compose("config", "--quiet")
+    published = settings.get("LABOPS_API_IMAGE") or os.environ.get("LABOPS_API_IMAGE")
+    if published:
+        print(f"Using the published image {published}")
+        compose("pull", "api")
     if old:
-        compose("up", "-d", "--no-deps", "api", "nginx")
+        compose("up", "-d", *([] if published else ["--build"]), "--no-deps", "api", "nginx")
+        if args.updater:
+            compose("up", "-d", "--no-deps", "updater")
     else:
-        compose("up", "-d", "--build")
+        compose("up", "-d", *([] if published else ["--build"]))
     if mode != "http" and saved_mode in ("local", "supplied"):
         # A previous interrupted run or a renewal can leave nginx serving older in-memory PEMs.
         compose("exec", "-T", "nginx", "nginx", "-s", "reload")
     bind = updates["LAB_BIND_ADDRESS"]
     address = "127.0.0.1" if bind == "0.0.0.0" else bind
     wait_for_web(port, mode, hostname if mode == "supplied" else "localhost", tls_dir, address)
-    subprocess.run([sys.executable, "scripts/setup-admin.py"], cwd=ROOT, env=process_env, check=True)
+    admin = subprocess.run([sys.executable, "scripts/setup-admin.py"], cwd=ROOT, env=process_env)
+    if admin.returncode != 0:
+        print("\nLabOps is running, but the administrator was not created. Create it any time with: make setup-admin")
     print_access_urls(mode, port, hostname, bind, ips, names, tls_dir, fingerprint, updates["LABOPS_PUBLIC_ORIGIN"])
 
 
@@ -400,6 +494,7 @@ def main():
     parser.add_argument("--cert", type=Path, help="PEM certificate chain on this machine")
     parser.add_argument("--key", type=Path, help="Matching PEM private key on this machine")
     parser.add_argument("--configure-network", action="store_true", help="Apply network setup to an existing basic Compose installation")
+    parser.add_argument("--updater", action="store_true", help="Also run the optional updater helper so System -> Updates can upgrade and roll back (it gets Docker access)")
     args = parser.parse_args()
     if sys.version_info < (3, 9):
         parser.exit(1, "LabOps network setup requires Python 3.9 or later.\n")
