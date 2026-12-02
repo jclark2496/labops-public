@@ -50,9 +50,7 @@ class GuestSetupBrowserTests(unittest.TestCase):
         page.locator('#setupPassword').fill(PASSWORD)
         page.locator('#setupConfirmPassword').fill(PASSWORD)
         page.locator('#setupButton').click()
-        page.locator('#continueToLogin').click()
-        page.locator('#password').fill(PASSWORD)
-        page.locator('#loginButton').click()
+        # Creating the administrator signs you in and goes straight to the Proxmox step.
         page.wait_for_function("document.body.classList.contains('setup-connect')")
         page.locator('#proxmoxEndpoint').fill(f'127.0.0.1:{self.fake.server.server_port}')
         page.locator('#proxmoxTokenId').fill('tester@pve!labops')
@@ -60,6 +58,7 @@ class GuestSetupBrowserTests(unittest.TestCase):
         page.locator('#saveConnectionBtn').click()
         page.locator('[data-confirm-certificate]').click()
         page.locator('#scopeSubmit').click()
+        page.locator('#skipSophosBtn').click()
         page.locator('#instance-201').wait_for()
 
     def open_guest_tab(self, page):

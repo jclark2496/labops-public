@@ -321,5 +321,63 @@ class BrowserAuthenticationTests(unittest.TestCase):
 
 
 
+class FirstRunSetupTests(unittest.TestCase):
+    """Creating the first administrator signs you in, and the wizard state is kept per installation."""
+
+    def setUp(self):
+        # LABOPS_WEB_PORT stands in for a non-default NGINX_PORT; the allowed setup origins still name
+        # only the old default port, which used to make first-admin setup refuse its own address.
+        self.server = AuthServer(extra_env={"LABOPS_SETUP_ALLOWED_ORIGINS": "http://127.0.0.1:18080"})
+        self.server.extra_env["LABOPS_WEB_PORT"] = str(self.server.port)
+        self.server.close_process()
+        self.server.start()  # same port, now with LABOPS_WEB_PORT set
+        self.username, self.password = "first-owner", secrets.token_urlsafe(24)
+
+    def tearDown(self):
+        self.server.close()
+
+    def raw(self, method, path, body=None, headers=None):
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.port, timeout=5)
+        payload = json.dumps(body).encode() if body is not None else None
+        h = dict(headers or {})
+        if payload is not None:
+            h["Content-Type"] = "application/json"
+        connection.request(method, path, body=payload, headers=h)
+        response = connection.getresponse()
+        data = response.read()
+        cookies = [v for k, v in response.getheaders() if k.lower() == "set-cookie"]
+        connection.close()
+        return response.status, (json.loads(data) if data else {}), cookies
+
+    def test_setup_signs_in_and_onboarding_is_owner_state(self):
+        origin = f"http://127.0.0.1:{self.server.port}"
+        status, setup, cookies = self.raw("GET", "/auth/setup/status", headers={"X-LabOps-Local-Setup": "1"})
+        self.assertEqual(status, 200)
+        self.assertTrue(setup["browserSetupAvailable"], "the web port's loopback origin must be allowed")
+        setup_cookie = cookies[0].split(";", 1)[0]
+        status, result, cookies = self.raw("POST", "/auth/setup",
+            {"username": self.username, "password": self.password, "confirmPassword": self.password},
+            {"Cookie": setup_cookie, "Origin": origin, "X-CSRF-Token": setup["csrfToken"], "X-LabOps-Local-Setup": "1"})
+        self.assertEqual(status, 201, result)
+        self.assertTrue(result["signedIn"])
+        self.assertEqual(result["username"], self.username)
+        self.assertNotIn(self.password, json.dumps(result))
+        session = [c.split(";", 1)[0] for c in cookies if not c.split("=", 1)[1].startswith(";")]
+        session = [c for c in session if c.split("=", 1)[1]]
+        self.assertEqual(len(session), 1, cookies)
+        headers = {"Cookie": session[0], "Origin": origin}
+        status, me, _ = self.raw("GET", "/auth/session", headers=headers)
+        self.assertEqual((status, me["username"]), (200, self.username))
+        status, prefs, _ = self.raw("GET", "/onboarding", headers=headers)
+        self.assertEqual((status, prefs), (200, {"wizardDone": False, "checklistDismissed": False}))
+        status, prefs, _ = self.raw("POST", "/onboarding", {"wizardDone": True, "checklistDismissed": "yes"},
+                                    {**headers, "X-CSRF-Token": result["csrfToken"]})
+        self.assertEqual((status, prefs["wizardDone"], prefs["checklistDismissed"]), (200, True, False))
+        status, _, _ = self.raw("POST", "/onboarding", {"wizardDone": True}, headers)
+        self.assertEqual(status, 403, "onboarding changes need the CSRF token")
+        status, _, _ = self.raw("GET", "/onboarding")
+        self.assertEqual(status, 401)
+
+
 if __name__ == "__main__":
     unittest.main()

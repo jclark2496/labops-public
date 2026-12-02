@@ -78,6 +78,7 @@
           <header class="view-head">
             <div><h1 id="labTitle">Lab overview</h1><p id="labSummary" class="lede">Loading your instances…</p></div>
           </header>
+          <section id="gettingStarted" class="card getting-started" aria-labelledby="gettingStartedTitle" hidden></section>
           <div id="attention" class="attention"></div>
           <div id="nodes" class="capacity" aria-label="Host capacity"></div>
           <div class="inventory-heading"><h2>Instances</h2><span id="instanceTotal" class="count-tag"></span></div>
@@ -185,13 +186,13 @@
             <section id="settings" class="sys-section" aria-labelledby="settingsTitle">
               <div class="connect-head">
                 <div>
-                  <p id="setupStepLabel" class="setup-step hidden">Step 2 of 2</p>
+                  <p id="setupStepLabel" class="setup-step hidden">Step 2 of 3</p>
                   <div class="connection-heading"><h2 id="settingsTitle" tabindex="-1" class="section-title">Proxmox connection</h2>
                     <button id="proxmoxHelpBtn" class="help-trigger" aria-label="Proxmox connection help" aria-haspopup="dialog" type="button"><span aria-hidden="true">?</span></button>
                   </div>
                   <p id="settingsLede" class="lede">New connections are read-only until you turn on management.</p>
                 </div>
-                <button id="skipConnectBtn" class="btn hidden" type="button">Skip for now</button>
+                <button id="skipConnectBtn" class="btn hidden" type="button">Skip and add later</button>
               </div>
               <div id="wizardReview" class="connect-status"></div>
               <div class="actions"><button id="activateSettingsBtn" class="btn hidden" type="button">Apply saved connection</button></div>
@@ -250,8 +251,13 @@ pveum user token add labops@pve labops --privsep 0</pre>
             </section>
           </div>
           <div id="system-sophos" role="tabpanel" aria-labelledby="tab-sophos" tabindex="0" hidden>
+            <div id="sophosSetupHead" class="connect-head setup-only">
+              <div><p class="setup-step">Step 3 of 3</p><h2 id="sophosSetupTitle" class="section-title" tabindex="-1">Connect Sophos Fusion (optional)</h2>
+                <p class="lede">Connect a Sophos Central / Fusion tenant to see protection status and send simulations. Everything else works without it, and you can add it later under System → Sophos Fusion.</p></div>
+              <div class="actions"><button id="skipSophosBtn" class="btn" type="button">Skip and add later</button><button id="finishSetupBtn" class="btn btn-primary" type="button">Finish setup</button></div>
+            </div>
             <div class="card" id="sophosCard"><h2 tabindex="-1">Sophos Fusion <small>formerly Sophos Central</small></h2><div id="sophosStatus"></div></div>
-            <section class="card" aria-labelledby="aiPilotHeading">
+            <section class="card" id="aiPilotCard" aria-labelledby="aiPilotHeading">
               <h2 id="aiPilotHeading">AI Defense event simulation</h2>
               <p class="muted">Configure HTTP Ingest once for the connected test tenant. Preview the synthetic firewall event before sending it.</p>
               <div class="actions"><button class="btn small" id="aiAuthorizeTenant" type="button" hidden>Configure HTTP Ingest</button><button class="btn small" data-view="simulations" type="button">Open simulations</button><button class="btn small" id="previewAiEvent" type="button">Preview ChatGPT event</button></div>

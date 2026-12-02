@@ -1889,3 +1889,23 @@ body[data-access="operator"] .nav-link[data-view="simulations"] { display:none; 
 /* Software updates: keep the "Update channel" label readable at wide widths; the select keeps its natural size. */
 #updatesPanel .row>.grow{flex:1 1 12rem;min-width:min(12rem,100%)}
 #updatesPanel .row>select{flex:0 0 auto;width:auto;min-width:8.75rem;max-width:50%}
+
+/* First-run wizard, step 3 (Sophos Fusion), and the getting-started checklist */
+.setup-only{display:none}
+body.setup-sophos #sophosSetupHead{display:flex;margin-bottom:1rem}
+body.setup-sophos .rail,body.setup-sophos #lastUpdated,body.setup-sophos #refreshBtn,body.setup-sophos #system>:not(#system-sophos),body.setup-sophos #aiPilotCard,body.setup-sophos .breadcrumb,body.setup-sophos #deployBtn{display:none}
+body.setup-sophos .app{display:block}
+body.setup-sophos .top-brand{display:flex}
+body.setup-sophos .top{justify-content:space-between}
+body.setup-sophos .main{max-width:51.25rem;margin:0 auto}
+.getting-started{margin-bottom:1rem}
+.getting-started .gs-head{display:flex;align-items:center;justify-content:space-between;gap:1rem}
+.getting-started h2{margin:0;font-size:1rem}
+.getting-started ol{list-style:none;margin:.75rem 0 0;padding:0;display:grid;gap:.5rem}
+.getting-started li{display:flex;align-items:center;gap:.6rem}
+.getting-started li .gs-mark{width:1.25rem;height:1.25rem;border-radius:50%;border:2px solid var(--line, #c9ced6);display:inline-flex;align-items:center;justify-content:center;font-size:.75rem;flex:none}
+.getting-started li.done .gs-mark{background:var(--ok, #1f8a4c);border-color:var(--ok, #1f8a4c);color:#fff}
+.getting-started li.done .gs-label{color:var(--dim, #6b7280);text-decoration:line-through}
+.getting-started li a{margin-left:auto}
+.field-error{color:var(--bad, #b42318);font-size:.8125rem;margin:.25rem 0 0}
+input::placeholder,textarea::placeholder{color:var(--faint, #a3a9b3);opacity:.75}

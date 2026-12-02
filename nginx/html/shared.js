@@ -200,6 +200,7 @@ function showLogin() {
     return;
   }
   if (state.setupConnect) leaveSetupConnect();
+  if (state.setupSophos) leaveSetupSophos(false);
   state.csrf = "";
   state.username = "";
   clearInterval(state.poll);
@@ -253,8 +254,8 @@ async function unlock(event) {
     if (state.mustChangePassword) return;
     $("#authDialog").close();
     await loadAll();
-    // Straight after creating the administrator, offer the connection as the next setup step.
-    if (state.justCreated && state.config && state.config.mode !== "demo" && !state.adapterActive) enterSetupConnect();
+    // The first time an owner signs in to an unconnected installation, offer the setup steps.
+    await maybeStartWizard();
     state.justCreated = false;
   } catch (error) {
     $("#password").value = "";
@@ -292,6 +293,14 @@ async function createAdministrator(event) {
     $("#username").value = username;
     $("#setupPassword").value = "";
     $("#setupConfirmPassword").value = "";
+    if (result.signedIn && result.csrfToken) {
+      // Signed in already: go straight on to the next setup step instead of asking for the password again.
+      enterAccount(result);
+      $("#authDialog").close();
+      await loadAll();
+      await maybeStartWizard();
+      return;
+    }
     state.justCreated = true;
     $("#setupNextStep").textContent = modeGuidance(state.setupMode, true);
     authView("setupSuccess");
@@ -312,7 +321,8 @@ async function initializeAuth() {
       const result = await response.json();
       enterAccount(result);
       if (state.mustChangePassword) return;
-      return loadAll();
+      await loadAll();
+      return maybeStartWizard();
     }
     const [setup, health] = await Promise.all([
       fetch("/api/auth/setup/status"),
@@ -763,6 +773,7 @@ function render() {
   renderActivity();
   renderSystem();
   renderSheet();
+  renderGettingStarted();
   finishNavigation();
 }
 function showInventoryTime(readAt) {
@@ -1532,7 +1543,9 @@ function buildSteps(v) {
 function renderImageBuilds() {
   const root = $("#imageBuildList"), rows = state.imageBuilds;
   if (!rows.length)
-    return updateMarkup(root, empty("No images are being built", "Start a build with an operating system ISO to create a VM template."));
+    return updateMarkup(root, !state.adapterActive
+      ? empty("Connect Proxmox to build images", "Image builds run on your Proxmox server. Connect it first.", '<button class="btn btn-primary" data-goto="settings">Connect Proxmox</button>')
+      : empty("No images are being built", "Start a build with an operating system ISO to create a VM template."));
   updateMarkup(root, `<div class="library-list">${rows.map((v) => {
     const p = buildProgress(v);
     let progress = "Install the operating system in the VM console.";
@@ -1588,7 +1601,8 @@ function renderMedia() {
   const sections = Object.entries(groups).filter(([, rows]) => rows.length).map(([group, rows]) =>
     `<section><header class="library-heading"><h2>${titles[group]}</h2></header><div class="library-list">${rows.join("")}</div></section>`);
   updateMarkup($("#imageList"), sections.join("") + errors.join("") ||
-    empty("No installer media found", "No ISO or container template is visible on the configured storage."));
+    (!state.adapterActive ? empty("Connect Proxmox to see installer media", "ISOs and container templates are read from your Proxmox storage.", '<button class="btn btn-primary" data-goto="settings">Connect Proxmox</button>')
+      : empty("No installer media found", "No ISO or container template is visible on the configured storage.")));
 }
 async function loadConsoleCleanup() {
   const root = $("#consoleCleanup"), request = Symbol(), csrf = state.csrf;
@@ -2095,10 +2109,39 @@ function renderDiagnostics(result) {
   ];
   $("#scopeChoices").innerHTML = groups.map(([key, title, rows]) => `<fieldset><legend>${esc(title)}</legend>${rows.length ? rows.map((row) => `<label class="check-line"><input type="checkbox" data-scope="${key}" value="${esc(row.value)}" ${!restore || (saved[key] || []).map(String).includes(String(row.value)) ? "checked" : ""}> ${esc(row.label)}</label>`).join("") : `<p class="muted">None found</p>`}</fieldset>`).join("");
 }
+// Checked in the browser before anything is sent, so a typo is pointed out next to its field.
+function connectionFormProblem() {
+  const endpoint = normalizeEndpoint($("#proxmoxEndpoint").value), tokenId = $("#proxmoxTokenId").value.trim();
+  const secret = $("#proxmoxTokenSecret").value, needSecret = $("#proxmoxTokenSecret").required;
+  let url = null; try { url = new URL(endpoint); } catch {}
+  if (!url || url.protocol !== "https:") return ["proxmoxEndpoint", "Enter the address you use for the Proxmox web interface, such as 10.0.0.10 or pve.example.lan."];
+  if (!/^[^\s=!]+@[^\s=!]+![A-Za-z0-9._-]+$/.test(tokenId)) return ["proxmoxTokenId", "A token ID looks like user@realm!name, for example labops@pve!labops."];
+  if ((needSecret || secret) && !/^\S{16,}$/.test(secret.trim()))
+    return ["proxmoxTokenSecret", "Paste the token secret: the long value Proxmox showed once when the token was made."];
+  return null;
+}
+function clearConnectionProblems() {
+  $("#wizardConnectionError").textContent = "";
+  for (const id of ["proxmoxEndpoint", "proxmoxTokenId", "proxmoxTokenSecret"]) {
+    $("#" + id).removeAttribute("aria-invalid");
+    document.getElementById(id + "Problem")?.remove();
+  }
+}
+function showConnectionProblem(id, text) {
+  const input = $("#" + id);
+  input.setAttribute("aria-invalid", "true");
+  const note = document.createElement("p");
+  note.id = id + "Problem"; note.className = "field-error"; note.textContent = text;
+  input.setAttribute("aria-describedby", note.id);
+  input.insertAdjacentElement("afterend", note);
+  input.focus();
+}
 async function saveProxmoxConnection(event) {
   event.preventDefault();
   const button = $("#saveConnectionBtn");
-  $("#wizardConnectionError").textContent = "";
+  clearConnectionProblems();
+  const problem = connectionFormProblem();
+  if (problem) return showConnectionProblem(...problem);
   button.disabled = true;
   try {
     const endpoint = normalizeEndpoint($("#proxmoxEndpoint").value);
@@ -2111,7 +2154,7 @@ async function saveProxmoxConnection(event) {
     state.diagnostics = null;
     renderSettings();
   } catch (error) {
-    $("#proxmoxTokenSecret").value = "";
+    // Keep what was typed (including the secret) so a fix does not mean pasting it again.
     $("#wizardConnectionError").textContent = error.message;
     return;
   } finally { button.disabled = state.config.mode === "demo"; }
@@ -2163,7 +2206,7 @@ async function activateSettings() {
     state.onboarding = await api("/settings/proxmox/activate", { method: "POST" });
     notice("Connected to Proxmox. The connection is read-only.");
     await loadAll();
-    if (state.setupConnect) { leaveSetupConnect(); go("lab"); }
+    if (state.setupConnect) { leaveSetupConnect(); enterSetupSophos(); }
   } catch (error) {
     ($("#scopeCard").classList.contains("hidden") ? $("#wizardConnectionError") : $("#scopeError")).textContent = error.message;
     renderSettings();
@@ -2179,6 +2222,60 @@ function enterSetupConnect() {
   $("#settingsTitle").textContent = "Connect your Proxmox server";
   $("#tokenHelp").open = false;
   go("system/proxmox");
+}
+/* Step 3 of first-run setup: Sophos Fusion, optional. Skipping or finishing ends the wizard for good;
+   the getting-started checklist on Lab keeps anything skipped one click away. */
+function enterSetupSophos() {
+  state.setupSophos = true;
+  document.body.classList.add("setup-sophos");
+  go("system/sophos");
+  queueMicrotask(() => $("#sophosSetupTitle")?.focus({ preventScroll: true }));
+}
+function leaveSetupSophos(finished = true) {
+  state.setupSophos = false;
+  document.body.classList.remove("setup-sophos");
+  if (!finished) return;
+  saveOnboarding({ wizardDone: true });
+  go("lab");
+}
+async function saveOnboarding(change) {
+  try { state.onboardingPrefs = await api("/onboarding", { method: "POST", body: JSON.stringify(change) }); }
+  catch { state.onboardingPrefs = { ...(state.onboardingPrefs || {}), ...change }; }
+  renderGettingStarted();
+}
+async function maybeStartWizard() {
+  if (state.role !== "owner" || state.mustChangePassword || !state.config || state.config.mode === "demo") return;
+  let prefs;
+  try { prefs = await api("/onboarding"); } catch { return; }
+  try { state.simDefaultTarget = (await api("/sophos/simulations/settings")).targetVmid || null; } catch { state.simDefaultTarget = null; }
+  // Set the preferences and decide on the setup steps in the same tick, so nothing sees one without the other.
+  state.onboardingPrefs = prefs;
+  renderGettingStarted();
+  if (state.onboardingPrefs.wizardDone || state.setupConnect || state.setupSophos) return;
+  // An installation that is already connected has nothing to walk through.
+  if (state.adapterActive) return saveOnboarding({ wizardDone: true });
+  enterSetupConnect();
+}
+function renderGettingStarted() {
+  const root = $("#gettingStarted");
+  if (!root) return;
+  const prefs = state.onboardingPrefs;
+  const items = [
+    { label: "Create the administrator", done: true },
+    { label: "Connect Proxmox", done: Boolean(state.adapterActive), href: "#/system/proxmox" },
+    { label: "Connect Sophos Fusion (optional)", done: Boolean(state.sophos?.connected), href: "#/system/sophos" },
+    { label: "Choose a default simulation target (optional)", done: Boolean(state.simDefaultTarget), href: "#/simulations" },
+  ];
+  const show = Boolean(prefs) && state.role === "owner" && state.config?.mode !== "demo" && !prefs.checklistDismissed &&
+    !state.setupConnect && !state.setupSophos && items.some(i => !i.done);
+  root.hidden = !show;
+  if (!show) return void (root.innerHTML = "");
+  const left = items.filter(i => !i.done).length;
+  updateMarkup(root, `<div class="gs-head"><h2 id="gettingStartedTitle">Getting started <span class="count-tag">${left} left</span></h2>
+    <button type="button" class="btn small btn-quiet" data-dismiss-checklist>Dismiss</button></div>
+    <ol>${items.map(i => `<li class="${i.done ? "done" : ""}"><span class="gs-mark" aria-hidden="true">${i.done ? "✓" : ""}</span>
+      <span class="gs-label">${esc(i.label)}${i.done ? '<span class="sr-only"> (done)</span>' : ""}</span>
+      ${!i.done && i.href ? `<a class="btn small" href="${i.href}">Set up</a>` : ""}</li>`).join("")}</ol>`);
 }
 function leaveSetupConnect() {
   state.setupConnect = false;
@@ -5183,6 +5280,7 @@ function go(route, push = true, keepScroll = false) {
   let [view, section] = route.split("/");
   if (!VIEWS.includes(view) || (state.role === "operator" && !["lab","activity"].includes(view))) view = "lab";
   if (state.setupConnect) { view = "system"; section = "proxmox"; }
+  if (state.setupSophos) { view = "system"; section = "sophos"; }
 
   let path = view;
   if (view === "lab" && vmRoute && state.role !== "operator") {
@@ -5318,6 +5416,8 @@ document.addEventListener("click", (event) => {
     return;
   }
   if ((el = hit("data-system-tab"))) return go("system/" + el.dataset.systemTab);
+  if (hit("data-dismiss-checklist")) return saveOnboarding({ checklistDismissed: true });
+  if ((el = hit("data-goto")) && el.dataset.goto === "activity") { closeSheet(); return go("activity"); }
   if (hit("data-goto")) {
     closeSheet();
     go("system/proxmox");
@@ -5592,7 +5692,15 @@ $("#proxmoxConnectionForm").onsubmit = saveProxmoxConnection;
 $("#testConnectionBtn").onclick = testProxmoxConnection;
 $("#scopeForm").onsubmit = saveScope;
 $("#activateSettingsBtn").onclick = activateSettings;
-$("#skipConnectBtn").onclick = () => { leaveSetupConnect(); go("lab"); notice("Skipped. You can connect Proxmox any time from Lab or System."); };
+$("#skipConnectBtn").onclick = () => { leaveSetupConnect(); enterSetupSophos(); notice("Skipped. You can connect Proxmox any time from Lab or System."); };
+for (const id of ["proxmoxEndpoint", "proxmoxTokenId", "proxmoxTokenSecret"])
+  $("#" + id).addEventListener("input", () => {
+    // Editing the connection clears messages about the previous attempt.
+    clearConnectionProblems();
+    if (state.diagnostics) { state.diagnostics = null; $("#connectionDiagnostics").innerHTML = ""; $("#scopeCard").classList.add("hidden"); }
+  });
+$("#skipSophosBtn").onclick = () => { leaveSetupSophos(true); notice("Setup finished. Anything you skipped is on the Getting started list in Lab."); };
+$("#finishSetupBtn").onclick = () => { leaveSetupSophos(true); notice("Setup finished."); };
 $("#copyTokenScript").onclick = copyTokenScript;
 $("#proxmoxAdminBtn").onclick = () => openProxmoxAdmin("connect");
 $("#manualTokenRepair").onclick = () => openProxmoxAdmin("repair");

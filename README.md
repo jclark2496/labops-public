@@ -202,9 +202,11 @@ make setup-admin      # create the first administrator from a hidden prompt
 
 ### First run
 
-1. Open LabOps and create the **administrator** (username, password, confirmation). LabOps creates no default password.
-2. On a real install with no Proxmox connection, the next step is **Connect your Proxmox server**. You can skip it and do it later from System.
-3. Turn **management** on from System. It needs your password and the typed phrase `ENABLE MANAGEMENT`, and you choose the ID range LabOps may create instances in. Deleting only works inside that range.
+1. Open LabOps and create the **administrator** (username, password, confirmation). LabOps creates no default password, and you stay signed in. (If you created the administrator in the terminal, sign in once.)
+2. **Connect your Proxmox server.** No API token yet? Choose **Skip and add later**.
+3. **Connect Sophos Fusion** (optional). Choose **Skip and add later** if you don't use it.
+4. Lab shows a **Getting started** list with anything you skipped, one click from each setup page. Dismiss it when you're done. Everything works with nothing connected; empty pages say what is missing and link to the right setup step.
+5. Turn **management** on from System. It needs your password and the typed phrase `ENABLE MANAGEMENT`, and you choose the ID range LabOps may create instances in. Deleting only works inside that range.
 
 More detail: [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md).
 
@@ -234,7 +236,7 @@ More detail: [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md).
 | `LABOPS_RESET_SNAPSHOT` | The one snapshot name used by **Reset to baseline** (default `baseline`) |
 | `PROXMOX_URL`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_CA_FILE` | A connection defined in `.env`. You can instead connect from the browser |
 | `LAB_BIND_ADDRESS`, `NGINX_PORT` | Where the web interface listens. Keep `127.0.0.1` unless an authenticated private ingress has been reviewed |
-| `LABOPS_SETUP_ALLOWED_ORIGINS`, `LABOPS_PUBLIC_ORIGIN`, `LABOPS_SECURE_COOKIES` | The exact origins for first-run setup, and secure cookies for HTTPS |
+| `LABOPS_SETUP_ALLOWED_ORIGINS`, `LABOPS_PUBLIC_ORIGIN`, `LABOPS_SECURE_COOKIES` | Extra origins for first-run setup (the loopback address of `NGINX_PORT` is always allowed, so changing the port needs nothing else), and secure cookies for HTTPS |
 | `LABOPS_CONSOLE_ENABLED`, `LABOPS_CONSOLE_TTL_MS` | Remote consoles, off until reviewed, with a short session lifetime |
 | `LABOPS_GUEST_JOBS_ENABLED`, `LABOPS_GUEST_JOB_VM_IDS` | Guest jobs, off by default, with their own machine allowlist |
 | `LABOPS_AGENT_ARTIFACT_URL` / `_SHA256`, `LABOPS_ENDPOINT_ARTIFACT_URL` / `_SHA256`, `LABOPS_BROWSER_ARTIFACT_URL` / `_SHA256` | The installers offered under **Install software**, each a URL plus a SHA-256 |
@@ -374,9 +376,9 @@ Detailed reference for operators and reviewers. Most people can stop above and s
 
 ### First-run setup details
 
-On first open, LabOps presents a one-time administrator form with username, password, and confirmation. On a real-mode install with no Proxmox connection, the first sign-in continues to a second step that connects Proxmox from the browser, with a skip option; see [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md). In demo mode it states that the inventory is synthetic and that no Proxmox host is connected. LabOps creates no default browser password and does not persist a plaintext password. After setup, the same page becomes the normal sign-in screen. `make setup-admin` remains a local hidden-input recovery option if browser setup is disabled or unavailable.
+On first open, LabOps presents a one-time administrator form with username, password, and confirmation. On a real-mode install with no Proxmox connection, the first owner sign-in continues to optional steps that connect Proxmox and then Sophos Fusion from the browser, each with **Skip and add later**; see [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md). In demo mode it states that the inventory is synthetic and that no Proxmox host is connected. LabOps creates no default browser password and does not persist a plaintext password. After setup, the same page becomes the normal sign-in screen. `make setup-admin` remains a local hidden-input recovery option if browser setup is disabled or unavailable.
 
-Browser setup is enabled only for exact origins in `LABOPS_SETUP_ALLOWED_ORIGINS`, requires the nginx private-frontend marker plus a short-lived HttpOnly setup cookie and CSRF value, and disappears permanently after the first account is created. Keep the published port on `127.0.0.1`; the API does not infer client locality from its reverse-proxy socket or from forwarded client-address headers. The generated setup token remains server-side and is used only by the recovery command. The browser receives an HttpOnly, SameSite session cookie; the generated platform API key remains server-to-server authentication and is not a browser login. The private `.env` is mode `0600` and ignored by Git.
+Browser setup is enabled only for the loopback address of `NGINX_PORT` and the exact origins in `LABOPS_SETUP_ALLOWED_ORIGINS`, requires the nginx private-frontend marker plus a short-lived HttpOnly setup cookie and CSRF value, and disappears permanently after the first account is created. Keep the published port on `127.0.0.1`; the API does not infer client locality from its reverse-proxy socket or from forwarded client-address headers. The generated setup token remains server-side and is used only by the recovery command. The browser receives an HttpOnly, SameSite session cookie; the generated platform API key remains server-to-server authentication and is not a browser login. The private `.env` is mode `0600` and ignored by Git.
 
 ### Architecture
 

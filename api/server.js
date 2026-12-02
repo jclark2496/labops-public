@@ -64,8 +64,12 @@ const LAB_RESOURCE_DEFINITIONS = Object.freeze({
   dvwa: Object.freeze({ name: "DVWA", description: "Damn Vulnerable Web App — classic web attack training.", tags: ["SQLi", "XSS", "CSRF"] }),
   "juice-shop": Object.freeze({ name: "Juice Shop", description: "OWASP Juice Shop — modern app with 100+ challenges.", tags: ["OWASP", "REST API", "JWT"] }),
 });
+// The loopback address of the web port is always an allowed setup origin, so changing NGINX_PORT
+// never leaves first-admin setup refusing its own local address.
+const WEB_PORT = !NETWORK_INSTALL && /^\d{1,5}$/.test(env.LABOPS_WEB_PORT || "") && Number(env.LABOPS_WEB_PORT) <= 65535 ? env.LABOPS_WEB_PORT : "";
 const ORIGINS = csv(env.ALLOWED_ORIGINS),
-  SETUP_ORIGINS = csv(env.LABOPS_SETUP_ALLOWED_ORIGINS),
+  SETUP_ORIGINS = [...new Set([...csv(env.LABOPS_SETUP_ALLOWED_ORIGINS),
+    ...(WEB_PORT ? [`http://127.0.0.1:${WEB_PORT}`, `http://localhost:${WEB_PORT}`] : [])])],
   NODES = new Set(csv(env.LABOPS_ALLOWED_NODES || (DEMO ? "lab-a" : ""))),
   STORES = new Set(
     csv(env.LABOPS_ALLOWED_STORAGES || (DEMO ? "fast-lvm,iso-library" : "")),
@@ -857,6 +861,13 @@ function activeSession(req) {
   const auth = sessionAuth(req);
   if (!auth) throw err(401, "Sign in again");
   return auth;
+}
+const ONBOARDING_FILE = nodePath.join(nodePath.dirname(STATE_FILE), "onboarding.json");
+function readOnboarding() {
+  try {
+    const v = JSON.parse(fs.readFileSync(ONBOARDING_FILE, "utf8"));
+    return { wizardDone: v.wizardDone === true, checklistDismissed: v.checklistDismissed === true };
+  } catch { return { wizardDone: false, checklistDismissed: false }; }
 }
 function ownerSession(req) {
   const auth = activeSession(req);
@@ -5907,6 +5918,8 @@ async function handleRequest(req, res) {
     }
     if (path === "/updates/channel" && req.method === "POST") {
       const owner = ownerSession(req);
+      if (!originAllowed(req)) throw err(403, "Origin is not allowed");
+      requireCsrf(req, owner);
       const input = await body(req);
       const next = labopsUpdates.setChannel(input.channel);
       audit("updates.channel_set", { username: owner.user.username, channel: next.channel });
@@ -5914,6 +5927,8 @@ async function handleRequest(req, res) {
     }
     if (path === "/updates/upgrade" && req.method === "POST") {
       const owner = ownerSession(req);
+      if (!originAllowed(req)) throw err(403, "Origin is not allowed");
+      requireCsrf(req, owner);
       const input = await body(req);
       const intent = labopsUpdates.requestUpgrade({ targetVersion: input.targetVersion, image: input.image, requestedBy: owner.user.username });
       audit("updates.upgrade_requested", { username: owner.user.username, fromVersion: intent.fromVersion, targetVersion: intent.targetVersion, id: intent.id });
@@ -5921,6 +5936,8 @@ async function handleRequest(req, res) {
     }
     if (path === "/updates/rollback" && req.method === "POST") {
       const owner = ownerSession(req);
+      if (!originAllowed(req)) throw err(403, "Origin is not allowed");
+      requireCsrf(req, owner);
       const intent = labopsUpdates.requestRollback({ requestedBy: owner.user.username });
       audit("updates.rollback_requested", { username: owner.user.username, id: intent.id });
       return send(res, 202, { requested: true, intent });
@@ -5957,9 +5974,14 @@ async function handleRequest(req, res) {
         failedLogin(address);
         return send(res, 403, { error: "Setup session expired; reload LabOps and try again" });
       }
-      createFirstAdmin(await body(req), address);
-      res.setHeader("Set-Cookie", cookie("", 0, SETUP_COOKIE));
-      return send(res, 201, { ok: true });
+      const supplied = await body(req);
+      createFirstAdmin(supplied, address);
+      // Stay signed in: the person who just created the administrator goes straight on to setup.
+      const session = loginUser(supplied.username.trim(), supplied.password, address);
+      res.setHeader("Set-Cookie", [cookie("", 0, SETUP_COOKIE), ...(session ? [cookie(session.rawToken, SESSION_ABSOLUTE_MS)] : [])]);
+      if (session) audit("auth.login_succeeded", { username: session.user.username, via: "setup" });
+      return send(res, 201, { ok: true, ...(session ? { signedIn: true, username: session.user.username, role: session.user.role,
+        mustChangePassword: session.user.mustChangePassword, csrfToken: csrfFor(session.rawToken) } : {}) });
     }
     if (path === "/auth/setup/recovery" && req.method === "POST") {
       if (authState.users.length) return send(res, 404, { error: "Not found" });
@@ -6030,6 +6052,20 @@ async function handleRequest(req, res) {
     }
     if (auth.user?.mustChangePassword) throw err(403, "Choose your own password to continue");
     if (auth.user?.role === "operator") return await operatorRoute(req, res, path, auth);
+    // First-run wizard and getting-started checklist state (owner only, per installation).
+    if (path === "/onboarding" && req.method === "GET") {
+      ownerSession(req);
+      return send(res, 200, readOnboarding());
+    }
+    if (path === "/onboarding" && req.method === "POST") {
+      const owner = ownerSession(req);
+      const input = await body(req), next = { ...readOnboarding() };
+      for (const key of ["wizardDone", "checklistDismissed"]) if (typeof input[key] === "boolean") next[key] = input[key];
+      next.updatedAt = new Date().toISOString();
+      atomicWriteJson(ONBOARDING_FILE, next);
+      audit("onboarding.updated", { username: owner.user.username, wizardDone: next.wizardDone, checklistDismissed: next.checklistDismissed });
+      return send(res, 200, next);
+    }
     const assignmentTarget = path.match(/^\/people\/assignment-targets\/(\d+)$/);
     if (assignmentTarget && req.method === "GET") {
       if (auth.type !== "session") throw err(403, "Owner access required");

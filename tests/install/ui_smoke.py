@@ -29,14 +29,32 @@ def main():
     errors = []
     with sync_playwright() as p:
         browser = p.chromium.launch()
-        page = browser.new_page(viewport={"width": 1440, "height": 900}, ignore_https_errors=args.ignore_https_errors)
+        page = browser.new_page(viewport={"width": 1440, "height": 900}, ignore_https_errors=args.ignore_https_errors, bypass_csp=True)
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(args.url, wait_until="load")
         page.fill("#username", args.user)
         page.fill("#password", password)
         page.click("#loginButton")
+        # First sign-in to an unconnected install opens the setup steps; every one can be skipped.
+        # Wait until the app has decided whether to show the setup steps.
+        page.wait_for_function("document.body.classList.contains('setup-connect') || "
+                               "(typeof state !== 'undefined' && state.onboardingPrefs !== undefined)", timeout=30000)
+        if page.evaluate("document.body.classList.contains('setup-connect')"):
+            skip = page.locator("#skipConnectBtn")
+            if skip.inner_text().strip() != "Skip and add later":
+                errors.append("setup: the Proxmox step has no 'Skip and add later'")
+            if shots:
+                page.screenshot(path=str(shots / "setup-proxmox.png"), full_page=True)
+            skip.click()
+            page.wait_for_function("document.body.classList.contains('setup-sophos')", timeout=10000)
+            if shots:
+                page.screenshot(path=str(shots / "setup-sophos.png"), full_page=True)
+            page.click("#skipSophosBtn")
+            print("ok  setup steps skipped (Proxmox, Sophos Fusion)")
         page.wait_for_selector('.nav-link[data-view="lab"]', state="visible", timeout=20000)
         page.wait_for_timeout(1500)
+        if page.locator("#gettingStarted").is_visible():
+            print("ok  getting-started checklist is shown")
         for view in PAGES:
             page.click(f'.nav-link[data-view="{view}"]')
             page.wait_for_timeout(1200)
