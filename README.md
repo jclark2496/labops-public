@@ -1,84 +1,386 @@
+<div align="center">
+
 # LabOps
 
-LabOps is a small operations console for teams that need to see and safely manage an allowlisted Proxmox lab without handing operators a hypervisor shell. It puts inventory, template cloning, image-VM creation and finalization, lifecycle controls, baseline reset, snapshots, storage browsing, brokered remote consoles, and asynchronous task outcomes in one authenticated UI.
+**The lab manager for Proxmox.** Deploy machines from templates, build and manage images, and control Windows settings on each machine, all from one browser.
 
-The product is deliberately narrow. It manages infrastructure state, and it can run a fixed, reviewed library of **benign detection tests** (the Detect pack) on lab Windows machines you own, plus synthetic log data for a simulated company (Populate Fusion). It does not ship real malware or exploit payloads, run raw or arbitrary commands, acquire external images, or expose arbitrary provisioning shortcuts. See [Detect pack, attack chains and Populate Fusion](#detect-pack-attack-chains-and-populate-fusion).
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Release](https://img.shields.io/github/v/release/jclark2496/labops-public?display_name=tag)](https://github.com/jclark2496/labops-public/releases)
+[![Container image](https://img.shields.io/badge/ghcr.io-jclark2496%2Flabops-informational)](https://github.com/jclark2496/labops-public/pkgs/container/labops)
 
-## What an operator can do
+</div>
 
-- Review allowed nodes and VMs with current status, CPU, memory, and uptime.
-- Browse existing templates, storage pools, ISOs, and container templates.
-- Register an existing allowlisted Proxmox template as a versioned Library entry with resource defaults, then deploy it through the same guarded clone adapter with durable instance linkage.
-- Clone an existing VM template with an explicit target ID, name, node, storage, CPU, memory, and full/linked choice.
-- Start, gracefully shut down, force-stop, reboot, or delete an explicitly deletion-allowlisted stopped VM.
-- Bulk-delete selected stopped VMs only after every target passes preflight, with per-resource tasks and explicit uncertain outcomes.
-- Create, list, and roll back snapshots.
-- Reset a VM to one server-configured baseline snapshot.
-- Create an installer VM with a reviewed Linux or Windows hardware preset; Windows uses separate installer and driver ISOs plus UEFI/TPM/VirtIO defaults.
-- Review aggregate status from fixed server-configured HTTPS health endpoints.
-- Review original DVWA and Juice Shop resource cards, read real provider status, and request fixed start/stop actions for explicitly registered resources.
-- Open a short-lived RDP or VNC session through a per-session Guacamole user scoped to one connection.
-- Follow every accepted mutation through a server-side asynchronous task record with sanitized Proxmox task-log progress.
-- Review WSL prerequisites, manage validated local settings with masked secret status, and stage reviewed update/rollback candidates through explicit operator-run workflows.
+![The LabOps Lab overview: the Proxmox host's CPU and memory, and every instance with Connect, Start, Shut down and Manage buttons](docs/screenshots/lab-overview.png)
 
-Every mutation is off by default, constrained by server allowlists, and requires an exact confirmation phrase at the API. For a connection made in the browser, an administrator turns management on from the interface with their password and a typed phrase, and chooses the ID range LabOps may create and delete instances in; see [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md). The interface asks you to type that phrase for destructive or irreversible changes and sends it after a one-click review for routine ones. Unsupported operations are stated in the UI rather than represented by controls that do nothing.
+LabOps sits in front of a Proxmox server you already run. It shows your lab at a glance, deploys new machines from your templates, builds new images from installer ISOs, and manages each machine once it is running: power, snapshots, a remote desktop, local accounts, software, and the Windows settings that make a lab machine ready for its job. It does that without handing operators a hypervisor shell.
 
-## Finding your way around
+Nothing can change until an administrator turns management on. Every change then goes through an allowlist and an exact confirmation phrase, and it is recorded in an Activity log. See [Safety model](#safety-model).
 
-The interface has four places:
+LabOps also includes an optional set of harmless attack simulations and synthetic log data for security demos. That is one section of the product, not the whole of it. See [Simulations, Detect pack and Populate Fusion](#simulations-detect-pack-and-populate-fusion).
 
-- **Lab**: your instances, what is running, and what needs attention. Selecting an instance opens one panel with power, snapshots, guest setup, reset, and delete.
-- **Library**: reusable sources. Templates, image builds, installer media, and registered apps. Deploying a source makes a new instance and leaves the source unchanged.
-- **Activity**: every change you confirmed and its outcome.
-- **System**: service health, storage, the Proxmox connection, and what this installation is allowed to do.
+> All screenshots in this README come from the built-in synthetic preview (`make preview`), not from a real lab. The machines, names and numbers are made up.
 
-[docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md) covers the layout, the confirmation tiers, and where each earlier section moved.
+## Contents
 
-Management workflows are documented in [docs/OPERATOR_MANAGEMENT.md](docs/OPERATOR_MANAGEMENT.md). The bounded template-backed Library workflow and explicit ISO/disk/hosting next stages are documented in [docs/LIBRARY_WORKFLOW.md](docs/LIBRARY_WORKFLOW.md). Broader host setup and live in-product Git update/reset remain review-first local tools; the Proxmox onboarding UI stores its dedicated token write-only and never returns it.
+- [What you can do](#what-you-can-do)
+  - [See the whole lab](#see-the-whole-lab)
+  - [Deploy and provision](#deploy-and-provision)
+  - [Build and manage images](#build-and-manage-images)
+  - [Run each machine](#run-each-machine)
+  - [Control Windows from LabOps](#control-windows-from-labops)
+  - [People, roles and the Activity log](#people-roles-and-the-activity-log)
+  - [Connect Proxmox](#connect-proxmox)
+- [Quick start](#quick-start)
+- [Requirements](#requirements)
+- [Configuration](#configuration)
+- [Upgrade and rollback](#upgrade-and-rollback)
+- [Safety model](#safety-model)
+- [Try it without Proxmox: preview mode](#try-it-without-proxmox-preview-mode)
+- [Simulations, Detect pack and Populate Fusion](#simulations-detect-pack-and-populate-fusion)
+- [Reference](#reference): [architecture](#architecture), [real-mode install](#real-mode-install-and-configuration), [Proxmox token](#least-privilege-proxmox-token), [security controls](#security-controls), [support matrix](#support-matrix), [validation](#validation), [versioning](#versioning-and-updates)
+- [License](#license)
 
-## Run a Fusion validation from the terminal
+## What you can do
 
-An owner can approve one fixed validation job per connected Sophos tenant. It uses two batches totaling four Microsoft 365 and three security source records. The job runs on LabOps after the command exits and does not require a saved simulation plan.
+The interface has four places: **Lab** (your instances), **Library** (what you can deploy), **Activity** (every change and its outcome) and **System** (how this installation is connected and what it is allowed to do). Under 820 px wide the side rail becomes a bottom tab bar.
 
-From a client with Python 3.9 or later, use the installation's HTTPS origin and a server certificate trusted by the client's Python installation. Replace the example tenant ID and HTTP Ingest integration number with the destination you intend to approve. LabOps must already have that destination connected.
+### See the whole lab
 
-```bash
-python3 scripts/fusion-validation.py start --origin https://labops.example.lan --tenant-id YOUR_TENANT_ID --integration-id 9
-python3 scripts/fusion-validation.py status --origin https://labops.example.lan
-```
+- The **Lab** page shows the Proxmox host's CPU and memory (the bar turns amber above 85%) and every instance in one list. It refreshes every 10 seconds.
+- Each row shows the instance's address, CPU, memory and size, with **Connect**, **Start**, **Shut down** and **Manage** buttons.
+- Search by name or ID, and filter to **Running** or **Stopped**.
+- **Select for deletion** lets you pick stopped instances and delete them together. Deleting only works inside the VM ID range an administrator has set, and every target is checked first.
+- **Lab services** (the DVWA and Juice Shop practice targets) have start and stop controls in the Library. They are unconfigured until you register them.
+- Optional fixed HTTPS health checks roll up into one service-health status under System.
 
-Each invocation prompts for the LabOps owner username and password with input hidden. For unattended use, inject `LABOPS_OWNER_USERNAME` and `LABOPS_OWNER_PASSWORD` into the process environment through your secret manager. LabOps allows one active session per username. Either command replaces that owner's previous session, including a browser session. An approved job continues across sign-ins.
+### Deploy and provision
 
-`start` checks the selected tenant and integration before requesting the job. Both commands print the job as JSON. `{"job": null}` means the connected tenant has no recorded job. If the start response is interrupted, run `status` to see whether LabOps recorded the approval.
+![The Deploy an instance panel: a Windows template as the source, the instance name and VM ID, host, storage, CPU, memory and a full or linked copy](docs/screenshots/deploy.png)
 
-## Safe synthetic demo
+- **Deploy** is always available. Pick a source, then choose the instance **name**, **VM ID** (the next free ID in your allowed range is suggested), **host**, **disk storage**, **CPU**, **memory**, and a **full copy** or a faster **linked copy**.
+- The new instance is created **stopped**, remembers which template it came from, and the template is left unchanged.
+- **Save defaults** gives a Proxmox template a name, a version and default sizing, so a deploy starts filled in. Saved templates show their version in the Library.
+- **Reuse the template's guest sign-in** carries a saved Windows sign-in over to the copy.
+- Confirming a deploy means typing a phrase that names the template, its version and the VM ID.
 
-The demo uses labeled in-memory data. Demo startup deletes all Proxmox connection variables before the API is loaded, so it cannot reach a real host.
+### Build and manage images
+
+![Build an image, step one of four: name, VM ID, a Windows or Linux preset, an installer ISO and a driver ISO](docs/screenshots/build-image.png)
+
+Build a new template without leaving LabOps. The **Image builds** tab walks through four steps:
+
+1. **Build an image.** Give it a name and a VM ID inside the template ID range, choose a **Windows** preset (UEFI, TPM 2.0, VirtIO) or a **Linux** preset (standard SCSI), the installer ISO, a VirtIO driver ISO for Windows, and the hardware and placement.
+2. **Install the operating system** in the VM's remote console.
+3. **Create a local user** in the guest, using the built-in Windows or Linux playbook.
+4. **Make it a template.** Optionally run **Prepare with Sysprep** first: choose the changes up front, choose a **Base image** or a **Managed profile**, and the guest shuts down when it is done.
+
+![Installer media: the ISO files and container templates already on the server's storage](docs/screenshots/installer-media.png)
+
+**Installer media** lists the ISO files and container templates already on your allowlisted storage. Upload them in Proxmox, then refresh. LabOps never downloads or uploads images itself.
+
+### Run each machine
+
+![An instance's Overview tab: Shut down, Restart and Force stop, CPU and memory, configuration and access](docs/screenshots/instance.png)
+
+Selecting an instance opens one panel with three tabs.
+
+- **Overview:** **Shut down**, **Restart** and **Force stop**; CPU and memory use; where the instance was made from, its size and address; remote console and guest sign-in access; **Reset to baseline** (one configured snapshot); and **Delete**.
+- **Snapshots:** list, take and roll back snapshots.
+- **Manage:** Windows and software controls. See the next section.
+- **Remote console.** **Connect** opens an RDP or VNC session in the browser through Guacamole. Each session uses a short-lived user scoped to one connection and is cleaned up when it expires. A per-instance option accepts a self-signed certificate.
+
+![The Snapshots tab: a saved baseline and a form to take another](docs/screenshots/snapshots.png)
+
+### Control Windows from LabOps
+
+The **Manage** tab is where LabOps goes beyond Proxmox. It reaches into a running Windows machine and sets it up for its job.
+
+![The Manage tab: Windows sign-in verified, software, Windows settings as switches, and Lower defences for attack testing](docs/screenshots/windows-settings.png)
+
+**Connection.** Manage first shows whether Windows accepted the saved sign-in, with **Verify again** and **Connection details**.
+
+- Windows machines are managed over **WinRM with HTTPS and a pinned certificate**. **Check connection** reads the certificate and shows its SHA-256 fingerprint so you can confirm it.
+- **Turn it on for me** enables WinRM through the QEMU guest agent. A PowerShell fallback and an open-desktop button are also offered.
+- A short guest-setup checklist shows five things: management on, running, address, Windows sign-in, and connection.
+- **Linux machines** are managed over SSH with host-key pinning and a sudo-capable user. LabOps detects the operating system type.
+- Windows sign-ins are **encrypted at rest** (AES-256-GCM), bound to one machine, and never sent back to the browser.
+
+**Accounts.** List the guest's local accounts and create a user, disable a user or reset a password. Each action asks for its own typed phrase (`CREATE USER`, `DISABLE USER`, `RESET PASSWORD ON VM <id>`).
+
+**Install software.** Install from a package or from a URL with a SHA-256 checksum.
+
+| Item | What it does |
+| --- | --- |
+| Google Chrome | Built-in package |
+| Install the security-test agent | Installs the agent you configured (checksum-checked). It keeps running after a restart |
+| Install endpoint protection | Runs the endpoint installer you configured (checksum-checked) and leaves accounts alone |
+| Install a custom browser | Installs the browser package you configured after a checksum check |
+
+**Windows settings.** Each is a switch with a tooltip that says what it does. Choose the switches you want, then **Review changes** to see exactly what will be applied. Applying needs a typed phrase.
+
+| Setting | What it does |
+| --- | --- |
+| Enable RDP | Turns on Remote Desktop and allows it through Windows Firewall |
+| Set the demo wallpaper | Sets a plain LabOps wallpaper so lab machines are easy to recognise |
+| Keep the screen awake | Stops the display sleeping or showing a screensaver during a demo |
+| Always signed in for simulations | Keeps the lab user on the console so simulations can run any time. Turning it off restores the earlier sign-in settings |
+| No automatic restarts while signed in | Stops Windows Update restarting while someone is signed in |
+| Quiet browser first-run prompts | Hides Chrome and Edge welcome, default-browser, sign-in and sync prompts |
+| Tidy desktop shortcuts | Moves desktop shortcuts into a dated folder under Public. Deletes nothing |
+
+**Lower defences for attack testing.** For disposable lab machines only. These are high-impact, so they sit in their own section and are confirmed with a typed phrase.
+
+| Setting | What it does |
+| --- | --- |
+| Disable Windows Firewall | Turns Windows Firewall off on every network profile |
+| Disable Windows Defender | Turns off Defender real-time, download, behaviour and script scanning |
+| Disable Windows Update | Stops Windows Update and keeps it disabled until you turn it back on |
+| Disable LSASS protection | Turns off RunAsPPL on the sign-in process. A restart may be needed |
+| Disable Credential Guard | Turns off isolation for sign-in secrets. A restart may be needed |
+| Disable SMB signing | Stops requiring signed SMB traffic, which makes relay attacks possible |
+| Disable UAC | Removes administrator approval prompts. A restart may be needed |
+| Sign in automatically at startup | Saves the password in the registry so Windows signs in alone. Lab machines only |
+
+Profiles named **Unmanaged** and **Managed** are labels only. An Activity label identifies the run.
+
+![The Library Software tab: the built-in Google Chrome package and the custom installers](docs/screenshots/software.png)
+
+### People, roles and the Activity log
+
+- **People** (under System): **Owner** and **Operator** roles. Operators are assigned specific machines. Owners can add a user, reset a password, sign out a user's sessions and disable a user.
+- Sessions use HttpOnly cookies with CSRF protection, and end after **30 minutes idle** or **8 hours** in total.
+- **Activity** lists every confirmed change and its outcome, grouped into **needs you**, **in progress** and **finished**. A task that needs a manual check says what to verify.
+- Every accepted change is a durable asynchronous task. If an outcome is ambiguous, it is marked `manual-reconciliation` and is never repeated automatically.
+
+### Connect Proxmox
+
+- **Set up Proxmox for me** asks once for a Proxmox administrator sign-in, creates a role named `LabOps`, the user `labops@pve` and an API token, then drops the password. It works with accounts that do not use two-factor sign-in.
+- Prefer to do it yourself? The same step shows the manual `pveum` commands, with a scope picker and a **Fix permissions** action if access falls short.
+- The Proxmox certificate is either verified against a certificate authority or confirmed by its SHA-256 fingerprint. There is no insecure toggle.
+- **System** shows the Proxmox connection, storage pools, the ID ranges LabOps may use, the security-console connection, and software updates.
+
+## Quick start
+
+### Try it in two commands (no Proxmox needed)
 
 ```bash
 make init-config
-make demo
-# open http://127.0.0.1:18080
-```
-
-On first open, LabOps presents a one-time administrator form with username, password, and confirmation. On a real-mode install with no Proxmox connection, the first sign-in continues to a second step that connects Proxmox from the browser, with a skip option; see [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md). In demo mode it states that the inventory is synthetic and that no Proxmox host is connected. LabOps creates no default browser password and does not persist a plaintext password. After setup, the same page becomes the normal sign-in screen. `make setup-admin` remains a local hidden-input recovery option if browser setup is disabled or unavailable.
-
-Browser setup is enabled only for exact origins in `LABOPS_SETUP_ALLOWED_ORIGINS`, requires the nginx private-frontend marker plus a short-lived HttpOnly setup cookie and CSRF value, and disappears permanently after the first account is created. Keep the published port on `127.0.0.1`; the API does not infer client locality from its reverse-proxy socket or from forwarded client-address headers. The generated setup token remains server-side and is used only by the recovery command. The browser receives an HttpOnly, SameSite session cookie; the generated platform API key remains server-to-server authentication and is not a browser login. The private `.env` is mode `0600` and ignored by Git. Demo mutations remain disabled unless you explicitly run:
-
-```bash
-LABOPS_MUTATIONS_ENABLED=true make demo
-```
-
-Those mutations change only the in-memory synthetic inventory and disappear when the process exits.
-
-To try every flow without touching your own `.env` or state, use the preview instead. It runs the same synthetic demo with mutations enabled and throwaway state under the git-ignored `data/preview`:
-
-```bash
 make preview
 # open http://127.0.0.1:18180
 ```
 
-## Architecture
+The preview runs the whole interface on synthetic machines with throwaway state. See [preview mode](#try-it-without-proxmox-preview-mode).
+
+### Run the container
+
+```bash
+docker run -d --name labops -p 18080:8081 \
+  -v labops-data:/var/lib/labops \
+  ghcr.io/jclark2496/labops:latest
+# or pin a version: ghcr.io/jclark2496/labops:0.6.1
+```
+
+### Install the full stack with Docker Compose
+
+The full stack adds Guacamole (remote consoles), PostgreSQL and a Caddy reverse proxy for HTTPS on your network.
+
+```bash
+git clone https://github.com/jclark2496/labops-public.git
+cd labops-public
+python3 scripts/install.py
+```
+
+The installer asks how people will connect:
+
+1. HTTPS with a locally generated certificate (recommended). Trust its public root once on each client.
+2. HTTPS with your own certificate and private key.
+3. HTTP on a trusted network, or behind your own HTTPS proxy. Direct HTTP carries sign-ins in cleartext.
+
+It then starts the stack and prompts you, with input hidden, to create the first administrator. Use WSL on Windows. See [docs/TRUSTED_LAN_HTTPS.md](docs/TRUSTED_LAN_HTTPS.md).
+
+Prefer to do it by hand?
+
+```bash
+make init-config      # generates .env and private credentials; nothing is started
+# edit .env, keeping LABOPS_MUTATIONS_ENABLED=false for the first connection
+make preflight        # validates code and Compose configuration
+make up               # starts the stack
+make setup-admin      # local recovery: create the first administrator from a hidden prompt
+```
+
+### First run
+
+1. Open LabOps and create the **administrator** (username, password, confirmation). LabOps creates no default password.
+2. On a real install with no Proxmox connection, the next step is **Connect your Proxmox server**. You can skip it and do it later from System.
+3. Turn **management** on from System. It needs your password and the typed phrase `ENABLE MANAGEMENT`, and you choose the ID range LabOps may create instances in. Deleting only works inside that range.
+
+More detail: [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md).
+
+## Requirements
+
+| Need | Details |
+| --- | --- |
+| Proxmox | A Proxmox VE server with API access. QEMU virtual machines only. LXC containers are not managed. One Proxmox API address per LabOps installation. The Proxmox guest-agent privilege differs between Proxmox 8 (`VM.Monitor`) and Proxmox 9 (`VM.GuestAgent.Unrestricted`) |
+| Docker | Docker Engine or Docker Desktop with Compose v2, for the container stack. The `ghcr.io/jclark2496/labops` image is published for `linux/amd64` and `linux/arm64`. The bundled Guacamole images are `amd64`, which Docker Desktop can emulate on Apple silicon |
+| Python | Python 3.9 or later to run `scripts/install.py` and the helper scripts. On Windows, use a WSL Linux shell with Docker available |
+| Node.js | Node.js 20 or later, only for local validation, `make demo` and `make preview` |
+| Windows guests | The QEMU guest agent for **Turn it on for me**. WinRM over HTTPS for management |
+| Linux guests | SSH with a sudo-capable user |
+| Browser | A current browser. HTTPS or `localhost` for features that need a secure connection |
+
+## Configuration
+
+`make init-config` writes a private `.env` (mode `0600`, ignored by Git) with generated secrets, plus private files under `config/`. Start from [`.env.example`](.env.example), which documents every setting. The ones you will touch most:
+
+| Setting | Purpose |
+| --- | --- |
+| `LABOPS_DEMO_MODE` | `true` for the synthetic demo, `false` for a real Proxmox connection |
+| `LABOPS_MUTATIONS_ENABLED` | Master switch for changes. Keep `false` until you have reviewed the allowlists |
+| `LABOPS_ALLOWED_NODES`, `LABOPS_ALLOWED_VM_IDS`, `LABOPS_ALLOWED_TEMPLATE_IDS`, `LABOPS_ALLOWED_DELETE_VM_IDS` | The nodes and ID ranges LabOps may touch. The delete range is separate and narrower |
+| `LABOPS_ALLOWED_STORAGES`, `LABOPS_ALLOWED_BRIDGES` | The storage and network bridges LabOps may use |
+| `LABOPS_RESET_SNAPSHOT` | The one snapshot name used by **Reset to baseline** (default `baseline`) |
+| `PROXMOX_URL`, `PROXMOX_TOKEN_ID`, `PROXMOX_TOKEN_SECRET`, `PROXMOX_CA_FILE` | A connection defined in `.env`. You can instead connect from the browser |
+| `LAB_BIND_ADDRESS`, `NGINX_PORT` | Where the web interface listens. Keep `127.0.0.1` unless an authenticated private ingress has been reviewed |
+| `LABOPS_SETUP_ALLOWED_ORIGINS`, `LABOPS_PUBLIC_ORIGIN`, `LABOPS_SECURE_COOKIES` | The exact origins for first-run setup, and secure cookies for HTTPS |
+| `LABOPS_CONSOLE_ENABLED`, `LABOPS_CONSOLE_TTL_MS` | Remote consoles, off until reviewed, with a short session lifetime |
+| `LABOPS_GUEST_JOBS_ENABLED`, `LABOPS_GUEST_JOB_VM_IDS` | Guest jobs, off by default, with their own machine allowlist |
+| `LABOPS_AGENT_ARTIFACT_URL` / `_SHA256`, `LABOPS_ENDPOINT_ARTIFACT_URL` / `_SHA256`, `LABOPS_BROWSER_ARTIFACT_URL` / `_SHA256` | The installers offered under **Install software**, each a URL plus a SHA-256 |
+| `LABOPS_UPDATE_CHANNEL` | `stable` or `beta` |
+| `LABOPS_WORLD_DOMAIN` | Optional. Sets the domain used for Populate Fusion's made-up company |
+
+Files under `config/`:
+
+| File | Purpose |
+| --- | --- |
+| `console-credentials.example.json` | Example remote-console map (protocol, host, port, user) per VM ID. Copy only the VMs you need into `config/console-credentials.json`, which `make init-config` creates empty |
+| `lab-resources-provider.example.json` | Example for the optional Lab services provider |
+| `guest-credentials.json` | Created empty and private for guest jobs. Never commit it |
+
+Example `.env` values for a first real connection:
+
+```dotenv
+LABOPS_DEMO_MODE=false
+LABOPS_MUTATIONS_ENABLED=false
+LABOPS_ALLOWED_NODES=lab-node-1
+LABOPS_ALLOWED_VM_IDS=200-299
+LABOPS_ALLOWED_TEMPLATE_IDS=9000-9099
+LABOPS_ALLOWED_DELETE_VM_IDS=200-299
+LABOPS_ALLOWED_STORAGES=lab-lvm,lab-iso
+LABOPS_ALLOWED_BRIDGES=vmbr0
+LABOPS_RESET_SNAPSHOT=baseline
+```
+
+Details for each setting are in [Real-mode install and configuration](#real-mode-install-and-configuration) below.
+
+## Upgrade and rollback
+
+**In the app.** **System → Software updates** checks GitHub Releases daily and on demand, shows a "vX available" badge with release notes, and has a **Stable / Beta** channel toggle. With the optional `labops-updater` sidecar installed:
+
+- **Upgrade** tags the running image as last-good, pulls the new image, recreates the stack and checks `/health`. If the new version is unhealthy, it **rolls back automatically**.
+- **Roll back** restores the previous image whenever you choose.
+- The LabOps API itself never holds the Docker socket. Only the small sidecar does. See [ops/updater/README.md](ops/updater/README.md).
+
+![System: Software updates with the installed version, the Stable channel, Check for updates and Roll back](docs/screenshots/system-updates.png)
+
+**By hand.** Pin a new image tag and recreate the container. Data in the `/var/lib/labops` volume is kept, and the on-disk state is migrated forward on start.
+
+```bash
+docker pull ghcr.io/jclark2496/labops:<version>
+docker rm -f labops
+docker run -d --name labops -p 18080:8081 \
+  -v labops-data:/var/lib/labops \
+  ghcr.io/jclark2496/labops:<version>
+```
+
+To roll back, run the same commands with the earlier version tag. On a Compose install, set the `api` image to `ghcr.io/jclark2496/labops:<version>` and run `docker compose up -d --no-deps api`.
+
+## Safety model
+
+LabOps is read-only until an administrator opts in, and it is built so that a mistake or a stolen session cannot reach past the lab.
+
+| Control | What it means |
+| --- | --- |
+| Read-only by default | Every change is off until management is turned on with the administrator's password and the typed phrase `ENABLE MANAGEMENT` |
+| Scoped ID ranges | LabOps creates only inside the range you choose, and deletes only inside a separate, narrower range. Templates and builds are excluded |
+| Exact confirmations | The API requires an exact phrase for each change, for example `DEPLOY <name>@<version> TO <vmid>`. The UI uses four tiers: immediate, review in a panel, one-click review, and typed phrase |
+| Allowlists | Nodes, storage, bridges, VM IDs and template IDs are mandatory in real mode |
+| Verified TLS | A certificate is verified or fingerprint-confirmed before the API token is sent. There is no insecure toggle |
+| No back doors | No arbitrary command, no arbitrary URL download, no raw Proxmox proxy endpoint, and no Docker socket for the API |
+| Encrypted guest secrets | Windows sign-ins are encrypted at rest, bound to one resource, and never returned to the browser |
+| Sessions | HttpOnly cookies, CSRF protection, 30-minute idle and 8-hour absolute limits |
+| Roles | Owner and Operator. Operators get only the machines assigned to them |
+| Durable tasks | Every accepted change is a recorded task. Ambiguous outcomes are held for manual reconciliation, never repeated |
+| Benign simulations | Test artifacts and fake data only. A real run needs an explicit lab acknowledgement |
+
+The full list is under [Security controls](#security-controls).
+
+## Try it without Proxmox: preview mode
+
+```bash
+make init-config
+make preview
+# open http://127.0.0.1:18180
+```
+
+The preview runs the same synthetic demo with changes enabled and **throwaway state** under the git-ignored `data/preview`, so you can try every flow without touching your own `.env`. Demo startup deletes all Proxmox connection variables before the API loads, so it cannot reach a real host. The screenshots in this README were taken from it.
+
+For a loopback-only demo that uses your `.env`, run `make demo` (open `http://127.0.0.1:18080`). Demo changes affect only the in-memory synthetic inventory and disappear when the process exits. To allow them, run `LABOPS_MUTATIONS_ENABLED=true make demo`.
+
+## Simulations, Detect pack and Populate Fusion
+
+LabOps includes an optional security-testing layer for a lab that already runs a security product. It is built from **test artifacts and fake data only**, and it is off unless an operator turns it on. Everything above works without it.
+
+![The Simulations page: the Detect pack with twelve cards of detections, search and filter chips](docs/screenshots/detect-pack.png)
+
+**Detect pack.** A PowerShell module (`detect-pack/`) deployed to a lab Windows machine. The Simulations page shows **12 cards**: an **Attack chains** card plus 11 categories, with search and filter chips. Open a card to choose individual detections, then run now or on a **daily**, **weekly** or **interval** schedule.
+
+- **Attack chains**: the ordered multi-step stories below
+- **AI apps / GenAI**: 31 popular AI apps
+- **Malware and AMSI**, **Scripting / PowerShell**, **Credential access**, **Lateral movement and discovery**, **Ransomware behaviour**, **Web / URL**, **Data exfiltration / AI tools**
+- **GenAI activity (logs)**: 47 log sources
+- **Firewall logs**: 13 log sources
+- **M365 and identity logs**: 9 log sources
+
+The manifest holds 16 scenarios in 8 categories, plus a data-driven catalog of AI apps. Every scenario is a benign stand-in: the EICAR and AMSI test strings, inert LOLBin-style command lines whose payload is `Write-Host 'labops-test'`, and vendor test URLs. There is no real malware, no beacons and no persistence. A real run needs an explicit lab acknowledgement (`-TestLabAck`), dry-run previews are always available, and each scenario can only touch what its manifest allowlist names. See [detect-pack/README.md](detect-pack/README.md).
+
+![The attack chains drawer with the ransomware intrusion opened to show its eleven steps](docs/screenshots/attack-chains.png)
+
+**Attack chains.** Ordered stories built from the same scenarios and defined as data:
+
+- `ai-data-exfil`: data leaving through AI tools (6 steps).
+- `ransomware-intrusion`: from a blocked web page to encrypting a canary folder (11 steps).
+
+The server runs one guest job per endpoint step, with bounded delays between steps.
+
+![A ransomware intrusion chain running, with five steps done, step six in progress and a progress bar](docs/screenshots/chain-progress.png)
+
+A **Progress** view shows each step as done, running or pending, with elapsed time. It survives a page reload, and a run the server lost track of is marked interrupted instead of spinning forever. A step is marked done only when the guest job finished.
+
+![The firewall logs category open in a drawer with its log sources selected and a Populate Fusion button](docs/screenshots/populate-fusion.png)
+
+**Populate Fusion.** Sends synthetic logs for a made-up company (a world file with **3 sites, 25 people and 21 devices**) through a saved HTTP Ingest connection:
+
+- Firewall logs in Sophos SFOS, FortiGate CEF and Palo Alto formats
+- Microsoft Entra sign-ins
+- Microsoft 365 audit records
+
+All records are fake and labelled `labops_simulation`. Variants include a port scan, a blocked command-and-control connection, impossible travel, MFA fatigue and a mass SharePoint download. The world uses the placeholder domain `figops.example`. Set `LABOPS_WORLD_DOMAIN` to make generated identities match your own tenant domain. A log step with no saved HTTP Ingest connection is reported as blocked, never faked. See [docs/FUSION_POPULATE_UC1.md](docs/FUSION_POPULATE_UC1.md).
+
+![The Populate Fusion menu](docs/screenshots/populate-menu.png)
+
+The infrastructure side keeps its boundary. Detect pack runs go through fixed, allowlisted guest jobs, not a general command channel, and they stay behind `LABOPS_GUEST_JOBS_ENABLED` and the per-VM guest-job allowlist. The API has no arbitrary-command endpoint. Anything beyond the bundled scenarios and chains, such as offensive tooling, exploit payloads or vulnerable-target launchers, is not part of this repository.
+
+## Reference
+
+Detailed reference for operators and reviewers. Most people can stop above and start with the [Quick start](#quick-start).
+
+### First-run setup details
+
+On first open, LabOps presents a one-time administrator form with username, password, and confirmation. On a real-mode install with no Proxmox connection, the first sign-in continues to a second step that connects Proxmox from the browser, with a skip option; see [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md). In demo mode it states that the inventory is synthetic and that no Proxmox host is connected. LabOps creates no default browser password and does not persist a plaintext password. After setup, the same page becomes the normal sign-in screen. `make setup-admin` remains a local hidden-input recovery option if browser setup is disabled or unavailable.
+
+Browser setup is enabled only for exact origins in `LABOPS_SETUP_ALLOWED_ORIGINS`, requires the nginx private-frontend marker plus a short-lived HttpOnly setup cookie and CSRF value, and disappears permanently after the first account is created. Keep the published port on `127.0.0.1`; the API does not infer client locality from its reverse-proxy socket or from forwarded client-address headers. The generated setup token remains server-side and is used only by the recovery command. The browser receives an HttpOnly, SameSite session cookie; the generated platform API key remains server-to-server authentication and is not a browser login. The private `.env` is mode `0600` and ignored by Git.
+
+### Architecture
 
 ```text
 browser ──same-origin──> nginx ──private network──> Node API ──verified TLS──> Proxmox API
@@ -98,7 +400,7 @@ The API resumes safe read-only Proxmox task polling after restart. Polling remai
 
 Console expiry also survives restart. Startup reconciles only exact session names and connection IDs recorded under this state file's random owner ID, verifies the remote resource name before deletion, and never scans/deletes arbitrary Guacamole users or connections. Active sessions retain their original expiry; expired and partial sessions are revoked. Ambiguous cleanup remains recorded for manual reconciliation rather than being silently dropped or blindly retried.
 
-## Isolated real-mode install
+### Real-mode install and configuration
 
 Prerequisites: Node.js 20+ for local validation/demo; Docker Engine/Desktop with Compose v2 only if you elect to run the container stack; a Proxmox API token scoped to a dedicated pool or equally narrow paths.
 
@@ -161,7 +463,7 @@ make up
 
 No container, image, VM, or host is changed by `make validate` or `make preflight`.
 
-## Least-privilege Proxmox token
+### Least-privilege Proxmox token
 
 The quickest path is **Set up Proxmox for me** in the connect step: sign in once as a Proxmox administrator and LabOps creates its own `LabOps` role, `labops@pve` user and token, then drops the password. That role is granted on `/` and includes everything in the table below plus the guest agent privilege used to turn WinRM on in a guest (`VM.Monitor` on Proxmox 8, `VM.GuestAgent.Unrestricted` on Proxmox 9). It is meant for test labs. For a tighter setup, create the token by hand as described here.
 
@@ -182,7 +484,7 @@ Create a dedicated API token, keep privilege separation enabled, grant the role 
 
 Exact ACL paths vary by pool and storage layout. Validate with a non-production token against disposable resources before setting `LABOPS_MUTATIONS_ENABLED=true`. Do not grant console, host shell, network reconfiguration, or datastore upload permissions to this service. Grant guest-agent command execution only if you want LabOps to turn WinRM on inside guests for you. Grant deletion only when the separate deletion allowlist is configured and only on the dedicated disposable VM scope. Inventory uses only the read-only `agent/network-get-interfaces` endpoint for running, allowlisted QEMU VMs.
 
-## Security controls
+### Security controls
 
 - Startup fails when the platform key is shorter than 32 characters.
 - First-admin browser setup requires an explicit deployment flag, an exact configured Origin/Host pair, nginx's overwritten private-frontend marker, and a short-lived HttpOnly setup cookie plus CSRF value. It never trusts a loopback API socket as proof of a local browser.
@@ -201,7 +503,7 @@ Exact ACL paths vary by pool and storage layout. Validate with a non-production 
 - Audit events contain action metadata but no platform key, broker credential, guest password, token, or secret.
 - The API exposes no arbitrary command, URL download, arbitrary purge flag, or raw proxy endpoint. Its only guest runner is the fixed keep-awake/restore playbook documented in `docs/LAB_BENCH_KEEP_AWAKE_JOB.md`; credentials reach the runner through stdin and a private inherited descriptor, never argv.
 
-## Support matrix
+### Support matrix
 
 The detailed, source-audited parity record is [docs/FEATURE_PARITY.md](docs/FEATURE_PARITY.md). The table below summarizes this tested slice.
 
@@ -240,17 +542,7 @@ The detailed, source-audited parity record is [docs/FEATURE_PARITY.md](docs/FEAT
 | Persistent task history | Supported | Private atomic local state; bounded to 200 tasks |
 | Multi-instance API | Not supported | Local state is single-writer; run one API replica |
 
-## Detect pack, attack chains and Populate Fusion
-
-LabOps includes a security-testing layer for a lab that already runs a security product. It is built from test artifacts and fake data only, and it is off unless an operator turns it on.
-
-- **Detect pack** (`detect-pack/`, a PowerShell module deployed to a lab Windows VM). It has 16 scenarios in the manifest and a data-driven catalog of popular AI apps, shown in the UI as an Attack chains card plus 11 categories: AI apps, malware/AV, scripting, credential access, lateral movement, ransomware behaviour, web URLs, data exfiltration, and three log categories (GenAI activity, firewall, Microsoft 365 and identity). Every scenario is a benign stand-in: the EICAR and AMSI test strings, inert LOLBin-style command lines whose payload is `Write-Host 'labops-test'`, and vendor test URLs. No real malware, beacons or persistence. A real run needs an explicit lab acknowledgement (`-TestLabAck`), dry-run previews are always available, and each scenario can only touch what its manifest allowlist names. See [detect-pack/README.md](detect-pack/README.md).
-- **Attack chains.** Ordered, multi-step stories built from those same scenarios and defined as data: `ai-data-exfil` (6 steps) and `ransomware-intrusion` (11 steps). The server runs one guest job per endpoint step, with a per-step status view and bounded delays between steps.
-- **Populate Fusion.** Generates synthetic log lanes for a simulated company (a world file with 3 sites, 25 people and 21 devices) and sends them through a saved HTTP Ingest connection: firewall logs in Sophos SFOS, FortiGate CEF and Palo Alto formats, plus Microsoft Entra sign-ins and Microsoft 365 audit records. All records are fake and labelled `labops_simulation`. The world uses the placeholder domain `figops.example`; set `LABOPS_WORLD_DOMAIN` to make generated identities match your own tenant domain. See [docs/FUSION_POPULATE_UC1.md](docs/FUSION_POPULATE_UC1.md).
-
-The infrastructure side keeps its boundary. Detect pack runs go through fixed, allowlisted guest jobs (the keep-awake/restore playbook and the Detect pack bridge), not a general command channel, and they stay behind `LABOPS_GUEST_JOBS_ENABLED` and the per-VM guest-job allowlist. The API has no arbitrary-command endpoint. Anything beyond the bundled scenarios and chains, such as offensive tooling, exploit payloads or vulnerable-target launchers, is not part of this repository.
-
-## Validation
+### Validation
 
 ```bash
 make validate
@@ -260,7 +552,7 @@ The test suite starts the actual Node HTTP app on loopback in both demo and real
 
 Before any handoff, also run the repository denylist scan supplied by the reviewer and Gitleaks against both the working tree and Git history.
 
-## Versioning and updates
+### Versioning and updates
 
 LabOps follows [semantic versioning](https://semver.org). The running version is stored in the
 [`VERSION`](VERSION) file, baked into the container image at build time, shown in **System ->
@@ -271,7 +563,7 @@ Software updates**, and returned by `GET /api/version`:
   "channel": "stable", "image": "ghcr.io/jclark2496/labops", "repo": "jclark2496/labops-public" }
 ```
 
-### Releases (maintainers)
+#### Releases (maintainers)
 
 Pushing a `v*.*.*` tag triggers `.github/workflows/release.yml`, which builds a multi-arch image
 (`linux/amd64,linux/arm64`), pushes it to `ghcr.io/jclark2496/labops:<version>` (and `:latest` for a
@@ -285,28 +577,36 @@ Cut a release by bumping `VERSION`, committing, then:
 git tag v0.7.0 && git push origin v0.7.0   # tag must match the VERSION file
 ```
 
-### Installing
+### Run a Fusion validation from the terminal
+
+An owner can approve one fixed validation job per connected Sophos tenant. It uses two batches totaling four Microsoft 365 and three security source records. The job runs on LabOps after the command exits and does not require a saved simulation plan.
+
+From a client with Python 3.9 or later, use the installation's HTTPS origin and a server certificate trusted by the client's Python installation. Replace the example tenant ID and HTTP Ingest integration number with the destination you intend to approve. LabOps must already have that destination connected.
 
 ```bash
-docker run -d --name labops -p 18080:8081 \
-  -v labops-data:/var/lib/labops \
-  ghcr.io/jclark2496/labops:latest
-# or pin a version: ghcr.io/jclark2496/labops:0.6.1
+python3 scripts/fusion-validation.py start --origin https://labops.example.lan --tenant-id YOUR_TENANT_ID --integration-id 9
+python3 scripts/fusion-validation.py status --origin https://labops.example.lan
 ```
 
-For the full reviewed stack use Compose (see *Isolated real-mode install* above) and set the image
-to `ghcr.io/jclark2496/labops:<version>`.
+Each invocation prompts for the LabOps owner username and password with input hidden. For unattended use, inject `LABOPS_OWNER_USERNAME` and `LABOPS_OWNER_PASSWORD` into the process environment through your secret manager. LabOps allows one active session per username. Either command replaces that owner's previous session, including a browser session. An approved job continues across sign-ins.
 
-### In-app updates
+`start` checks the selected tenant and integration before requesting the job. Both commands print the job as JSON. `{"job": null}` means the connected tenant has no recorded job. If the start response is interrupted, run `status` to see whether LabOps recorded the approval.
 
-**System -> Software updates** checks the GitHub Releases API daily and on demand, shows a
-*"vX available"* badge with release notes, and offers a channel toggle (Stable / Beta).
 
-One-click **Upgrade** tags the current image for rollback, pulls the new image, recreates the stack,
-and verifies `/health` — auto-rolling-back if the new version is unhealthy. A manual **Roll back**
-button restores the previous image. Upgrades are applied by the opt-in `labops-updater` sidecar (or an
-equivalent host-side runner) so the API never holds the Docker socket; see
-[ops/updater/README.md](ops/updater/README.md).
+### Documentation
 
-Data volumes (`/var/lib/labops`) are preserved across upgrades, and on-disk state is schema-versioned
-and migrated forward automatically on start.
+- [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md): the interface, first-run setup and guest setup
+- [docs/OPERATOR_MANAGEMENT.md](docs/OPERATOR_MANAGEMENT.md): management workflows
+- [docs/LIBRARY_WORKFLOW.md](docs/LIBRARY_WORKFLOW.md): the template-backed Library workflow
+- [docs/TRUSTED_LAN_HTTPS.md](docs/TRUSTED_LAN_HTTPS.md): the Caddy LAN HTTPS overlay and certificate trust
+- [docs/LAB_BENCH_KEEP_AWAKE_JOB.md](docs/LAB_BENCH_KEEP_AWAKE_JOB.md): the fixed guest job
+- [docs/LAB_RESOURCES_RESTORATION.md](docs/LAB_RESOURCES_RESTORATION.md): Lab services
+- [docs/FUSION_POPULATE_UC1.md](docs/FUSION_POPULATE_UC1.md): Populate Fusion
+- [docs/FEATURE_PARITY.md](docs/FEATURE_PARITY.md): the source-audited feature record
+- [detect-pack/README.md](detect-pack/README.md): the Detect pack
+- [ops/updater/README.md](ops/updater/README.md): the updater sidecar
+- [PRODUCT.md](PRODUCT.md) and [DEPLOY-PILOT.md](DEPLOY-PILOT.md)
+
+## License
+
+LabOps is released under the [MIT License](LICENSE). Copyright (c) 2026 Jason Clark.
