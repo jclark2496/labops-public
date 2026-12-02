@@ -20,7 +20,8 @@ RUN apk add --no-cache python3 py3-pip openssh-client sshpass \
       "ansible.windows:${ANSIBLE_WINDOWS_VERSION}" \
       --collections-path /usr/share/ansible/collections \
     && rm -rf /root/.ansible /root/.cache \
-    && install -d -m 0700 -o node -g node /var/lib/labops
+    && install -d -m 0700 -o node -g node /var/lib/labops \
+    && install -d -m 0755 -o node -g node /srv/labops-web
 COPY --chown=node:node api/server.js ./server.js
 COPY --chown=node:node api/sophos.js api/fusion-policies.js api/fusion-controls.js ./
 COPY --chown=node:node api/ai-activity.js api/ai-http-ingest.js api/ai-pilot.js api/fusion-simulations.js ./
@@ -32,6 +33,8 @@ COPY --chown=node:node api/version.js api/updates.js ./
 COPY --chown=node:node VERSION /app/VERSION
 COPY --chown=node:node detect-pack/manifest.json /detect-pack/manifest.json
 COPY --chown=node:node nginx/html/ai-event.js /nginx/html/
+# The web UI ships in the same image so upgrades and rollbacks keep the UI and API in step.
+COPY --chown=node:node nginx/html/ ./ui/
 COPY --chown=node:node scripts/setup-pairing.js scripts/setup-network-owner.js ./
 COPY --chown=node:node scripts/lab-bench-guest-runner.js /scripts/lab-bench-guest-runner.js
 COPY --chown=node:node scripts/guest-diagnostics.js /scripts/
@@ -58,4 +61,6 @@ COPY --chown=node:node proxmox/ansible/files/labops_detect.ps1 /proxmox/ansible/
 COPY --chown=node:node detect-pack/ /detect-pack/
 USER node
 EXPOSE 3000
+HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=6 \
+  CMD node -e "fetch('http://127.0.0.1:'+(process.env.PORT||3000)+'/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
 CMD ["node", "server.js"]

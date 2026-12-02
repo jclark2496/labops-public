@@ -2315,7 +2315,7 @@ async function loadUpdates(forceCheck = false) {
     state.updates = { ...(state.updates || {}), version };
     if (state.role === "owner") {
       const status = await api("/updates/status");
-      state.updates = { ...state.updates, settings: status.settings, status: status.status, version: status.version };
+      state.updates = { ...state.updates, settings: status.settings, status: status.status, updater: status.updater, version: status.version };
       if (forceCheck) {
         state.updates.checking = true; renderUpdates();
         const check = await api("/updates/check");
@@ -2349,9 +2349,15 @@ function renderUpdates() {
   }
   if (st.state && st.state !== "idle")
     rows.push(`<div class="row"><div class="grow"><strong>Updater status</strong><small>${esc(st.message || st.state)}${st.updatedAt ? " \u00b7 " + esc(st.updatedAt) : ""}</small></div><span class="chip ${st.state==="success"||st.state==="rolled-back"?"ok":st.state==="failed"?"err":"warn"}">${esc(st.state)}</span></div>`);
+  const updater = u.updater || { installed: false };
+  if (!updater.installed)
+    rows.push(`<div class="row"><div class="grow"><strong>In-app updates are off</strong><small>Upgrade and Roll back need the optional updater helper. On the LabOps host run <code>python3 scripts/install.py --updater</code>, or update by hand with <code>git pull</code> and the installer.</small></div><span class="chip">not installed</span></div>`);
+  const busy = ["upgrading", "rolling-back"].includes(st.state);
   const actions = [`<button class="btn small btn-quiet" data-update="check"${u.checking?" disabled":""}>${u.checking?"Checking\u2026":"Check for updates"}</button>`];
-  if (available) actions.push(`<button class="btn small btn-primary" data-update="upgrade" data-target="${esc(check.latest.version)}">Upgrade to v${esc(check.latest.version)}</button>`);
-  actions.push(`<button class="btn small btn-quiet" data-update="rollback">Roll back</button>`);
+  if (available) actions.push(`<button class="btn small btn-primary" data-update="upgrade" data-target="${esc(check.latest.version)}"${!updater.installed || busy ? " disabled" : ""}${!updater.installed ? ' title="Install the updater helper first"' : ""}>Upgrade to v${esc(check.latest.version)}</button>`);
+  const canRollBack = updater.installed && updater.rollbackAvailable && !busy;
+  actions.push(`<button class="btn small btn-quiet" data-update="rollback"${canRollBack ? "" : " disabled"} title="${esc(!updater.installed ? "Install the updater helper first" : !updater.rollbackAvailable ? "Available after an upgrade" : "Restore the previously running version")}">Roll back</button>`);
+  if (busy && !u.polling) { u.polling = true; setTimeout(() => { if (state.updates) state.updates.polling = false; loadUpdates(); }, 3000); }
   rows.push(`<div class="row"><div class="actions">${actions.join("")}</div></div>`);
   if (check?.checkedAt) rows.push(`<p class="muted">Last checked ${esc(check.checkedAt)}${check.reachable===false?" (GitHub unreachable)":""}</p>`);
   root.innerHTML = rows.join("");

@@ -60,12 +60,22 @@ test("updates module: channel persist + upgrade intent validation", () => {
   assert.equal(updates.setChannel("beta").channel, "beta");
   assert.equal(updates.setChannel("garbage").channel, "stable");
   const cur = version.readAppVersion();
+  // Without the updater sidecar there is a clear, actionable refusal instead of a silent no-op.
+  assert.equal(updates.readUpdater().installed, false);
+  const bump0 = cur.replace(/^(\d+)\./, (_, n) => `${Number(n) + 1}.`);
+  assert.throws(() => updates.requestUpgrade({ targetVersion: bump0 }), /install\.py --updater/);
+  assert.throws(() => updates.requestRollback({}), /install\.py --updater/);
+  fs.writeFileSync(updates.HEARTBEAT_FILE, JSON.stringify({ seenAt: new Date().toISOString(), rollbackAvailable: false }));
+  assert.equal(updates.readUpdater().installed, true);
+  assert.throws(() => updates.requestRollback({}), /no earlier version/);
+  assert.throws(() => updates.requestUpgrade({ targetVersion: bump0, image: "evil.example/labops:9.9.9" }), /Only/);
   assert.throws(() => updates.requestUpgrade({ targetVersion: "0.0.1" }), /not newer/);
   assert.throws(() => updates.requestUpgrade({ targetVersion: "not-semver" }), /semver/);
   const bump = cur.replace(/^(\d+)\./, (_, n) => `${Number(n) + 1}.`);
   const intent = updates.requestUpgrade({ targetVersion: bump, requestedBy: "tester" });
   assert.equal(intent.action, "upgrade");
   assert.ok(fs.existsSync(updates.INTENT_FILE));
+  fs.writeFileSync(updates.HEARTBEAT_FILE, JSON.stringify({ seenAt: new Date().toISOString(), rollbackAvailable: true }));
   const rb = updates.requestRollback({ requestedBy: "tester" });
   assert.equal(rb.action, "rollback");
   fs.rmSync(dir, { recursive: true, force: true });

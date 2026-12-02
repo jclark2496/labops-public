@@ -20,6 +20,8 @@ networks:
 volumes:
   guac-db:
   labops-state:
+  # The API publishes the web UI from its image into this volume; nginx serves it read-only.
+  labops-web:
 services:
   nginx:
     image: nginx:1.27-alpine
@@ -31,13 +33,21 @@ services:
     ports:
       - "${LAB_BIND_ADDRESS:?set LAB_BIND_ADDRESS}:${NGINX_PORT:?set NGINX_PORT}:${LABOPS_WEB_CONTAINER_PORT:-8080}"
     volumes:
-      - ./nginx/html:/usr/share/nginx/html:ro
+      # nocopy: the API image owns this volume's content; nginx's default page never seeds it.
+      - type: volume
+        source: labops-web
+        target: /usr/share/nginx/html
+        read_only: true
+        volume:
+          nocopy: true
       - ./nginx/conf/default.conf:/etc/nginx/conf.d/default.conf:ro
       # Only legacy loopback installs pass setup credentials through nginx.
       - ./nginx/conf/setup${LABOPS_INSTALL_MODE:+-network}.conf:/etc/nginx/labops/setup.conf:ro
     depends_on:
-      - api
-      - guacamole
+      api:
+        condition: service_healthy
+      guacamole:
+        condition: service_started
     security_opt:
       - no-new-privileges:true
     cap_drop:
@@ -50,14 +60,13 @@ services:
       - frontend
       - remote-broker
   api:
-    image: labops-local-https:c4827db-1396796-v1
+    # Built from this checkout by default. Set LABOPS_API_IMAGE (for example
+    # ghcr.io/jclark2496/labops:<version>) to run a published release instead; the
+    # optional updater sidecar sets it when it upgrades or rolls back.
+    image: ${LABOPS_API_IMAGE:-labops-api:local}
     build:
       context: .
       dockerfile: api/Dockerfile
-    # The saved Proxmox hostname is public DNS with a private LAN answer. Docker
-    # must resolve it without depending on the stopped Tailscale DNS route.
-    dns:
-      - 1.1.1.1
     restart: unless-stopped
     read_only: true
     init: true
@@ -111,6 +120,8 @@ services:
       LABOPS_LAB_RESOURCE_ACTIONS_ENABLED: ${LABOPS_LAB_RESOURCE_ACTIONS_ENABLED:-false}
       LABOPS_LAB_RESOURCE_TIMEOUT_MS: ${LABOPS_LAB_RESOURCE_TIMEOUT_MS:-5000}
       LABOPS_STATE_FILE: /var/lib/labops/state.json
+      LABOPS_WEB_ROOT: /srv/labops-web
+      LABOPS_UPDATE_IMAGE_REPO: ${LABOPS_UPDATE_IMAGE_REPO:-ghcr.io/jclark2496/labops}
       LABOPS_CONSOLE_ENABLED: ${LABOPS_CONSOLE_ENABLED:-false}
       LABOPS_CONSOLE_TTL_MS: ${LABOPS_CONSOLE_TTL_MS:-300000}
       LABOPS_CONSOLE_CREDENTIALS_FILE: ${LABOPS_CONSOLE_CREDENTIALS_FILE:-/run/labops-config/console-credentials.json}
@@ -126,6 +137,7 @@ services:
     volumes:
       - ./config:/run/labops-config:ro
       - labops-state:/var/lib/labops
+      - labops-web:/srv/labops-web
     security_opt:
       - no-new-privileges:true
     cap_drop:

@@ -96,8 +96,13 @@ const VM_IDS = idPolicy(env.LABOPS_ALLOWED_VM_IDS || (DEMO ? "200-299" : "")),
     1000,
     86400000,
   );
-if (KEY.length < 32) die("PLATFORM_API_KEY must be at least 32 characters");
-if (SETUP_TOKEN.length < 32) die("LABOPS_SETUP_TOKEN must be at least 32 characters");
+// This image is the LabOps API. It is started by Docker Compose with generated secrets, so a bare
+// `docker run` explains how to install instead of failing with a cryptic variable name.
+const INSTALL_HINT = "\nThis container is the LabOps API and is started by Docker Compose with generated secrets." +
+  "\nInstall LabOps with:\n  git clone https://github.com/jclark2496/labops-public labops && cd labops && python3 scripts/install.py" +
+  "\nOr try it without Proxmox: make preview";
+if (KEY.length < 32) die("PLATFORM_API_KEY must be at least 32 characters." + INSTALL_HINT);
+if (SETUP_TOKEN.length < 32) die("LABOPS_SETUP_TOKEN must be at least 32 characters." + INSTALL_HINT);
 if (BROWSER_SETUP && !SETUP_ORIGINS.length)
   die("LABOPS_SETUP_ALLOWED_ORIGINS is required when browser setup is enabled");
 for (const origin of SETUP_ORIGINS) {
@@ -5877,7 +5882,7 @@ async function handleRequest(req, res) {
     if (path === "/updates/status" && req.method === "GET") {
       ownerSession(req);
       const settings = labopsUpdates.readSettings();
-      return send(res, 200, { settings, status: labopsUpdates.readStatus(), version: labopsVersion.summary({ channel: settings.channel }) });
+      return send(res, 200, { settings, status: labopsUpdates.readStatus(), updater: labopsUpdates.readUpdater(), version: labopsVersion.summary({ channel: settings.channel }) });
     }
     if (path === "/updates/check" && req.method === "GET") {
       ownerSession(req);
@@ -6491,6 +6496,26 @@ async function initializeOperationsAdapter() {
 }
 try { loadGuestSetup(); loadGuestOptionState(); loadGuestCredentialStore(); sophos.load(); }
 catch (error) { die(error.message); }
+// The web UI ships inside this image. When Compose gives the API a shared web volume, publish this
+// image's UI into it before listening, so nginx always serves the UI that matches the running API
+// (an in-app upgrade or rollback swaps both together).
+publishWebUi();
+function publishWebUi() {
+  const target = (env.LABOPS_WEB_ROOT || "").trim(), source = nodePath.join(__dirname, "ui");
+  if (!target || !fs.existsSync(source)) return;
+  try {
+    const stage = nodePath.join(target, `.next-${process.pid}`);
+    fs.rmSync(stage, { recursive: true, force: true });
+    fs.cpSync(source, stage, { recursive: true });
+    for (const name of fs.readdirSync(target)) {
+      if (name !== nodePath.basename(stage)) fs.rmSync(nodePath.join(target, name), { recursive: true, force: true });
+    }
+    for (const name of fs.readdirSync(stage)) fs.renameSync(nodePath.join(stage, name), nodePath.join(target, name));
+    fs.rmSync(stage, { recursive: true, force: true });
+  } catch (error) {
+    die(`Could not publish the web UI into ${target}: ${error.message}`);
+  }
+}
 initializeOperationsAdapter()
   .then(reconcileStartup)
   .then(() => server.listen(PORT, BIND, () => {

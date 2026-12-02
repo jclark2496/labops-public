@@ -161,33 +161,22 @@ Profiles named **Unmanaged** and **Managed** are labels only. An Activity label 
 
 ## Quick start
 
-### Try it in two commands (no Proxmox needed)
+### Try it in one command (no Proxmox needed)
 
 ```bash
-make init-config
+git clone https://github.com/jclark2496/labops-public.git && cd labops-public
 make preview
 # open http://127.0.0.1:18180
 ```
 
-The preview runs the whole interface on synthetic machines with throwaway state. See [preview mode](#try-it-without-proxmox-preview-mode).
+The preview runs the whole interface on synthetic machines with local, disposable state. It needs Node.js 20+ and `openssl`, and nothing else. See [preview mode](#try-it-without-proxmox-preview-mode).
 
-### Run the container
-
-```bash
-docker run -d --name labops -p 18080:8081 \
-  -v labops-data:/var/lib/labops \
-  ghcr.io/jclark2496/labops:latest
-# or pin a version: ghcr.io/jclark2496/labops:0.6.1
-```
-
-### Install the full stack with Docker Compose
-
-The full stack adds Guacamole (remote consoles), PostgreSQL and a Caddy reverse proxy for HTTPS on your network.
+### Install LabOps (Docker Compose)
 
 ```bash
-git clone https://github.com/jclark2496/labops-public.git
-cd labops-public
-python3 scripts/install.py
+git clone https://github.com/jclark2496/labops-public.git && cd labops-public
+python3 scripts/doctor.py          # optional: checks prerequisites and prints the fix for anything missing
+python3 scripts/install.py         # add --updater to turn on one-click upgrades in System
 ```
 
 The installer asks how people will connect:
@@ -196,17 +185,20 @@ The installer asks how people will connect:
 2. HTTPS with your own certificate and private key.
 3. HTTP on a trusted network, or behind your own HTTPS proxy. Direct HTTP carries sign-ins in cleartext.
 
-It then starts the stack and prompts you, with input hidden, to create the first administrator. Use WSL on Windows. See [docs/TRUSTED_LAN_HTTPS.md](docs/TRUSTED_LAN_HTTPS.md).
+It builds and starts the stack (LabOps, Guacamole for remote consoles, PostgreSQL), then asks you, with input hidden, to create the first administrator. Nothing else is required: Proxmox, Sophos and everything else can be connected later from the app. If you stop at the administrator prompt, LabOps keeps running and `make setup-admin` finishes it. Use WSL on Windows. See [docs/TRUSTED_LAN_HTTPS.md](docs/TRUSTED_LAN_HTTPS.md).
+
+Non-interactive installs (CI, automation): `python3 scripts/install.py --mode http --port 18080`, with `LABOPS_ADMIN_USERNAME` and `LABOPS_ADMIN_PASSWORD_FILE` set for the administrator.
 
 Prefer to do it by hand?
 
 ```bash
 make init-config      # generates .env and private credentials; nothing is started
 # edit .env, keeping LABOPS_MUTATIONS_ENABLED=false for the first connection
-make preflight        # validates code and Compose configuration
-make up               # starts the stack
-make setup-admin      # local recovery: create the first administrator from a hidden prompt
+make up               # checks .env and Compose configuration, builds and starts the stack
+make setup-admin      # create the first administrator from a hidden prompt
 ```
+
+`make preflight` additionally runs the developer test suite first. To run a published release image instead of building from the checkout, set `LABOPS_API_IMAGE=ghcr.io/jclark2496/labops:<version>` in `.env`. The `ghcr.io/jclark2496/labops` image is the LabOps API plus its web UI and is started by Compose; it is not meant to be run on its own with `docker run`.
 
 ### First run
 
@@ -223,6 +215,7 @@ More detail: [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md).
 | Proxmox | A Proxmox VE server with API access. QEMU virtual machines only. LXC containers are not managed. One Proxmox API address per LabOps installation. The Proxmox guest-agent privilege differs between Proxmox 8 (`VM.Monitor`) and Proxmox 9 (`VM.GuestAgent.Unrestricted`) |
 | Docker | Docker Engine or Docker Desktop with Compose v2, for the container stack. The `ghcr.io/jclark2496/labops` image is published for `linux/amd64` and `linux/arm64`. The bundled Guacamole images are `amd64`, which Docker Desktop can emulate on Apple silicon |
 | Python | Python 3.9 or later to run `scripts/install.py` and the helper scripts. On Windows, use a WSL Linux shell with Docker available |
+| git, openssl, make | `git` to clone, `openssl` for the HTTPS certificates (not needed with `--mode http`), and `make` for the shortcuts (`sudo apt-get install -y git openssl make` on Debian/Ubuntu; fresh Debian has no `make`). `python3 scripts/doctor.py` checks all of these |
 | Node.js | Node.js 20 or later, only for local validation, `make demo` and `make preview` |
 | Windows guests | The QEMU guest agent for **Turn it on for me**. WinRM over HTTPS for management |
 | Linux guests | SSH with a sudo-capable user |
@@ -247,6 +240,8 @@ More detail: [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md).
 | `LABOPS_AGENT_ARTIFACT_URL` / `_SHA256`, `LABOPS_ENDPOINT_ARTIFACT_URL` / `_SHA256`, `LABOPS_BROWSER_ARTIFACT_URL` / `_SHA256` | The installers offered under **Install software**, each a URL plus a SHA-256 |
 | `LABOPS_UPDATE_CHANNEL` | `stable` or `beta` |
 | `LABOPS_WORLD_DOMAIN` | Optional. Sets the domain used for Populate Fusion's made-up company |
+| `LABOPS_API_IMAGE` | Optional. Run a published image (`ghcr.io/jclark2496/labops:<version>`) instead of building from the checkout. The updater sets it when it upgrades or rolls back |
+| `LABOPS_API_DNS` | Optional, with `compose.dns.yml` added to `COMPOSE_FILE`: the DNS server the API uses, when your Proxmox name only resolves through a specific resolver |
 
 Files under `config/`:
 
@@ -274,25 +269,25 @@ Details for each setting are in [Real-mode install and configuration](#real-mode
 
 ## Upgrade and rollback
 
-**In the app.** **System → Software updates** checks GitHub Releases daily and on demand, shows a "vX available" badge with release notes, and has a **Stable / Beta** channel toggle. With the optional `labops-updater` sidecar installed:
+**In the app.** **System → Software updates** checks GitHub Releases daily and on demand, shows a "vX available" badge with release notes, and has a **Stable / Beta** channel toggle. Upgrade and Roll back need the optional `labops-updater` helper; turn it on with `python3 scripts/install.py --updater` (System shows the same command until it is running). With it:
 
-- **Upgrade** tags the running image as last-good, pulls the new image, recreates the stack and checks `/health`. If the new version is unhealthy, it **rolls back automatically**.
-- **Roll back** restores the previous image whenever you choose.
-- The LabOps API itself never holds the Docker socket. Only the small sidecar does. See [ops/updater/README.md](ops/updater/README.md).
+- **Upgrade** tags the running image as last-good, pulls the new image, recreates the API and checks `/health`. If the new version is unhealthy, it **rolls back automatically**. The web UI ships inside the image, so the UI and API always change together.
+- **Roll back** restores the previous image. It is available after the first upgrade.
+- The chosen image is recorded as `LABOPS_API_IMAGE` in `.env`, so a later `docker compose up -d` keeps it.
+- The LabOps API itself never holds the Docker socket. Only the small helper does. See [ops/updater/README.md](ops/updater/README.md).
 
 ![System: Software updates with the installed version, the Stable channel, Check for updates and Roll back](docs/screenshots/system-updates.png)
 
-**By hand.** Pin a new image tag and recreate the container. Data in the `/var/lib/labops` volume is kept, and the on-disk state is migrated forward on start.
+**By hand.** Settings and data live in Docker volumes and are kept.
 
 ```bash
-docker pull ghcr.io/jclark2496/labops:<version>
-docker rm -f labops
-docker run -d --name labops -p 18080:8081 \
-  -v labops-data:/var/lib/labops \
-  ghcr.io/jclark2496/labops:<version>
+git pull                                   # newer compose files and installer
+python3 scripts/install.py                 # rebuilds and restarts with your saved settings
+# or run a published image:
+#   set LABOPS_API_IMAGE=ghcr.io/jclark2496/labops:<version> in .env, then: docker compose up -d
 ```
 
-To roll back, run the same commands with the earlier version tag. On a Compose install, set the `api` image to `ghcr.io/jclark2496/labops:<version>` and run `docker compose up -d --no-deps api`.
+To roll back by hand, set `LABOPS_API_IMAGE` to the earlier version tag and run `docker compose up -d --no-deps api`.
 
 ## Safety model
 

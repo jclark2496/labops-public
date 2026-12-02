@@ -6,6 +6,7 @@ from getpass import getpass, GetPassWarning
 from http.client import HTTPConnection, HTTPException
 import ipaddress
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -83,21 +84,55 @@ def setup_required(request):
     return result["setupRequired"]
 
 
-def prompt_owner():
+USERNAME_RULE = r"[A-Za-z0-9][A-Za-z0-9._-]{2,62}"
+
+
+def password_ok(password):
+    # The API measures JavaScript string length in UTF-16 code units.
+    return 12 <= len(password.encode("utf-16-le")) // 2 <= 128
+
+
+def owner_from_environment():
+    """Unattended setup (CI, automation): LABOPS_ADMIN_USERNAME plus a password file."""
+    username = os.environ.get("LABOPS_ADMIN_USERNAME", "").strip()
+    password_file = os.environ.get("LABOPS_ADMIN_PASSWORD_FILE", "").strip()
+    if not username and not password_file:
+        return None
+    if not username or not password_file:
+        raise SystemExit("Set both LABOPS_ADMIN_USERNAME and LABOPS_ADMIN_PASSWORD_FILE for unattended setup.")
+    if not re.fullmatch(USERNAME_RULE, username):
+        raise SystemExit("LABOPS_ADMIN_USERNAME: use 3-63 letters, numbers, dots, dashes, or underscores.")
     try:
-        username = input("Administrator username: ").strip()
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{2,62}", username):
-            raise SystemExit("Use 3–63 letters, numbers, dots, dashes, or underscores. Start the username with a letter or number.")
+        password = Path(password_file).expanduser().read_text().rstrip("\r\n")
+    except OSError as error:
+        raise SystemExit(f"Cannot read LABOPS_ADMIN_PASSWORD_FILE: {error}") from error
+    if not password_ok(password):
+        raise SystemExit("The administrator password must be 12-128 characters.")
+    return {"username": username, "password": password}
+
+
+def prompt_owner():
+    # Typos re-ask instead of ending setup.
+    try:
+        while True:
+            username = input("Administrator username: ").strip()
+            if re.fullmatch(USERNAME_RULE, username):
+                break
+            print("Use 3-63 letters, numbers, dots, dashes, or underscores, starting with a letter or number.")
         with warnings.catch_warnings():
             warnings.simplefilter("error", GetPassWarning)
-            password = getpass("Administrator password (12–128 characters): ")
-            # The API measures JavaScript string length in UTF-16 code units.
-            if not 12 <= len(password.encode("utf-16-le")) // 2 <= 128:
-                raise SystemExit("Password must be 12–128 characters.")
-            if password != getpass("Confirm administrator password: "):
-                raise SystemExit("Passwords did not match.")
+            while True:
+                password = getpass("Administrator password (12-128 characters): ")
+                if not password_ok(password):
+                    print("Password must be 12-128 characters. Try again.")
+                    continue
+                if password != getpass("Confirm administrator password: "):
+                    print("Passwords did not match. Try again.")
+                    continue
+                break
     except (EOFError, GetPassWarning) as error:
-        raise SystemExit("Run owner setup in a terminal that supports hidden password input.") from error
+        raise SystemExit("Run owner setup in a terminal that supports hidden password input (or set "
+                         "LABOPS_ADMIN_USERNAME and LABOPS_ADMIN_PASSWORD_FILE).") from error
     return {"username": username, "password": password}
 
 
@@ -113,7 +148,7 @@ def main():
         print("required" if required else "configured")
         return
     if required:
-        code, result = request(prompt_owner())
+        code, result = request(owner_from_environment() or prompt_owner())
         if code == 201 and isinstance(result, dict) and result.get("ok") is True:
             print("First administrator created. Sign in through the LabOps browser page.")
             return

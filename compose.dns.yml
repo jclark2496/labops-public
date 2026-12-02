@@ -1,0 +1,8 @@
+# Optional: pin the DNS server the API uses, for example when your Proxmox hostname only
+# resolves through a specific resolver. Enable by adding this file to COMPOSE_FILE in .env:
+#   COMPOSE_FILE=docker-compose.yml:compose.dns.yml   (keep any other overlays you already use)
+#   LABOPS_API_DNS=192.0.2.53
+services:
+  api:
+    dns:
+      - ${LABOPS_API_DNS:?set LABOPS_API_DNS to a DNS server address}

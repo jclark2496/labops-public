@@ -7,7 +7,7 @@ function fixture(t, over = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), "fusion-pilot-"));
   t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }));
   const env = {
-    tenant: "6b332900-0239-0407-88cf-f3e0d10ff6c4",
+    tenant: "00000000-0000-4000-8000-000000000001",
     integrationId: over.integrationId === undefined ? 100100 : over.integrationId,
     owner: over.owner === undefined ? true : over.owner,
     time: "2026-12-01T20:00:00Z",
