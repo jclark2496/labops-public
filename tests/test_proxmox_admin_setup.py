@@ -6,7 +6,7 @@ from pathlib import Path
 from test_distribution import PVE9_PRIVILEGES, FakeProxmox, RealApiProcess
 
 PASSWORD = 'Synthetic-Wizard-Password-42'
-ROOT_PASSWORD = 'Synthetic-Proxmox-Root-77'
+ROOT_PASSWORD = 'Synthetic-Proxmox-Root-77'  # gitleaks:allow (synthetic test fixture)
 PATH = '/settings/proxmox/admin-setup'
 
 

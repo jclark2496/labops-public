@@ -6,7 +6,7 @@ import test_setup_connect_browser as base
 
 SHOTS = base.SHOTS
 
-ROOT_PASSWORD = 'Synthetic-Proxmox-Root-77'
+ROOT_PASSWORD = 'Synthetic-Proxmox-Root-77'  # gitleaks:allow (synthetic test fixture)
 
 
 class ProxmoxAdminBrowserTests(base.SetupConnectBrowserTests):

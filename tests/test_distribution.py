@@ -420,7 +420,7 @@ class FakeProxmox:
             ],
             'token_secret': secrets.token_urlsafe(24),
             'access': {
-                'admin_password': 'Synthetic-Proxmox-Root-77', 'version': '8.2', 'tfa': False, 'tickets': {}, 'acl': [],
+                'admin_password': 'Synthetic-Proxmox-Root-77', 'version': '8.2', 'tfa': False, 'tickets': {}, 'acl': [],  # gitleaks:allow (synthetic test fixture)
                 'roles': {'Administrator': list(PVE8_PRIVILEGES), 'PVEAuditor': ['Sys.Audit', 'VM.Audit', 'Datastore.Audit']},
                 'users': ['root@pam', 'tester@pve'], 'tokens': {'tester@pve': {'labops': {'privsep': 0}}},
             },

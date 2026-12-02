@@ -7,7 +7,7 @@ from pathlib import Path
 from test_distribution import FakeGuacamole, FakeProxmox, RealApiProcess
 
 SIGN_IN = {'username': 'lab-admin', 'domain': '', 'password': 'Synthetic-Guest-Password-73'}
-VNC_PASSWORD = 'synthetic-vnc-secret-91'
+VNC_PASSWORD = 'synthetic-vnc-secret-91'  # gitleaks:allow (synthetic test fixture)
 
 
 class ConsoleSetupFromBrowserTests(unittest.TestCase):
