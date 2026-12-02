@@ -75,6 +75,6 @@ test("syslog sink adds an optional <PRI> prefix", async () => {
   const fs = require("node:fs"), os = require("node:os"), path = require("node:path");
   const { createSyslogSink } = require("../../api/sim/sinks/syslog.js");
   const f = path.join(fs.mkdtempSync(path.join(os.tmpdir(), "pri-")), "out.log");
-  await createSyslogSink({ dryRunFile: f, pri: 173 }).send(["Dec  1 08:00:00 FIG-FGT-AUS CEF: 0|x"]);
-  require("node:assert").strictEqual(fs.readFileSync(f, "utf8"), "<173>Dec  1 08:00:00 FIG-FGT-AUS CEF: 0|x\n");
+  await createSyslogSink({ dryRunFile: f, pri: 173 }).send(["Dec  1 08:00:00 CTL-FGT-AUS CEF: 0|x"]);
+  require("node:assert").strictEqual(fs.readFileSync(f, "utf8"), "<173>Dec  1 08:00:00 CTL-FGT-AUS CEF: 0|x\n");
 });
