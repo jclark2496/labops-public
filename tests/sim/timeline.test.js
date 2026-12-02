@@ -31,14 +31,14 @@ test("every source is present and routed to the right sink", () => {
   const recs = events.map(e => render(e, idx)).filter(Boolean);
   const by = s => recs.filter(r => r.emitter === s);
   for (const s of ["fortigate", "paloalto", "sfos", "entra", "m365"]) assert.ok(by(s).length > 0, s);
-  assert.ok(by("fortigate").every(r => r.sink === "syslog" && r.line.includes("FIG-FGT-AUS")));
-  assert.ok(by("paloalto").every(r => r.sink === "syslog" && JSON.parse(r.line.replace(/"SequenceNo":(\d+)/, '"SequenceNo":"$1"')).SourceUser.endsWith("@figops.example")));
+  assert.ok(by("fortigate").every(r => r.sink === "syslog" && r.line.includes("CTL-FGT-AUS")));
+  assert.ok(by("paloalto").every(r => r.sink === "syslog" && JSON.parse(r.line.replace(/"SequenceNo":(\d+)/, '"SequenceNo":"$1"')).SourceUser.endsWith("@contoso-labs.example")));
   assert.ok(events.some(e => e.route.sink === "launcher" && e.kind === "ai.visit"));
 });
 
 test("Austin people appear on FortiGate with their site IPs; remote people on Palo Alto", () => {
   const recs = plan(idx, { startDay: DAY, endDay: DAY }).events.map(e => render(e, idx)).filter(Boolean);
-  const lucy = recs.filter(r => r.line.includes("lucy.brandt@figops.example") && r.emitter === "fortigate");
+  const lucy = recs.filter(r => r.line.includes("lucy.brandt@contoso-labs.example") && r.emitter === "fortigate");
   assert.ok(lucy.length > 0);
   assert.ok(lucy.every(r => / src=10\.30\.10\.\d+ /.test(r.line)));
   const shane = recs.filter(r => r.emitter === "paloalto" && r.line.includes("shane.okafor@"));

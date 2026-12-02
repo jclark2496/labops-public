@@ -24,9 +24,9 @@ test("FortiGate emitter reproduces the peer CEF samples byte for byte", () => {
 
 test("FortiGate live time: header and FTNTFGTeventtime describe the same instant", () => {
   const at = Date.parse("2026-12-01T15:41:07.250Z"); // 09:41:07 Chicago (CST)
-  const line = fgt.buildFortigateWebfilter({ at, headerZone: "America/Chicago", headerHost: "FIG-FGT-AUS", serial: "FGT60FTK26000417",
-    sessionId: 1, user: "lucy.brandt@figops.example", src: "10.30.10.21", sport: 50000, dst: "203.0.113.32", dhost: "chatgpt.com", path: "/", bytesOut: 300 });
-  assert.match(line, /^Dec  1 09:41:07 FIG-FGT-AUS CEF: 0\|Fortinet\|Fortigate\|/);
+  const line = fgt.buildFortigateWebfilter({ at, headerZone: "America/Chicago", headerHost: "CTL-FGT-AUS", serial: "FGT60FTK26000417",
+    sessionId: 1, user: "lucy.brandt@contoso-labs.example", src: "10.30.10.21", sport: 50000, dst: "203.0.113.32", dhost: "chatgpt.com", path: "/", bytesOut: 300 });
+  assert.match(line, /^Dec  1 09:41:07 CTL-FGT-AUS CEF: 0\|Fortinet\|Fortigate\|/);
   assert.match(line, / FTNTFGTeventtime=1796139667 /);
   const ns = fgt.buildFortigateWebfilter({ at, eventtimeUnit: "ns", headerZone: "UTC", headerHost: "h", serial: "s", sessionId: 1, user: "u", src: "1", sport: 1, dst: "2", dhost: "d", path: "/", bytesOut: 1 });
   assert.match(ns, / FTNTFGTeventtime=1796139667250000000 /);
@@ -56,7 +56,7 @@ test("Palo Alto writer keeps integers exact and rejects non-integers", () => {
 });
 
 test("SFOS emitter keeps the proven field layout and uses a per-event con_id", () => {
-  const line = sfos.buildSfosWeb({ at: Date.parse("2026-12-01T15:00:00Z"), deviceName: "FIG-XGS-DAL", serial: "LABSIM000000001", user: "pnair@figops.example", src: "10.10.20.21", sport: 51111, dst: "203.0.113.32", domain: "chatgpt.com", path: "/", app: "ChatGPT", conId: 424242 });
+  const line = sfos.buildSfosWeb({ at: Date.parse("2026-12-01T15:00:00Z"), deviceName: "CTL-XGS-DAL", serial: "LABSIM000000001", user: "pnair@contoso-labs.example", src: "10.10.20.21", sport: 51111, dst: "203.0.113.32", domain: "chatgpt.com", path: "/", app: "ChatGPT", conId: 424242 });
   assert.match(line, /log_type="Content Filtering" log_component="HTTP"/);
   assert.match(line, /app_name="ChatGPT" url="https:\/\/chatgpt.com\/"/);
   assert.match(line, /con_id=424242 activity_name="AI application access"/);

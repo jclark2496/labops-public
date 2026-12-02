@@ -20,7 +20,7 @@ function fixture(t, over = {}) {
     enabled: true,
     reviewKey: "fixture-only",
     sophos: {
-      status: () => ({ tenant: { id: env.tenant, name: "FIG Operations" }, connectedAt: "first" }),
+      status: () => ({ tenant: { id: env.tenant, name: "Contoso Labs" }, connectedAt: "first" }),
       refreshWatchlistIndicators: () => ({}),
       checkAiActivity: () => ({}),
       detectionSearch: async (q) => { env.lastSearch = q; return env.detections; },

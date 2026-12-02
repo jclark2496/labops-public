@@ -373,7 +373,7 @@ A **Progress** view shows each step as done, running or pending, with elapsed ti
 - Microsoft Entra sign-ins
 - Microsoft 365 audit records
 
-All records are fake and labelled `labops_simulation`. Variants include a port scan, a blocked command-and-control connection, impossible travel, MFA fatigue and a mass SharePoint download. The world uses the placeholder domain `figops.example`. Set `LABOPS_WORLD_DOMAIN` to make generated identities match your own tenant domain. A log step with no saved HTTP Ingest connection is reported as blocked, never faked. Populate Fusion runs in the background and the page shows its progress. Set `LABOPS_SIM_TARGET_IP` to the address your firewall sees for the default target so its made-up logs line up. See [docs/FUSION_POPULATE_UC1.md](docs/FUSION_POPULATE_UC1.md).
+All records are fake and labelled `labops_simulation`. Variants include a port scan, a blocked command-and-control connection, impossible travel, MFA fatigue and a mass SharePoint download. The world uses the placeholder domain `contoso-labs.example`. Set `LABOPS_WORLD_DOMAIN` to make generated identities match your own tenant domain. A log step with no saved HTTP Ingest connection is reported as blocked, never faked. Populate Fusion runs in the background and the page shows its progress. Set `LABOPS_SIM_TARGET_IP` to the address your firewall sees for the default target so its made-up logs line up. See [docs/FUSION_POPULATE_UC1.md](docs/FUSION_POPULATE_UC1.md).
 
 ![The Populate Fusion menu](docs/screenshots/populate-menu.png)
 

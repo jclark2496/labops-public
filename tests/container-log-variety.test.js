@@ -64,7 +64,7 @@ test("catalog is data-driven", () => {
   for (const c of cat) assert.ok(c.id && c.kind && c.sophosShouldShow && c.category);
 });
 
-test("actors spread across Fig Operations people/devices with stable per-device IPs", () => {
+test("actors spread across Contoso Labs people/devices with stable per-device IPs", () => {
   const rows = buildVariety({ nowMs: NOW });
   const people = new Set(rows.map(r => r.actor.upn));
   const devices = new Set(rows.map(r => r.actor.hostname));
@@ -87,13 +87,13 @@ test("TARGET1 uses observed_ip 10.10.20.250 and gets 20–30% share incl. GenAI 
   const t1 = rows.filter(r => r.actor.hostname === "TARGET1");
   assert.ok(t1.length);
   assert.ok(t1.every(r => r.actor.srcInternal === "10.10.20.250"));
-  assert.ok(t1.every(r => /@figops\.example$/.test(r.actor.upn)));
+  assert.ok(t1.every(r => /@contoso-labs\.example$/.test(r.actor.upn)));
   assert.ok(t1.some(r => r.category === "genai-logs"));
   assert.ok(t1.some(r => r.category === "firewall"));
   // Heroes rotation users on the shared TARGET1 workstation (vm200-heroes), not a single hardcoded Lucy.
   const heroUpns = new Set([
-    "dave.calloway@figops.example", "ronnie.calloway@figops.example", "jason.whitcomb@figops.example",
-    "cynthia.whitcomb@figops.example", "joey.brandt@figops.example",
+    "dave.calloway@contoso-labs.example", "ronnie.calloway@contoso-labs.example", "jordan.whitcomb@contoso-labs.example",
+    "cynthia.whitcomb@contoso-labs.example", "joey.brandt@contoso-labs.example",
   ]);
   assert.ok(t1.every(r => heroUpns.has(r.actor.upn)), "TARGET1 actors should be hero-rotation users");
 });

@@ -1,7 +1,7 @@
 "use strict";
 // Entra ID interactive sign-in in the Azure Monitor SignInLogs shape that the scoped Entra parser
 // mapped to Authentication. Adds deviceDetail.displayName so the parser can map source_host_name.
-// For the world tenant (figops.example), sign-ins (hero logons) arrive through the Entra/ITDR connection;
+// For the world tenant (contoso-labs.example), sign-ins (hero logons) arrive through the Entra/ITDR connection;
 // this emitter is for synthetic history only and is labelled with labops_simulation.
 function buildEntraSignIn(i) {
   const success = i.result !== "failure";
@@ -29,7 +29,7 @@ function fromEvent(ev, ctx) {
   const directoryId = uuid("entra-directory", world.domain);
   const correlationId = uuid("entra-corr", ev.id);
   return JSON.stringify(buildEntraSignIn({ at: ev.atMs, directoryId, ip: ctx.egressIp || ip, correlationId, id: uuid("entra-signin", ev.id),
-    userId: uuid("entra-user", person.upn), upn: person.upn, name: person.name, appId: uuid("entra-app", "fig-portal"),
-    appName: "FIG Operations portal", hostname: device.hostname, result: ev.attrs?.result }));
+    userId: uuid("entra-user", person.upn), upn: person.upn, name: person.name, appId: uuid("entra-app", "contoso-portal"),
+    appName: "Contoso Labs portal", hostname: device.hostname, result: ev.attrs?.result }));
 }
 module.exports = { buildEntraSignIn, fromEvent };

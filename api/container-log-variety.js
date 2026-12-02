@@ -2,7 +2,7 @@
 // Container-lane firewall + M365 log variety, rendered from a single data file so adding a realistic variant
 // is a data edit (api/sim/logvariety/container-log-variety.json). Each entry is turned into one or more wire
 // records via the existing sim emitters (SFOS, FortiGate CEF, Palo Alto JSON, M365 audit JSON, Entra sign-in JSON).
-// Actors (person/device/site IP/egress/geo/firewall identity) come from the Fig Operations world so Populate
+// Actors (person/device/site IP/egress/geo/firewall identity) come from the Contoso Labs world so Populate
 // Fusion spreads across the org instead of one hardcoded user. TARGET1 (its observed_ip; see LABOPS_SIM_TARGET_IP) is biased
 // into ~20–30% of events — especially GenAI/SFOS/firewall — so Fusion can correlate with the enrolled endpoint.
 // Delivery is NOT done here: inject via HTTP Ingest / Populate Fusion. Benign simulation only.
@@ -18,8 +18,8 @@ const DEFAULT_DATA = path.join(__dirname, "sim", "logvariety", "container-log-va
 
 // Fallback only when world load fails — still lab-safe, not used in normal runs.
 const DEFAULT_CTX = {
-  domain: "figops.example",
-  upn: "dave.calloway@figops.example",
+  domain: "contoso-labs.example",
+  upn: "dave.calloway@contoso-labs.example",
   userName: "Dave Calloway",
   personId: "dcalloway",
   srcInternal: "10.10.20.250",
@@ -28,9 +28,9 @@ const DEFAULT_CTX = {
   deviceId: "target1",
   siteId: "hq-dallas",
   city: "Dallas", state: "Texas", country: "US",
-  fgtHost: "FIG-FGT-AUS", fgtZone: "America/Chicago", fgtSerial: "FGT60FTK26000417",
+  fgtHost: "CTL-FGT-AUS", fgtZone: "America/Chicago", fgtSerial: "FGT60FTK26000417",
   panSerial: "no-serial", panDeviceName: "GPcloudservice",
-  sfosDeviceName: "FIG-XGS-DAL", sfosSerial: "LABSIM000000001",
+  sfosDeviceName: "CTL-XGS-DAL", sfosSerial: "LABSIM000000001",
   organizationId: "d7c1b9a2-0000-4a1a-9b22-labopsorg01",
   directoryId: "d7c1b9a2-0000-4a1a-9b22-labopsdir01",
 };
@@ -109,9 +109,9 @@ function loadActors(worldFile = defaultWorldFile) {
       city: geo.city, state: geo.state, country: geo.country,
       isTarget1: dev.id === "target1" || !!dev.binding?.observed_ip,
       isHero: heroIds.has(p.id),
-      sfosDeviceName: fw.vendor === "sophos-sfos" ? fw.name : "FIG-XGS-DAL",
+      sfosDeviceName: fw.vendor === "sophos-sfos" ? fw.name : "CTL-XGS-DAL",
       sfosSerial: fw.vendor === "sophos-sfos" ? fw.serial : "LABSIM000000001",
-      fgtHost: fw.vendor === "fortigate" ? fw.name : "FIG-FGT-AUS",
+      fgtHost: fw.vendor === "fortigate" ? fw.name : "CTL-FGT-AUS",
       fgtSerial: fw.vendor === "fortigate" ? fw.serial : "FGT60FTK26000417",
       fgtZone: (fw.header_zone || site.timezone || "America/Chicago"),
       panDeviceName: fw.vendor === "paloalto" ? fw.name : "GPcloudservice",
@@ -204,7 +204,7 @@ function rewriteExtSrc(ext, ctx) {
     if (!Array.isArray(pair) || pair.length < 2) { out.push(pair); continue; }
     const [k, v] = pair;
     if (k === "src" && isInternalLabIp(v)) out.push([k, ctx.srcInternal]);
-    else if (k === "suser" && /lucy\.brandt|@figops\.example/i.test(String(v)) && !/admin/i.test(String(v))) out.push([k, ctx.upn]);
+    else if (k === "suser" && /lucy\.brandt|@contoso-labs\.example/i.test(String(v)) && !/admin/i.test(String(v))) out.push([k, ctx.upn]);
     else out.push(pair);
   }
   return out;
@@ -276,7 +276,7 @@ function buildEntra(entry, ctx, nowMs) {
       ip: useForeign ? sp.ip : ip,
       correlationId: `${entry.id}-corr-${i}`, id: `${entry.id}-signin-${i}`,
       userId: `${ctx.personId}-user`, upn: ctx.upn, name: ctx.userName,
-      appId: sp.appId || b.appId || "fig-portal",
+      appId: sp.appId || b.appId || "contoso-portal",
       appName: sp.appName || b.appName || "Office 365 Exchange Online",
       hostname: ctx.hostname,
       result: sp.result, resultType: sp.resultType, failureReason: sp.failureReason, authRequirement: sp.authRequirement,

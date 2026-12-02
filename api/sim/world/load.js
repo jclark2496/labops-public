@@ -37,14 +37,16 @@ function indexWorld(w) {
 function worldHash(w) { return createHash("sha256").update(JSON.stringify(w)).digest("hex").slice(0, 12); }
 // The bundled world uses a neutral placeholder tenant domain. A deployment whose Entra/M365 tenant
 // uses a real domain can set LABOPS_WORLD_DOMAIN so generated UPNs and tenant IDs match it.
-const PLACEHOLDER_DOMAIN = "figops.example";
+const PLACEHOLDER_DOMAIN = "contoso-labs.example";
+const LEGACY_PLACEHOLDER_DOMAINS = ["fig" + "ops.example"];
 function worldDomainOverride(env = process.env) {
   const d = String(env.LABOPS_WORLD_DOMAIN || "").trim().toLowerCase();
   if (!d) return null;
   if (!/^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/.test(d)) {
     throw new Error("LABOPS_WORLD_DOMAIN must be a plain DNS domain such as contoso.com");
   }
-  return d === PLACEHOLDER_DOMAIN ? null : d;
+  // Earlier releases bundled the world under a different placeholder domain; that value means "no override" too.
+  return d === PLACEHOLDER_DOMAIN || LEGACY_PLACEHOLDER_DOMAINS.includes(d) ? null : d;
 }
 // The bound lab VM's address in the bundled world is a placeholder. A deployment can set
 // LABOPS_SIM_TARGET_IP to the address its firewall really sees for that VM, so generated logs line up.
@@ -58,7 +60,7 @@ function targetIpOverride(env = process.env) {
   return ip === PLACEHOLDER_TARGET_IP ? null : ip;
 }
 function loadWorld(file) {
-  let text = fs.readFileSync(file, "utf8");
+  let text = fs.readFileSync(resolveWorldFile(file), "utf8");
   const override = worldDomainOverride();
   if (override) text = text.split(PLACEHOLDER_DOMAIN).join(override);
   const ipOverride = targetIpOverride();
@@ -68,5 +70,11 @@ function loadWorld(file) {
   if (errors.length) throw Object.assign(new Error("Invalid world: " + errors.join("; ")), { errors });
   return { ...indexWorld(w), hash: worldHash(w) };
 }
-const defaultWorldFile = path.join(__dirname, "worlds", "fig-operations.json");
-module.exports = { worldDomainOverride, PLACEHOLDER_DOMAIN, targetIpOverride, PLACEHOLDER_TARGET_IP, loadWorld, indexWorld, worldHash, defaultWorldFile };
+const defaultWorldFile = path.join(__dirname, "worlds", "contoso-labs.json");
+// A world file path saved by an earlier release (the bundled world was renamed) resolves to the current one.
+function resolveWorldFile(file) {
+  if (!file) return defaultWorldFile;
+  if (!fs.existsSync(file) && path.basename(file) === "fig" + "-operations.json") return defaultWorldFile;
+  return file;
+}
+module.exports = { worldDomainOverride, PLACEHOLDER_DOMAIN, LEGACY_PLACEHOLDER_DOMAINS, resolveWorldFile, targetIpOverride, PLACEHOLDER_TARGET_IP, loadWorld, indexWorld, worldHash, defaultWorldFile };
