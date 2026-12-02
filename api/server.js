@@ -18,6 +18,8 @@ const env = process.env,
   NETWORK_INSTALL = ["local", "supplied", "http"].includes(env.LABOPS_INSTALL_MODE),
   BROWSER_SETUP = !NETWORK_INSTALL && env.LABOPS_BROWSER_SETUP_ENABLED === "true",
   DEMO = env.LABOPS_DEMO_MODE === "true",
+  // make preview: synthetic Sophos tenant and simulated guest jobs on top of the synthetic inventory.
+  PREVIEW = DEMO && env.LABOPS_PREVIEW_SYNTHETIC === "true",
   TEST = env.NODE_ENV === "test",
   MUTATE = env.LABOPS_MUTATIONS_ENABLED === "true";
 const ENV_PVE_URL = env.PROXMOX_URL || "",
@@ -2824,7 +2826,7 @@ async function guestAddressState(kind, vm, passive = false, machine) {
   if (TEST_GUEST_FIXTURE_URL) return { state: "resolved", value: "127.0.0.1", source: "guest-agent", candidates: [{ value: "127.0.0.1", source: "guest-agent" }], discovery: "available", observedAt:null };
   if (vm.status !== "running") return { state: "not-running", value: null, source: null, candidates: [], discovery: "not-running" };
   const cached = addressObservations.get(vm.vmid);
-  const discovered = DEMO ? { ipAddresses: [], ipDiscovery: "synthetic" } : !passive ? await discoverGuestAddresses(vm, machine)
+  const discovered = PREVIEW ? { ipAddresses: [`192.0.2.${10 + (Number(vm.vmid) % 200)}`], ipDiscovery: "available" } : DEMO ? { ipAddresses: [], ipDiscovery: "synthetic" } : !passive ? await discoverGuestAddresses(vm, machine)
     : machine && cached?.pve === activeConnection && cached.machine === machine && cached.node === vm.node ? cached.state : { ipAddresses:[], ipDiscovery:"not-observed" };
   const candidates = discovered.ipAddresses.filter((value) => net.isIP(value) === 4).map((value) => ({ value, source: "guest-agent" }));
   const consoleRecord = kind === "vm" ? guestCredentialState.records[consoleBinding(vm.vmid)] : null;
@@ -2912,6 +2914,7 @@ async function guestReadiness(kind, rawId, passive = false) {
   return guestSetupSummary(await guestSetupContext(kind, rawId, passive));
 }
 async function guestProbe(address, os = "windows") {
+  if (PREVIEW) throw err(409, "Preview mode has no live guest to reach. Connect a real Proxmox host to check guests.");
   const endpoint = guestEndpoint(address, os);
   if (os === "linux") {
     // The runner reads the SSH host key. No sign-in is sent.
@@ -3636,6 +3639,11 @@ function detectEventOk(event) {
   return Boolean(event) && event.phase === "runner-complete" && event.status !== "unverified" && !event.diagnostic;
 }
 async function dispatchDetectJob(detect, vmid = defaultDetectVmid()) {
+  if (PREVIEW && Number.isInteger(vmid)) {
+    // make preview: simulate the guest job (a short pause, then a completed run). Nothing executes anywhere.
+    await new Promise(resolve => setTimeout(resolve, 400));
+    return { phase: "runner-complete", status: "ran", preview: true, vmid };
+  }
   const target = await resolveDetectTarget(vmid);
   if (!target) return null;
   return runGuestRunnerOnce(
@@ -3877,12 +3885,14 @@ async function runDetectChains({ chains, targets, owner, source = "manual" }) {
   finally { plan.forEach(p => activeChainRuns.delete(p.runId)); }
   return { chains: wanted, targets: tgts, results };
 }
-const sophos = require("./sophos.js")({
+const realSophos = require("./sophos.js")({
   stateDir: nodePath.dirname(STATE_FILE), test: TEST, testUrl: TEST ? env.LABOPS_TEST_SOPHOS_URL || "" : "",
   err, audit, seal: sealSecret, open: openSecret, atomicWriteJson, validTime,
 });
+// make preview swaps in a synthetic tenant (api/preview-sophos.js); real installs never do.
+const sophos = PREVIEW ? require("./preview-sophos.js").createPreviewSophos(realSophos) : realSophos;
 const simulationOptions = {
-  sophos, atomicWriteJson, stateDir: nodePath.dirname(STATE_FILE), enabled: !DEMO && !TEST,
+  sophos, atomicWriteJson, stateDir: nodePath.dirname(STATE_FILE), enabled: (!DEMO || PREVIEW) && !TEST,
   ownerEligible: username => authState.users.some(user => user.username === username &&
     user.role === "owner" && !user.disabled && !user.mustChangePassword),
   // Guest execution for pilot triggers runs labops-detect on the resolved VM 200 target via the shared
@@ -3895,7 +3905,7 @@ const simulations = require("./fusion-simulations")({ ...simulationOptions, revi
 // Initech legacy simulation jobs (population/history/identity/microsoft365/validation) removed in
 // chore/remove-initech-legacy. Only the detections-first pilot host (fusion-simulations) remains above.
 const aiPilot = require("./ai-pilot.js")({
-  stateDir: nodePath.dirname(STATE_FILE), sophos, atomicWriteJson, enabled: !DEMO && !TEST,
+  stateDir: nodePath.dirname(STATE_FILE), sophos, atomicWriteJson, enabled: (!DEMO || PREVIEW) && !TEST,
 });
 const ENROLL_POLL_MS = TEST && env.LABOPS_TEST_SOPHOS_POLL_MS ? Number(env.LABOPS_TEST_SOPHOS_POLL_MS) : 20000,
   ENROLL_WAIT_MS = TEST && env.LABOPS_TEST_SOPHOS_WAIT_MS ? Number(env.LABOPS_TEST_SOPHOS_WAIT_MS) : 20 * 60 * 1000;

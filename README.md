@@ -322,6 +322,15 @@ make preview
 
 The preview runs the same synthetic demo with changes enabled and **throwaway state** under the git-ignored `data/preview`, so you can try every flow without touching your own `.env`. Demo startup deletes all Proxmox connection variables before the API loads, so it cannot reach a real host. The screenshots in this README were taken from it.
 
+Every page has something to show in the preview:
+
+- **Sophos Fusion** shows a synthetic tenant, *Preview tenant (synthetic)*. It can't be disconnected or replaced, and it has no installers or enrolled devices.
+- **Simulations** lists the synthetic machines as targets. Runs, chains and Populate Fusion complete locally: events are built and checked, then discarded. Nothing leaves the machine.
+- **Manage guest** on each machine shows the Windows setup steps with a documentation-range address (192.0.2.x). Checks explain that the preview has no live guest to reach.
+- The machine **console** needs a real guest and Guacamole, so it is not available in the preview.
+
+To start over (a new administrator, default settings, no simulated history), run `make preview-reset`, then `make preview`. It removes only the preview state directory.
+
 For a loopback-only demo that uses your `.env`, run `make demo` (open `http://127.0.0.1:18080`). Demo changes affect only the in-memory synthetic inventory and disappear when the process exits. To allow them, run `LABOPS_MUTATIONS_ENABLED=true make demo`.
 
 ## Simulations, Detect pack and Populate Fusion

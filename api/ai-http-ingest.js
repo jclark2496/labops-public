@@ -83,9 +83,11 @@ function validateSimulationBody(bytes) {
 }
 
 function prepareHttpIngest({ grant, raw, contentType = "text/plain" }, request = post) {
-  const url = destination(grant.url);
   const bytes = Buffer.from(raw, "utf8");
   validateSimulationBody(bytes);
+  // make preview: a synthetic tenant's grant. Accept locally; nothing leaves the machine.
+  if (grant.preview === true) return { send: async () => ({ status: "accepted", httpStatus: 200, preview: true }) };
+  const url = destination(grant.url);
   return { send: async () => {
     const httpStatus = await request(url, { method: "POST", agent: false, signal: AbortSignal.timeout(15000),
       headers: { Authorization: "Bearer " + grant.key, "Content-Type": contentType, "Content-Length": bytes.length } }, bytes);
