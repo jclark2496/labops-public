@@ -59,3 +59,20 @@ test("LABOPS_WORLD_DOMAIN rewrites the placeholder tenant domain consistently", 
     if (prev === undefined) delete process.env.LABOPS_WORLD_DOMAIN; else process.env.LABOPS_WORLD_DOMAIN = prev;
   }
 });
+
+test("LABOPS_SIM_TARGET_IP replaces the bound VM's placeholder address", () => {
+  const { loadWorld, defaultWorldFile, PLACEHOLDER_TARGET_IP } = require("../../api/sim/world/load");
+  const prev = process.env.LABOPS_SIM_TARGET_IP;
+  try {
+    delete process.env.LABOPS_SIM_TARGET_IP;
+    const base = loadWorld(defaultWorldFile);
+    assert.equal(base.devices.get("target1").binding.observed_ip, PLACEHOLDER_TARGET_IP);
+    process.env.LABOPS_SIM_TARGET_IP = "10.0.0.25";
+    const w = loadWorld(defaultWorldFile);
+    assert.equal(w.devices.get("target1").binding.observed_ip, "10.0.0.25");
+    process.env.LABOPS_SIM_TARGET_IP = "999.1.1.1";
+    assert.throws(() => loadWorld(defaultWorldFile), /LABOPS_SIM_TARGET_IP/);
+  } finally {
+    if (prev === undefined) delete process.env.LABOPS_SIM_TARGET_IP; else process.env.LABOPS_SIM_TARGET_IP = prev;
+  }
+});

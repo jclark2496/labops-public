@@ -59,6 +59,7 @@ module.exports = function createSimulations({
   now = () => new Date(),
   prepare = prepareHttpIngest,
   runGuest = null,
+  simTarget = () => ({ vmid: null, host: null }),
   collectorConfigured = false,
 }) {
   const root = path.join(stateDir, "fusion-simulations");
@@ -113,7 +114,7 @@ module.exports = function createSimulations({
   }
   // Detections-first pilot: the sim engine + detections-pilot pack, sharing this engine's claim/deliver path.
   const fusionPilot = createFusionPilot({
-    context, insert, read, now, atomicWriteJson, sophos, runGuest, collectorConfigured,
+    context, insert, read, now, atomicWriteJson, sophos, runGuest, simTarget, collectorConfigured,
     worldFile: undefined,
     pilotFile: (c, started, key) => path.join(c.dir, "pilotbatch-" + started.replace(/[^0-9]/g, "") + "-" + key + ".json"),
     deliverRecords: async (c, records, claimKey, sink) => {

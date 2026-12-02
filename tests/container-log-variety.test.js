@@ -80,13 +80,13 @@ test("actors spread across Fig Operations people/devices with stable per-device 
   for (const [id, ips] of byDev) assert.equal(ips.size, 1, "device " + id + " IP drift " + [...ips]);
 });
 
-test("TARGET1 uses observed_ip 192.168.1.138 and gets 20–30% share incl. GenAI + firewall", () => {
+test("TARGET1 uses observed_ip 10.10.20.250 and gets 20–30% share incl. GenAI + firewall", () => {
   const dist = actorDistribution();
   assert.ok(dist.target1Share >= 0.20 && dist.target1Share <= 0.30, "share " + dist.target1Share);
   const rows = buildVariety({ nowMs: NOW });
   const t1 = rows.filter(r => r.actor.hostname === "TARGET1");
   assert.ok(t1.length);
-  assert.ok(t1.every(r => r.actor.srcInternal === "192.168.1.138"));
+  assert.ok(t1.every(r => r.actor.srcInternal === "10.10.20.250"));
   assert.ok(t1.every(r => /@figops\.example$/.test(r.actor.upn)));
   assert.ok(t1.some(r => r.category === "genai-logs"));
   assert.ok(t1.some(r => r.category === "firewall"));
@@ -158,7 +158,7 @@ test("no site egress IP equals any entry destination IP", () => {
   }
 });
 
-test("internal device IPs are unique across devices (TARGET1 shares 192.168.1.138 among heroes)", () => {
+test("internal device IPs are unique across devices (TARGET1 shares 10.10.20.250 among heroes)", () => {
   const rows = buildVariety({ nowMs: NOW });
   const ipToDev = new Map();
   for (const r of rows) {
@@ -175,5 +175,5 @@ test("internal device IPs are unique across devices (TARGET1 shares 192.168.1.13
     if (prev && prev !== a.deviceId) assert.fail("world IP " + a.srcInternal + " on " + prev + " and " + a.deviceId);
     seen.set(a.srcInternal, a.deviceId);
   }
-  assert.equal(actors.filter(a => a.deviceId === "target1").every(a => a.srcInternal === "192.168.1.138"), true);
+  assert.equal(actors.filter(a => a.deviceId === "target1").every(a => a.srcInternal === "10.10.20.250"), true);
 });

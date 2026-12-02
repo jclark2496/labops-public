@@ -46,6 +46,13 @@ def main():
             if shots:
                 page.screenshot(path=str(shots / f"{view}.png"), full_page=True)
             print(f"ok  {view} page renders ({len(body.strip())} chars)")
+            if view == "simulations":
+                # Nothing is connected, yet the Detect pack catalog must still be browsable.
+                try:
+                    page.wait_for_selector("#simDpCard .dp-card-item, #simDpCard [data-cat]", timeout=15000)
+                    print("ok  simulations catalog is browsable with nothing connected")
+                except Exception:
+                    errors.append("simulations: the Detect pack catalog did not render with nothing connected")
         browser.close()
     if errors:
         print("FAIL:\n  " + "\n  ".join(errors))

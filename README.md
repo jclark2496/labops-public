@@ -240,6 +240,7 @@ More detail: [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md).
 | `LABOPS_AGENT_ARTIFACT_URL` / `_SHA256`, `LABOPS_ENDPOINT_ARTIFACT_URL` / `_SHA256`, `LABOPS_BROWSER_ARTIFACT_URL` / `_SHA256` | The installers offered under **Install software**, each a URL plus a SHA-256 |
 | `LABOPS_UPDATE_CHANNEL` | `stable` or `beta` |
 | `LABOPS_WORLD_DOMAIN` | Optional. Sets the domain used for Populate Fusion's made-up company |
+| `LABOPS_SIM_TARGET_VMID` / `_HOST` / `_IP` | Optional. The default simulation target: its Proxmox VM ID, its Windows host name and the address your firewall sees for it. You can also pick the target in **Simulations**; a choice saved there wins. With none set, nothing runs on a VM until you pick one |
 | `LABOPS_API_IMAGE` | Optional. Run a published image (`ghcr.io/jclark2496/labops:<version>`) instead of building from the checkout. The updater sets it when it upgrades or rolls back |
 | `LABOPS_API_DNS` | Optional, with `compose.dns.yml` added to `COMPOSE_FILE`: the DNS server the API uses, when your Proxmox name only resolves through a specific resolver |
 
@@ -347,6 +348,8 @@ The manifest holds 16 scenarios in 8 categories, plus a data-driven catalog of A
 
 The server runs one guest job per endpoint step, with bounded delays between steps.
 
+**No lab is assumed.** You can browse every card before anything is connected; only sending needs a Sophos Fusion connection (**System → Sophos Fusion**). Runs go to the machines you pick from your running VMs. Under **Options**, **Default target** sets the VM that pilot runs and **Clean up** use; there is none until you choose one (or set `LABOPS_SIM_TARGET_VMID`).
+
 ![A ransomware intrusion chain running, with five steps done, step six in progress and a progress bar](docs/screenshots/chain-progress.png)
 
 A **Progress** view shows each step as done, running or pending, with elapsed time. It survives a page reload, and a run the server lost track of is marked interrupted instead of spinning forever. A step is marked done only when the guest job finished.
@@ -359,7 +362,7 @@ A **Progress** view shows each step as done, running or pending, with elapsed ti
 - Microsoft Entra sign-ins
 - Microsoft 365 audit records
 
-All records are fake and labelled `labops_simulation`. Variants include a port scan, a blocked command-and-control connection, impossible travel, MFA fatigue and a mass SharePoint download. The world uses the placeholder domain `figops.example`. Set `LABOPS_WORLD_DOMAIN` to make generated identities match your own tenant domain. A log step with no saved HTTP Ingest connection is reported as blocked, never faked. See [docs/FUSION_POPULATE_UC1.md](docs/FUSION_POPULATE_UC1.md).
+All records are fake and labelled `labops_simulation`. Variants include a port scan, a blocked command-and-control connection, impossible travel, MFA fatigue and a mass SharePoint download. The world uses the placeholder domain `figops.example`. Set `LABOPS_WORLD_DOMAIN` to make generated identities match your own tenant domain. A log step with no saved HTTP Ingest connection is reported as blocked, never faked. Populate Fusion runs in the background and the page shows its progress. Set `LABOPS_SIM_TARGET_IP` to the address your firewall sees for the default target so its made-up logs line up. See [docs/FUSION_POPULATE_UC1.md](docs/FUSION_POPULATE_UC1.md).
 
 ![The Populate Fusion menu](docs/screenshots/populate-menu.png)
 
