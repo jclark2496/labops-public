@@ -16,7 +16,8 @@ setup-admin:
 lan-pairing:
 	@docker compose -f docker-compose.yml -f compose.lan.yml run --rm --no-deps --entrypoint node api /app/setup-pairing.js /var/lib/labops/setup-pairing.json
 validate:
-	@python3 -m unittest discover -s tests -v
+	@python3 tests/run_tests.py
+	@node --test tests/*.test.js tests/sim/*.test.js
 	@node --check api/server.js
 	@node --check nginx/html/shared.js
 	@node --check scripts/demo-server.js

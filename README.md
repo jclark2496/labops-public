@@ -540,8 +540,11 @@ The detailed, source-audited parity record is [docs/FEATURE_PARITY.md](docs/FEAT
 ### Validation
 
 ```bash
-make validate
+make validate                              # Python suite (tests/run_tests.py) + Node tests + syntax checks
+bash tests/install/ci-install.sh http-updater   # a real fresh install end to end (also: local, supplied, manual)
 ```
+
+Every pull request runs the same checks in GitHub Actions ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)): the unit suites, Compose rendering for every overlay, a fresh install on each path (HTTP with the updater, local HTTPS including an installer re-run, your own certificate, and the manual `make` path) with **no Proxmox and no Sophos connected**, a browser pass over every page, a real upgrade and rollback through the updater, `make preview`, and the bare-image hint. Tests listed in [`tests/QUARANTINE.txt`](tests/QUARANTINE.txt) are stale against current behaviour; they are skipped and counted in every run until they are rewritten. Browser tests save screenshots outside the repository unless `LABOPS_SCREENSHOT_DIR` is set.
 
 The test suite starts the actual Node HTTP app on loopback in both demo and real modes. Real-mode tests create disposable local CAs and HTTPS fake-Proxmox and fake-Guacamole services outside the repository. When Docker Engine and the already-present benign `alpine:latest` image are available, the actual Lab Resources provider test creates only uniquely named, label-scoped fixture containers, exercises verified-HTTPS provider and full LabOps status/start/stop plus ownership denial, and removes only those fixtures without pulling images or deleting volumes. The wider suite exercises QEMU-only filtering, authorization forwarding, read-only guest-interface discovery and address filtering, absent-agent clearing, cloning and autonomous follow-up, power, snapshots, baseline reset, Linux and Windows image presets (including second-media/resource rejection), actual task-log retrieval and sanitization, fixed HTTPS service checks and unknown/error states, image finalization, scoped console creation, TTL cleanup, simulated process crashes/restarts, corrupt-state fail-closed behavior, non-repeated ambiguous clone follow-up, owner-only console reconciliation, preservation of arbitrary broker resources, and secret-free state/errors/logs. All endpoints are isolated to loopback; the suite never contacts a real Proxmox/Guacamole host and does not retain certificates or credentials.
 

@@ -1267,7 +1267,7 @@ class ConsoleAdapterTests(unittest.TestCase):
         cls.mapping.chmod(0o600)
         cls.api = RealApiProcess(cls.pve, {
             'LABOPS_CONSOLE_ENABLED': 'true',
-            'LABOPS_CONSOLE_TTL_MS': '150',
+            'LABOPS_CONSOLE_TTL_MS': '1500',
             'LABOPS_CONSOLE_CREDENTIALS_FILE': str(cls.mapping),
             'GUACAMOLE_INTERNAL_URL': cls.guac.url,
             'GUACAMOLE_CA_FILE': str(cls.guac.ca),
@@ -1533,7 +1533,7 @@ class RestartRecoveryTests(unittest.TestCase):
         }}))
         mapping.chmod(0o600)
         settings = {
-            'LABOPS_CONSOLE_ENABLED': 'true', 'LABOPS_CONSOLE_TTL_MS': '150',
+            'LABOPS_CONSOLE_ENABLED': 'true', 'LABOPS_CONSOLE_TTL_MS': '1500',
             'LABOPS_CONSOLE_CREDENTIALS_FILE': str(mapping),
             'GUACAMOLE_INTERNAL_URL': guac.url, 'GUACAMOLE_CA_FILE': str(guac.ca),
             'GUAC_ADMIN_USER': guac.server.state['admin_user'],
@@ -1546,7 +1546,7 @@ class RestartRecoveryTests(unittest.TestCase):
         first.close()
         guac.server.state['connections']['999'] = {'name': 'administrator-owned', 'protocol': 'rdp'}
         guac.server.state['users']['administrator'] = {'username': 'administrator', 'password': 'unrelated'}
-        time.sleep(0.2)
+        time.sleep(1.7)  # past the 1.5 s TTL; long enough that slow CI runners can still issue the grant
         second = RealApiProcess(self.pve, settings, state_file=self.state_file)
         try:
             self.assertNotIn(owned_user, guac.server.state['users'])
@@ -1763,6 +1763,7 @@ class DistributionTests(unittest.TestCase):
         for path in (ROOT / 'api/server.js', ROOT / 'nginx/html/shared.js', ROOT / 'scripts/demo-server.js'):
             subprocess.run(['node', '--check', str(path)], check=True, capture_output=True, text=True)
 
+    @unittest.skipUnless(__import__('shutil').which('terraform'), 'terraform is not installed')
     def test_terraform_profile_is_static_validated_and_execution_is_guarded(self):
         subprocess.run(['terraform', 'fmt', '-check', '-recursive', str(ROOT / 'proxmox/terraform')],
                        check=True, capture_output=True, text=True)

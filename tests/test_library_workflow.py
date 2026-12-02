@@ -10,6 +10,7 @@ import unittest
 from playwright.sync_api import sync_playwright
 
 from tests.test_distribution import FakeProxmox, RealApiProcess, free_port
+from tests.shots import shots
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -157,7 +158,7 @@ class LibraryBrowserFixtureTests(unittest.TestCase):
         self.temp.cleanup()
 
     def test_library_add_deploy_progress_and_result_browser_flow(self):
-        screenshot = ROOT / 'docs/screenshots/library-deploy-workflow.png'
+        screenshot = shots() / 'library-deploy-workflow.png'
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
             page = browser.new_page(viewport={'width': 1440, 'height': 1200})
