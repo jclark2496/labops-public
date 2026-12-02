@@ -291,7 +291,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
         }, {"Cookie": cookie, "X-CSRF-Token": csrf})
         self.assertEqual(status, 202)
         task_id = result["task"]["id"]
-        self.server.restart()
+        self.server.restart(idle_ms=10000, absolute_ms=30000)
         status, current, _ = self.server.request("GET", f"/tasks/{task_id}", headers={"Cookie": cookie})
         self.assertEqual(status, 200)
         self.assertEqual(current["task"]["state"], "manual-reconciliation")
