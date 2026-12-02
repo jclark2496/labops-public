@@ -4547,7 +4547,9 @@ SHEETS.entry = (sheet) => {
 // A server timestamp in the viewer's own time zone, with the zone named. Unparseable values pass through.
 function localStamp(value) {
   const d = new Date(value);
-  return value && !Number.isNaN(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZoneName: "short" }) : String(value || "");
+  if (!value || Number.isNaN(d.getTime())) return String(value || "");
+  // timeStyle "long" names the zone; dateStyle cannot be combined with timeZoneName.
+  try { return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }); } catch { return d.toLocaleString(); }
 }
 function suggestBuildVmid() {
   const used = new Set([...vms().map((v) => v.vmid), ...state.templates.map((t) => t.vmid), ...state.imageBuilds.map((b) => b.vmid)]);
