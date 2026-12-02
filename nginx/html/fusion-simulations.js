@@ -306,7 +306,7 @@ function createFusionSimulationsUI(api, esc, username) {
     host.innerHTML =
       '<div class="dp-sh"><span class="dp-lbl">Detections</span><span class="dp-sc">' + total + ' categor' + (total === 1 ? "y" : "ies") + '</span></div>' +
       '<div class="dp-bar">' +
-        '<label class="dp-search"><span class="dp-search-ico" aria-hidden="true">⌕</span>' +
+        '<label class="dp-search"><span class="dp-search-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.6 10.6 3.4 3.4"/></svg></span>' +
           '<input id="simDpSearch" type="search" placeholder="Search categories" value="' + esc(dpSearch) + '"></label>' +
         '<div class="dp-chips" id="simDpFilters">' + DP_FILTERS.map(f =>
           '<button type="button" class="dp-chip' + (dpFilter === f.id ? " on" : "") + '" data-filter="' + f.id + '">' + esc(f.label) + '</button>').join("") +
@@ -365,6 +365,12 @@ function createFusionSimulationsUI(api, esc, username) {
     dpRenderDrawer();
   }
   function dpCloseDrawer() { dpDrawer = null; dpItemSel.clear(); dpRenderDrawer(); }
+  // Escape closes the open drawer (but leaves an open dialog to handle its own Escape).
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !dpDrawer || document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    dpCloseDrawer();
+  });
 
   function dpRenderDrawer() {
     const host = pilotEl("Drawer"), scrim = pilotEl("DrawerScrim");
@@ -385,7 +391,7 @@ function createFusionSimulationsUI(api, esc, username) {
           '<div class="dp-dt"><div class="dp-dt-t">' + esc(c.label || c.id) + '</div>' +
             '<div class="dp-dt-m">' + (c.count || allIds.length) + (c.lane === "logs" ? " log sources" : " detections") + '</div></div>' +
           '<button type="button" class="dp-x" id="simDpDrawerClose" aria-label="Close">✕</button></div>' +
-        '<div class="dp-dsearch"><label class="dp-search"><span class="dp-search-ico">⌕</span>' +
+        '<div class="dp-dsearch"><label class="dp-search"><span class="dp-search-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.6 10.6 3.4 3.4"/></svg></span>' +
           '<input id="simDpDrawerSearch" type="search" placeholder="Search detections" value="' + esc(dpDrawerQ) + '"></label></div>' +
         '<div class="dp-dtools"><button type="button" class="btn small btn-quiet" id="simDpDrawerAll">' +
           (selectedN === allIds.length && allIds.length ? "Clear all" : "Select all") + '</button>' +
@@ -465,7 +471,7 @@ function createFusionSimulationsUI(api, esc, username) {
         '<div class="dp-dt"><div class="dp-dt-t">Attack chains</div>' +
           '<div class="dp-dt-m">' + dpChains.length + ' chain' + (dpChains.length === 1 ? "" : "s") + '</div></div>' +
         '<button type="button" class="dp-x" id="simDpDrawerClose" aria-label="Close">✕</button></div>' +
-      '<div class="dp-dsearch"><label class="dp-search"><span class="dp-search-ico">⌕</span>' +
+      '<div class="dp-dsearch"><label class="dp-search"><span class="dp-search-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.6 10.6 3.4 3.4"/></svg></span>' +
         '<input id="simDpDrawerSearch" type="search" placeholder="Search chains" value="' + esc(dpDrawerQ) + '"></label></div>' +
       '<div class="dp-dtools"><button type="button" class="btn small btn-quiet" id="simDpDrawerAll">' +
         (selectedN === dpChains.length && dpChains.length ? "Clear all" : "Select all") + '</button>' +

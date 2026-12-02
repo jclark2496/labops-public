@@ -317,8 +317,8 @@ async function createAdministrator(event) {
 async function initializeAuth() {
   try {
     const response = await fetch("/api/auth/session");
-    if (response.ok) {
-      const result = await response.json();
+    const result = response.ok ? await response.json().catch(() => ({})) : {};
+    if (response.ok && result.signedIn !== false && result.username) {
       enterAccount(result);
       if (state.mustChangePassword) return;
       await loadAll();
@@ -1572,7 +1572,7 @@ function describeMedia(image) {
   }
   const kali = /^kali-linux-(\d{4}\.\d+[a-z]?)-installer-(amd64|arm64|i386)\.iso$/i.exec(file);
   if (kali) return describe("os", `Kali Linux ${kali[1]}`, kali[2]);
-  const drivers = /^virtio-win(?:-(\d+(?:\.\d+)+))?\.iso$/i.exec(file);
+  const drivers = /^virtio(?:-win|-drivers)?(?:-(\d+(?:\.\d+)+))?\.iso$/i.exec(file);
   if (drivers) return describe("support", "Windows VirtIO drivers", drivers[1] || "");
   if (/^autounattend\.iso$/i.test(file)) return describe("support", "Windows unattended setup");
   const seed = /^sophos-ndr-(\d+)-seed\.iso$/i.exec(file);
@@ -2445,7 +2445,7 @@ function renderUpdates() {
     rows.push(`<div class="row"><div class="grow"><strong>What\u2019s new in v${esc(check.latest.version)}</strong>${notes ? `<small>${esc(notes.slice(0,300))}${notes.length>300?"\u2026":""}</small>` : ""}${check.latest.url ? ` <a href="${esc(check.latest.url)}" target="_blank" rel="noopener">Release notes</a>` : ""}</div></div>`);
   }
   if (st.state && st.state !== "idle")
-    rows.push(`<div class="row"><div class="grow"><strong>Updater status</strong><small>${esc(st.message || st.state)}${st.updatedAt ? " \u00b7 " + esc(st.updatedAt) : ""}</small></div><span class="chip ${st.state==="success"||st.state==="rolled-back"?"ok":st.state==="failed"?"err":"warn"}">${esc(st.state)}</span></div>`);
+    rows.push(`<div class="row"><div class="grow"><strong>Updater status</strong><small>${esc(st.message || st.state)}${st.updatedAt ? " \u00b7 " + esc(localStamp(st.updatedAt)) : ""}</small></div><span class="chip ${st.state==="success"||st.state==="rolled-back"?"ok":st.state==="failed"?"err":"warn"}">${esc(st.state)}</span></div>`);
   const updater = u.updater || { installed: false };
   if (!updater.installed)
     rows.push(`<div class="row"><div class="grow"><strong>In-app updates are off</strong><small>Upgrade and Roll back need the optional updater helper. On the LabOps host run <code>python3 scripts/install.py --updater</code>, or update by hand with <code>git pull</code> and the installer.</small></div><span class="chip">not installed</span></div>`);
@@ -2456,7 +2456,7 @@ function renderUpdates() {
   actions.push(`<button class="btn small btn-quiet" data-update="rollback"${canRollBack ? "" : " disabled"} title="${esc(!updater.installed ? "Install the updater helper first" : !updater.rollbackAvailable ? "Available after an upgrade" : "Restore the previously running version")}">Roll back</button>`);
   if (busy && !u.polling) { u.polling = true; setTimeout(() => { if (state.updates) state.updates.polling = false; loadUpdates(); }, 3000); }
   rows.push(`<div class="row"><div class="actions">${actions.join("")}</div></div>`);
-  if (check?.checkedAt) rows.push(`<p class="muted">Last checked ${esc(check.checkedAt)}${check.reachable===false?" (GitHub unreachable)":""}</p>`);
+  if (check?.checkedAt) rows.push(`<p class="muted">Last checked ${esc(localStamp(check.checkedAt))}${check.reachable===false?" (GitHub unreachable)":""}</p>`);
   root.innerHTML = rows.join("");
 }
 
@@ -3726,7 +3726,7 @@ function showPilotEvent(record) {
     ["Workstation", `${record.workstation} · ${record.sourceIp}`],
     ["Sensor", "Sophos Firewall (SFOS)"],
     ["Action", record.action],
-    ["Event time", record.timestamp.replace("T", " ").replace("Z", " UTC")],
+    ["Event time", localStamp(record.timestamp)],
   ]);
   $("#aiEventRaw").textContent = record.raw;
   const download = $("#downloadAiEvent");
@@ -4543,6 +4543,18 @@ SHEETS.entry = (sheet) => {
     <p class="footnote">${esc(entry.storage.detail)} Entries can’t be edited or removed from the browser yet.</p>`;
 };
 
+// The first free ID in the template ranges this server allows for image builds.
+// A server timestamp in the viewer's own time zone, with the zone named. Unparseable values pass through.
+function localStamp(value) {
+  const d = new Date(value);
+  return value && !Number.isNaN(d.getTime()) ? d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZoneName: "short" }) : String(value || "");
+}
+function suggestBuildVmid() {
+  const used = new Set([...vms().map((v) => v.vmid), ...state.templates.map((t) => t.vmid), ...state.imageBuilds.map((b) => b.vmid)]);
+  for (const [first, last] of state.config?.templateIdRanges || [])
+    for (let id = first; id <= last && id - first < 100000; id++) if (!used.has(id)) return id;
+  return "";
+}
 function suggestVmid() {
   const used = new Set([...vms().map((v) => v.vmid), ...(state.library.instances || []).filter((i) => i.state === "deploying").map((i) => i.vmid)]);
   const range = instanceRange();
@@ -4572,7 +4584,7 @@ SHEETS.deploy = (sheet) => {
     : `<details class="more" open><summary>Size and placement</summary><div class="field-grid two"><label>Host<select id="cloneNode">${nodes.map((n) => `<option>${esc(n)}</option>`).join("")}</select></label><label>Disk storage<select id="cloneStorage">${stores.map((s) => `<option>${esc(s.storage)}</option>`).join("")}</select></label><label>CPU cores<input id="cloneCores" type="number" min="1" max="64" value="2" required></label><label>Memory (MiB)<input id="cloneMemory" type="number" min="512" max="262144" value="4096" required></label></div><label class="check-line"><input id="cloneFull" type="checkbox" checked> Full copy <span class="field-help">independent disks; a linked copy is faster but depends on the template</span></label></details>`;
   return head + `<div class="flow">${hex("template")}<div class="grow"><strong>${esc(sourceName)}</strong><small>Source, stays unchanged</small></div><span class="flow-arrow" aria-hidden="true"></span><span class="dot stopped"></span><div class="grow"><strong id="deployPreview">New instance</strong><small>Created stopped, ready to start</small></div></div>
     <form id="deployForm" class="form sheet-section">${readOnlyHint()}
-      <div class="field-grid two"><label>Instance name<input id="libraryInstanceName" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,62}" placeholder="web-test-1" required data-autofocus><span class="field-help">Letters, numbers, dots and dashes</span></label>
+      <div class="field-grid two"><label>Instance name<input id="libraryInstanceName" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,62}" placeholder="web-test-1" required data-autofocus><span class="field-help">Letters, numbers, dots and dashes</span><span id="deployNameWarning" class="field-warning" role="status" hidden></span></label>
       <label>VM ID<input id="libraryTargetVmid" type="number" min="100" value="${suggested}" required><span class="field-help">${instanceRange() ? (suggested ? `Next free ID in LabOps’s range, ${instanceRange().join(" to ")}` : `LabOps’s range, ${instanceRange().join(" to ")}, is full`) : suggested ? "Suggested: the next ID after your current instances" : "Must be inside the range this server allows"}</span></label></div>
       ${sizing}
       <label class="check-line"><input id="cloneInheritCredential" type="checkbox" disabled data-source-id="${entry ? entry.source.vmid : template.vmid}"> Reuse the template’s guest sign-in</label>
@@ -4585,7 +4597,14 @@ SHEETS.deploy.bind = (sheet) => {
   const form = $("#deployForm");
   if (!form) return;
   const nameInput = $("#libraryInstanceName");
-  nameInput.oninput = () => ($("#deployPreview").textContent = nameInput.value || "New instance");
+  nameInput.oninput = () => {
+    $("#deployPreview").textContent = nameInput.value || "New instance";
+    // Proxmox allows two machines with one name, but the Lab then shows two identical rows. Warn, don't block.
+    const wanted = nameInput.value.trim().toLowerCase(), clash = wanted && (state.inventory?.vms || []).find((v) => String(v.name || "").toLowerCase() === wanted);
+    const warning = $("#deployNameWarning");
+    warning.hidden = !clash;
+    warning.textContent = clash ? `VM ${clash.vmid} already uses this name. You can still deploy, but a different name is easier to tell apart.` : "";
+  };
   form.onsubmit = async (event) => {
     event.preventDefault();
     const targetVmid = Number($("#libraryTargetVmid").value), name = nameInput.value, button = $("#deploySubmit");
@@ -4667,7 +4686,7 @@ SHEETS.newBuild = () => {
   return sheetHead(hex("build"), "Build an image", "New template, step 1 of 4") +
     `<p class="lede">Install the OS in the VM console, then convert the finished build to a template.</p>
     <form id="buildForm" class="form sheet-section">${readOnlyHint()}
-      <div class="field-grid two"><label>Name<input id="imageName" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,62}" placeholder="windows-2025-base" required data-autofocus></label><label>VM ID<input id="imageVmid" type="number" min="100" required><span class="field-help">Inside the template ID range this server allows</span></label></div>
+      <div class="field-grid two"><label>Name<input id="imageName" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,62}" placeholder="windows-2025-base" required data-autofocus></label><label>VM ID<input id="imageVmid" type="number" min="100" value="${suggestBuildVmid()}" required><span class="field-help">${(state.config?.templateIdRanges || []).length ? `Next free ID in the template range, ${state.config.templateIdRanges.map(([a, b]) => a === b ? a : `${a} to ${b}`).join(", ")}` : "Inside the template ID range this server allows"}</span></label></div>
       <label>Operating system<select id="imagePreset"><option value="windows-virtio">Windows (UEFI, TPM 2.0, VirtIO)</option><option value="linux-standard">Linux (standard SCSI)</option></select></label>
       <div class="field-grid two"><label>Installer ISO<select id="imageIso" required></select></label><label id="driverIsoLabel">VirtIO driver ISO<select id="imageDriverIso"></select></label></div>
       <details class="more"><summary>Hardware and placement</summary><div class="field-grid two"><label>Host<select id="imageNode">${nodes.map((n) => `<option>${esc(n)}</option>`).join("")}</select></label><label>Disk storage<select id="imageStorage"></select></label><label>Network bridge<select id="imageBridge">${state.config.allowedBridges.map((b) => `<option>${esc(b)}</option>`).join("")}</select></label><label>CPU cores<input id="imageCores" type="number" min="1" max="64" value="4" required></label><label>Memory (MiB)<input id="imageMemory" type="number" min="512" max="262144" value="8192" required></label><label>Disk (GiB)<input id="imageDisk" type="number" min="8" max="2048" value="80" required></label></div></details>
@@ -4688,10 +4707,17 @@ SHEETS.newBuild.bind = (sheet) => {
       const label = [title, variant, file !== title ? file : "", image.storage].filter(Boolean).join(" · ");
       return { image, group, html: `<option value="${esc(image.volid)}">${esc(label)}</option>` };
     });
-    $("#imageIso").innerHTML = options.filter(o => o.group !== "support").map(o => o.html).join("");
-    $("#imageDriverIso").innerHTML = '<option value="">Select a driver ISO</option>' + options.map(o => o.html).join("");
+    // Installer ISOs: support media (drivers, answer files) never; for a preset, its own OS first.
+    const windowsPreset = $("#imagePreset").value === "windows-virtio";
+    const isWindows = (o) => /windows|win(10|11|20\d\d)|^win/i.test(o.image.volid.split("/").pop());
+    const installers = options.filter(o => o.group !== "support")
+      .sort((a, b) => Number(isWindows(b) === windowsPreset) - Number(isWindows(a) === windowsPreset));
+    $("#imageIso").innerHTML = installers.length ? installers.map(o => o.html).join("") : '<option value="">No installer ISO on this host</option>';
+    // Driver ISOs: the support media only, unless the host has none recognised.
+    const support = options.filter(o => o.group === "support");
+    $("#imageDriverIso").innerHTML = '<option value="">Select a driver ISO</option>' + (support.length ? support : options).map(o => o.html).join("");
     if (options.some(o => o.image.volid === sheet.iso && o.group !== "support")) $("#imageIso").value = sheet.iso;
-    const driver = options.find(o => o.group === "support" && /\/virtio-win/i.test(o.image.volid));
+    const driver = options.find(o => o.group === "support" && /\/virtio/i.test(o.image.volid));
     if (driver) $("#imageDriverIso").value = driver.image.volid;
   };
   const syncPreset = () => {
@@ -4704,7 +4730,7 @@ SHEETS.newBuild.bind = (sheet) => {
   };
   if (sheet.node && allIsos.some(i => i.node === sheet.node && i.volid === sheet.iso)) $("#imageNode").value = sheet.node;
   $("#imageNode").onchange = syncResources;
-  $("#imagePreset").onchange = syncPreset;
+  $("#imagePreset").onchange = () => { syncPreset(); syncResources(); };
   syncResources();
   if (sheet.iso && !/win/i.test(sheet.iso)) $("#imagePreset").value = "linux-standard";
   syncPreset();

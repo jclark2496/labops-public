@@ -61,7 +61,7 @@ The interface has four places: **Lab** (your instances), **Library** (what you c
 - The new instance is created **stopped**, remembers which template it came from, and the template is left unchanged.
 - **Save defaults** gives a Proxmox template a name, a version and default sizing, so a deploy starts filled in. Saved templates show their version in the Library.
 - **Reuse the template's guest sign-in** carries a saved Windows sign-in over to the copy.
-- Confirming a deploy means typing a phrase that names the template, its version and the VM ID.
+- **Deploy instance** in the panel is the confirmation: the panel shows the source, name and VM ID before you press it, and LabOps sends the API the exact phrase that names the template, its version and the VM ID (`DEPLOY <name>@<version> TO <vmid>`). If the name matches an existing machine, the panel warns you but still lets you deploy.
 
 ### Build and manage images
 
@@ -69,7 +69,7 @@ The interface has four places: **Lab** (your instances), **Library** (what you c
 
 Build a new template without leaving LabOps. The **Image builds** tab walks through four steps:
 
-1. **Build an image.** Give it a name and a VM ID inside the template ID range, choose a **Windows** preset (UEFI, TPM 2.0, VirtIO) or a **Linux** preset (standard SCSI), the installer ISO, a VirtIO driver ISO for Windows, and the hardware and placement.
+1. **Build an image.** Give it a name and a VM ID inside the template ID range (the next free one is suggested), choose a **Windows** preset (UEFI, TPM 2.0, VirtIO) or a **Linux** preset (standard SCSI), the installer ISO (driver and answer-file ISOs are left out of this list, and ISOs that match the preset come first), a VirtIO driver ISO for Windows, and the hardware and placement.
 2. **Install the operating system** in the VM's remote console.
 3. **Create a local user** in the guest, using the built-in Windows or Linux playbook.
 4. **Make it a template.** Optionally run **Prepare with Sysprep** first: choose the changes up front, choose a **Base image** or a **Managed profile**, and the guest shuts down when it is done.
