@@ -1267,7 +1267,7 @@ class ConsoleAdapterTests(unittest.TestCase):
         cls.mapping.chmod(0o600)
         cls.api = RealApiProcess(cls.pve, {
             'LABOPS_CONSOLE_ENABLED': 'true',
-            'LABOPS_CONSOLE_TTL_MS': '150',
+            'LABOPS_CONSOLE_TTL_MS': '1000',
             'LABOPS_CONSOLE_CREDENTIALS_FILE': str(cls.mapping),
             'GUACAMOLE_INTERNAL_URL': cls.guac.url,
             'GUACAMOLE_CA_FILE': str(cls.guac.ca),
