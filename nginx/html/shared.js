@@ -708,7 +708,7 @@ const BUSY = {
   "image-local-user": "Creating a local user", "template-finalize": "Making the template", "image-vm-create": "Creating the build VM",
   "vm-account-create": "Creating a local user", "vm-account-disable": "Disabling a local user", "vm-account-reset": "Resetting a local password",
   "software-chrome": "Installing Google Chrome", "sophos-control": "Updating endpoint protection",
-  "media-download": "Downloading media", "disk-image-import": "Importing the disk image",
+  "media-download": "Downloading media", "disk-image-import": "Importing the disk image", "template-version": "Saving a new template version",
 };
 function opTitle(t) {
   const name = nameOf(t.vmid);
@@ -734,6 +734,7 @@ function opTitle(t) {
     case "template-finalize": return `Make a template from ${name}`;
     case "image-vm-create": return `Create build VM ${name}`;
     case "media-download": return `Add ${t.media?.name || "media"} to ${t.media?.storage || "storage"}`;
+    case "template-version": return `Save VM ${t.vmid} as ${t.templateVersion?.name || "a template"} ${t.templateVersion?.version || ""}`.trim();
     case "disk-image-import": return `Import ${t.media?.filename || "a disk image"} as build VM ${t.vmid}`;
     default: return `${t.operation} on ${name}`;
   }
@@ -1272,13 +1273,15 @@ function renderLibrary() {
   // One list: every Proxmox template is a source you can deploy. The ones saved with a name,
   // version and defaults are library entries and say so; the rest deploy as they are.
   const focusedTemplate = document.activeElement.closest("[data-template-vmid]")?.dataset.templateVmid;
-  const saved = data.entries.map((entry) => {
+  // Versions of one entry show as its newest version; the entry sheet lists the history.
+  const newest = data.entries.filter((e) => !data.entries.some((o) => o.id !== e.id && (o.family || o.id) === (e.family || e.id) && o.createdAt > e.createdAt));
+  const saved = newest.map((entry) => {
     const valid = entry.validation.state === "available", d = entry.defaults, made = instancesOf(entry.id);
     const dots = made.slice(0, 8).map((i) => { const vm = vmById(i.vmid); return `<span class="dot ${i.state === "deploying" ? "deploying" : i.state === "failed" ? "failed" : vm ? esc(vm.status) : ""}" title="${esc(i.name)}"></span>`; }).join("");
     const note = valid ? (entry.validation.changedSinceRegistration ? "The source template was renamed or moved since you saved this. Check it before deploying." : "") : "Source template is missing from Proxmox. This entry is kept but can’t be deployed.";
     return [entry.id, `<article class="item library-row" data-template-vmid="${esc(entry.source.vmid)}" id="library-entry-${esc(entry.id)}">
       <div class="library-copy"><button class="library-name" type="button" data-open-entry="${esc(entry.id)}">${esc(entry.name)}</button>
-        <small>Version ${esc(entry.version)} · From ${esc(entry.validation.observedName || entry.source.registeredName)}</small>
+        <small>Version ${esc(entry.version)}${(entry.history || []).length > 1 ? ` (${entry.history.length} versions)` : ""} · From ${esc(entry.validation.observedName || entry.source.registeredName)}</small>
         <small>${d.cores} CPU, ${mib(d.memory)} memory · ${esc(d.storage)} · ${d.full ? "Full copy" : "Linked copy"}</small>
         ${note ? `<small class="source-note">${note}</small>` : ""}
         ${made.length ? `<small><span class="dots">${dots}</span> ${plural(made.length, "instance")}</small>` : ""}</div>
@@ -4571,15 +4574,17 @@ SHEETS.entry = (sheet) => {
   return sheetHead(hex("template", valid ? "" : "warn"), entry.name, `Template source, version ${esc(entry.version)}`) +
     `<div class="sheet-status"><span class="chip ${valid ? (entry.validation.changedSinceRegistration ? "changed" : "available") : "missing"}">${valid ? (entry.validation.changedSinceRegistration ? "Source changed since it was added" : "Ready to deploy") : "Source template missing"}</span></div>` +
     (valid ? "" : `<p class="hint warn">${esc(entry.validation.detail || "The source template was not found in Proxmox.")}</p>`) + readOnlyHint() +
-    `<div class="actions"><button class="btn btn-primary" data-library-deploy="${esc(entry.id)}" ${gate(valid)}>Deploy an instance</button></div>
+    `<div class="actions"><button class="btn btn-primary" data-library-deploy="${esc(entry.id)}" ${gate(valid)}>Deploy an instance</button><button class="btn" type="button" data-entry-version="${esc(entry.id)}" ${gate()}>Save a VM as a new version</button><button class="btn btn-quiet" type="button" data-entry-edit="${esc(entry.id)}">Edit</button><button class="btn btn-quiet" type="button" data-entry-remove="${esc(entry.id)}">Remove</button></div>
     <div class="sheet-section"><dl class="facts">
       <div><dt>Source</dt><dd>Proxmox template ${esc(entry.validation.observedName || entry.source.registeredName)} <span class="id">${entry.source.vmid}</span> on ${esc(entry.validation.observedNode || entry.source.registeredNode)}</dd></div>
       <div><dt>New instances get</dt><dd>${d.cores} CPU, ${mib(d.memory)} memory, disks on ${esc(d.storage)}, placed on ${esc(d.node)}, ${d.full ? "full copy" : "linked copy"}</dd></div>
       <div><dt>Added</dt><dd>${esc(new Date(entry.createdAt).toLocaleString())}</dd></div>
+      ${entry.changelog ? `<div><dt>What changed</dt><dd class="changelog">${esc(entry.changelog)}</dd></div>` : ""}
       ${credentialRow("templates", entry.source.vmid, entry.name)}
     </dl></div>
-    <div class="sheet-section"><h3>Instances made from this source</h3><div id="libraryInstances" class="rows">${made.length ? made.map((i) => { const vm = vmById(i.vmid); return `<div class="row" id="library-instance-${esc(i.id)}"><span class="dot ${i.state === "deploying" ? "deploying" : vm ? esc(vm.status) : i.state === "failed" ? "failed" : ""}"></span><div class="grow"><strong>${esc(i.name)}</strong><small>VM ${i.vmid}, ${esc(ago(i.createdAt))}${vm || i.state !== "ready" ? "" : ", no longer in the lab"}</small></div><span class="chip ${esc(i.state)}">${esc(i.state)}</span>${vm ? `<button class="btn small" data-open-instance="${i.vmid}">Open</button>` : ""}</div>`; }).join("") : '<p class="muted">None yet.</p>'}</div></div>
-    <p class="footnote">${esc(entry.storage.detail)} Entries can’t be edited or removed from the browser yet.</p>`;
+    <div class="sheet-section"><h3>Instances made from this source</h3><div id="libraryInstances" class="rows">${made.length ? made.map((i) => { const vm = vmById(i.vmid); return `<div class="row" id="library-instance-${esc(i.id)}"><span class="dot ${i.state === "deploying" ? "deploying" : vm ? esc(vm.status) : i.state === "failed" ? "failed" : ""}"></span><div class="grow"><strong>${esc(i.name)}</strong><small>VM ${i.vmid}, ${esc(ago(i.createdAt))}${vm || i.state !== "ready" ? "" : ", no longer in the lab"}</small></div><span class="chip ${esc(i.state)}">${esc(i.state)}</span>${vm ? `<button class="btn small" data-open-instance="${i.vmid}">Open</button>` : ""}${vm && vm.status === "stopped" ? `<button class="btn small" data-entry-version="${esc(entry.id)}" data-source-vmid="${i.vmid}" ${gate()}>Save as new version</button>` : ""}</div>`; }).join("") : '<p class="muted">None yet.</p>'}</div></div>
+    <div class="sheet-section"><h3>Version history</h3><div id="libraryHistory" class="rows">${(entry.history || []).map((h) => `<div class="row" data-history-version="${esc(h.version)}"><div class="grow"><strong>${esc(h.name)} ${esc(h.version)}</strong>${h.current ? ' <span class="chip available">This version</span>' : ""}<small>Template ${h.sourceVmid}, ${esc(new Date(h.createdAt).toLocaleDateString())}${h.madeFromVmid ? `, saved from VM ${h.madeFromVmid}` : ""}</small>${h.changelog ? `<small class="changelog">${esc(h.changelog)}</small>` : ""}</div>${h.current ? "" : `<button class="btn small" type="button" data-open-entry="${esc(h.id)}">Open</button>`}</div>`).join("")}</div></div>
+    <p class="footnote">${esc(entry.storage.detail)} Removing an entry forgets only this record.</p>`;
 };
 
 // The first free ID in the template ranges this server allows for image builds.
@@ -4822,6 +4827,108 @@ SHEETS.diskBuild.bind = (sheet) => {
       await loadAll();
     } catch (error) {
       $("#diskBuildError").textContent = error.message;
+      button.disabled = false;
+    }
+  };
+};
+SHEETS.entryEdit = (sheet) => {
+  const entry = entryById(sheet.id);
+  if (!entry) return null;
+  const d = entry.defaults, nodes = state.inventory.nodes.map((n) => n.node), stores = (state.storage.storages || []).filter((s) => String(s.content).includes("images"));
+  return sheetHead(hex("template"), `Edit ${entry.name}`, `Version ${esc(entry.version)}`) +
+    `<p class="lede">Changes this Library record only. The Proxmox template stays as it is.</p>
+    <form id="entryEditForm" class="form sheet-section">
+      <div class="field-grid two"><label>Library name<input id="editName" maxlength="80" value="${esc(entry.name)}" required data-autofocus></label><label>Version<input id="editVersion" maxlength="40" value="${esc(entry.version)}" required></label></div>
+      <label>What changed <small>optional</small><textarea id="editChangelog" maxlength="1000" rows="3">${esc(entry.changelog || "")}</textarea></label>
+      <details class="more" open><summary>Defaults for new instances</summary><div class="field-grid two"><label>Host<select id="editNode">${nodes.map((n) => `<option ${n === d.node ? "selected" : ""}>${esc(n)}</option>`).join("")}</select></label><label>Disk storage<select id="editStorage">${stores.map((s) => `<option value="${esc(s.storage)}" ${s.storage === d.storage ? "selected" : ""}>${esc(s.storage)} (${esc(s.node)})</option>`).join("")}</select></label><label>CPU cores<input id="editCores" type="number" min="1" max="64" value="${d.cores}" required></label><label>Memory (MiB)<input id="editMemory" type="number" min="512" max="262144" value="${d.memory}" required></label></div><label class="check-line"><input id="editFull" type="checkbox" ${d.full ? "checked" : ""}> Full copy by default</label></details>
+      <p id="entryEditError" class="form-error" role="alert"></p>
+      <div class="actions"><button id="entryEditSubmit" class="btn btn-primary">Save changes</button><button type="button" class="btn btn-quiet" data-open-entry="${esc(entry.id)}">Cancel</button></div>
+    </form>`;
+};
+SHEETS.entryEdit.bind = (sheet) => {
+  const entry = entryById(sheet.id);
+  $("#entryEditForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const button = $("#entryEditSubmit");
+    $("#entryEditError").textContent = "";
+    button.disabled = true;
+    try {
+      await api(`/library/${entry.id}`, { method: "PUT", body: JSON.stringify({
+        name: $("#editName").value.trim(), version: $("#editVersion").value.trim(), changelog: $("#editChangelog").value,
+        defaults: { node: $("#editNode").value, storage: $("#editStorage").value, cores: Number($("#editCores").value), memory: Number($("#editMemory").value), full: $("#editFull").checked },
+        confirmation: `UPDATE ${entry.name}@${entry.version}`,
+      }) });
+      await loadAll();
+      openSheet({ type: "entry", id: entry.id });
+      notice("Library entry saved.");
+    } catch (error) {
+      $("#entryEditError").textContent = error.message;
+      button.disabled = false;
+    }
+  };
+};
+SHEETS.entryRemove = (sheet) => {
+  const entry = entryById(sheet.id);
+  if (!entry) return null;
+  const phrase = `REMOVE ${entry.name}@${entry.version}`;
+  return sheetHead(hex("template", "warn"), `Remove ${entry.name} ${entry.version}`, "Library entry") +
+    `<p class="lede">LabOps forgets this entry. Proxmox keeps template ${entry.source.vmid} and its disks, and instances already made from it keep running.</p>
+    <form id="entryRemoveForm" class="form sheet-section" autocomplete="off">
+      <label>Type <code>${esc(phrase)}</code> to confirm<input id="entryRemovePhrase" autocapitalize="off" spellcheck="false" required data-autofocus></label>
+      <p id="entryRemoveError" class="form-error" role="alert"></p>
+      <div class="actions"><button id="entryRemoveSubmit" class="btn btn-danger">Remove from the Library</button><button type="button" class="btn btn-quiet" data-open-entry="${esc(entry.id)}">Cancel</button></div>
+    </form>`;
+};
+SHEETS.entryRemove.bind = (sheet) => {
+  const entry = entryById(sheet.id);
+  $("#entryRemoveForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const button = $("#entryRemoveSubmit");
+    $("#entryRemoveError").textContent = "";
+    button.disabled = true;
+    try {
+      await api(`/library/${entry.id}`, { method: "DELETE", body: JSON.stringify({ confirmation: $("#entryRemovePhrase").value.trim() }) });
+      closeSheet();
+      notice(`${entry.name} ${entry.version} was removed from the Library. Template ${entry.source.vmid} is still in Proxmox.`);
+      await loadAll();
+    } catch (error) {
+      $("#entryRemoveError").textContent = error.message;
+      button.disabled = false;
+    }
+  };
+};
+SHEETS.entryVersion = (sheet) => {
+  const entry = entryById(sheet.id);
+  if (!entry) return null;
+  const candidates = [...vms().filter((v) => !v.template), ...(state.imageBuilds || [])].filter((v, i, all) => all.findIndex((x) => x.vmid === v.vmid) === i);
+  const selected = Number(sheet.sourceVmid) || (candidates.find((v) => v.status === "stopped") || candidates[0])?.vmid;
+  return sheetHead(hex("template"), `New version of ${entry.name}`, `Currently ${esc(entry.version)}`) +
+    `<p class="lede">Proxmox makes a full copy of a stopped VM in the template ID range and turns the copy into a template. The VM itself is left as it is.</p>
+    <form id="entryVersionForm" class="form sheet-section">${readOnlyHint()}
+      <label>VM to save<select id="versionSource">${candidates.map((v) => `<option value="${v.vmid}" ${v.vmid === selected ? "selected" : ""} ${v.status === "stopped" ? "" : "disabled"}>${esc(v.name || "VM " + v.vmid)} (${v.vmid})${v.status === "stopped" ? "" : ", shut it down first"}</option>`).join("")}</select></label>
+      <div class="field-grid two"><label>New version<input id="versionName" maxlength="40" placeholder="${esc(entry.version)}-2" required data-autofocus></label><label>Template ID<input id="versionVmid" type="number" min="100" value="${suggestBuildVmid()}" required></label></div>
+      <label>What changed<textarea id="versionChangelog" maxlength="1000" rows="4" required placeholder="Patched to the November updates; added Sysmon"></textarea></label>
+      <p id="entryVersionError" class="form-error" role="alert"></p>
+      <div class="actions"><button id="entryVersionSubmit" class="btn btn-primary" ${gate()}>Save as a new version</button><button type="button" class="btn btn-quiet" data-open-entry="${esc(entry.id)}">Cancel</button></div>
+    </form>`;
+};
+SHEETS.entryVersion.bind = (sheet) => {
+  const entry = entryById(sheet.id);
+  $("#entryVersionForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const button = $("#entryVersionSubmit"), sourceVmid = Number($("#versionSource").value), version = $("#versionName").value.trim();
+    $("#entryVersionError").textContent = "";
+    button.disabled = true;
+    try {
+      await api(`/library/${entry.id}/versions`, { method: "POST", body: JSON.stringify({
+        sourceVmid, templateVmid: Number($("#versionVmid").value), version, changelog: $("#versionChangelog").value,
+        confirmation: `SAVE ${sourceVmid} AS ${entry.name}@${version}`,
+      }) });
+      closeSheet();
+      notice(`Saving VM ${sourceVmid} as ${entry.name} ${version}. Follow it in Activity.`);
+      await loadAll();
+    } catch (error) {
+      $("#entryVersionError").textContent = error.message;
       button.disabled = false;
     }
   };
@@ -5745,6 +5852,9 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-pick-source"))) { const [kind, id] = el.dataset.pickSource.split(":"); return openSheet({ type: "deploy", kind, id: kind === "template" ? Number(id) : id }); }
   if ((el = hit("data-deploy-change")) || (el = hit("data-deploy-open"))) return openSheet({ type: "deploy" });
   if ((el = hit("data-register"))) return openSheet({ type: "register", vmid: Number(el.dataset.register) || null });
+  if ((el = hit("data-entry-version"))) return openSheet({ type: "entryVersion", id: el.dataset.entryVersion, sourceVmid: el.dataset.sourceVmid });
+  if ((el = hit("data-entry-edit"))) return openSheet({ type: "entryEdit", id: el.dataset.entryEdit });
+  if ((el = hit("data-entry-remove"))) return openSheet({ type: "entryRemove", id: el.dataset.entryRemove });
   if ((el = hit("data-disk-build"))) return openSheet({ type: "diskBuild", volume: el.dataset.diskBuild, node: el.dataset.mediaNode });
   if ((el = hit("data-media-entry"))) return openSheet({ type: "mediaReview", entry: el.dataset.mediaEntry });
   if ((el = hit("data-media-url"))) return openSheet({ type: "mediaUrl" });

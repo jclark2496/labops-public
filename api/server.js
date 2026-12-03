@@ -1098,6 +1098,12 @@ function validateState(value) {
         typeof entry.defaults.node !== "string" || typeof entry.defaults.storage !== "string" ||
         typeof entry.defaults.full !== "boolean" || !validTime(entry.createdAt) || !validTime(entry.updatedAt) ||
         !validTime(entry.validatedAt)) throw new Error("Durable library entry is invalid");
+    // Version history fields are optional, so entries saved by earlier releases stay valid.
+    if ((entry.family !== undefined && !/^[0-9a-f-]{36}$/.test(entry.family)) ||
+        (entry.previousEntryId !== undefined && !/^[0-9a-f-]{36}$/.test(entry.previousEntryId)) ||
+        (entry.changelog !== undefined && (typeof entry.changelog !== "string" || entry.changelog.length > 1000)) ||
+        (entry.madeFrom !== undefined && !Number.isInteger(entry.madeFrom?.vmid)))
+      throw new Error("Durable library entry history is invalid");
   }
   if (new Set(value.library.map((entry) => `${entry.name.toLowerCase()}\0${entry.version.toLowerCase()}`)).size !== value.library.length)
     throw new Error("Durable library name and version pairs must be unique");
@@ -2772,6 +2778,9 @@ function taskView(t) {
     profile: t.profile || null,
     libraryEntryId: t.libraryEntryId || null,
     instanceId: t.instanceId || null,
+    ...(t.operation === "template-version" && t.templateVersion ? { templateVersion: { phase: t.templateVersion.phase, name: t.templateVersion.name,
+      version: t.templateVersion.version, sourceVmid: t.templateVersion.sourceVmid, templateVmid: t.templateVersion.templateVmid,
+      entryId: t.templateVersion.entryId, newEntryId: t.templateVersion.newEntryId || null }, error: t.error || null } : {}),
     ...(MEDIA_OPERATIONS.includes(t.operation) ? { media: t.media ? { entryId: t.media.entryId, name: t.media.name, version: t.media.version || null,
       filename: t.media.filename, storage: t.media.storage, content: t.media.content, phase: t.media.phase || null,
       checksumSource: t.media.checksumSource || null, sourceHost: t.media.url ? new URL(t.media.url).hostname : null } : null,
@@ -4542,6 +4551,7 @@ async function refreshOnce(t) {
     t.state = "complete";
     t.outcome = "failed";
     if (MEDIA_OPERATIONS.includes(t.operation)) t.error = mediaTaskError(s.exitstatus);
+    if (t.operation === "template-version") t.error = `${t.templateVersion?.phase === "converting" ? `Proxmox copied the VM to ${t.templateVersion.templateVmid} but couldn't make it a template` : "Proxmox couldn't copy the VM"}: ${clean({ message: String(s.exitstatus || "") })}. LabOps didn't add a version.`;
     t.updatedAt = new Date().toISOString();
     persistTasks();
     return t;
@@ -4582,6 +4592,9 @@ async function refreshOnce(t) {
     t.credentialInheritance.phase = "applied";
     t.updatedAt = new Date().toISOString();
     persistTasks();
+  }
+  if (t.templateVersion && t.templateVersion.phase !== "registered") {
+    if (await advanceTemplateVersion(t)) return t;
   }
   if (t.credentialRebinding && t.credentialRebinding.phase !== "applied") {
     rebindGuestCredential(t.credentialRebinding.sourceType, t.credentialRebinding.targetType, t.credentialRebinding.id);
@@ -4771,7 +4784,158 @@ function libraryEntryView(entry, observed = null) {
       changedSinceRegistration: observed.node !== entry.source.node || (observed.name || `Template ${observed.vmid}`) !== entry.source.name,
     } : { detail: "The allowlisted Proxmox template was not found. The catalog entry was retained." }) },
     storage: { state: "catalog-metadata-only", detail: "LabOps stores this catalog record; Proxmox retains the source template and disks." },
+    family: libraryFamily(entry), changelog: entry.changelog || null, previousEntryId: entry.previousEntryId || null,
+    madeFromVmid: entry.madeFrom?.vmid ?? null, history: libraryHistory(entry),
   };
+}
+/* ---------- Library lifecycle: edit, remove, and new versions ----------
+   Entries are LabOps's catalog records. Editing changes only that record; removing it forgets the
+   record and never touches the Proxmox template or its disks. A new version is made from a stopped
+   VM: Proxmox makes a full copy into the template ID range, converts the copy to a template, and
+   LabOps records it as the next version of the same entry family with its changelog. */
+const LIBRARY_CHANGELOG_MAX = 1000;
+function validChangelog(value) {
+  return typeof value === "string" && value.length <= LIBRARY_CHANGELOG_MAX && !/[\0]/.test(value);
+}
+const libraryFamily = (entry) => entry.family || entry.id;
+function libraryHistory(entry) {
+  return durableState.library.filter((item) => libraryFamily(item) === libraryFamily(entry))
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .map((item) => ({ id: item.id, version: item.version, name: item.name, createdAt: item.createdAt, changelog: item.changelog || null,
+      sourceVmid: item.source.vmid, current: item.id === entry.id, madeFromVmid: item.madeFrom?.vmid ?? null }));
+}
+function libraryEntryOf(id) {
+  const entry = durableState.library.find((item) => item.id === id);
+  if (!entry) throw err(404, "Library entry not found");
+  return entry;
+}
+function normalizedDefaults(defaults) {
+  if (!defaults || typeof defaults !== "object" || Object.keys(defaults).some((key) => !["node", "storage", "cores", "memory", "full"].includes(key)))
+    throw err(400, "Resource defaults are invalid");
+  const normalized = { node: node(defaults.node), storage: store(defaults.storage),
+    cores: bounded(defaults.cores, "Cores", 1, 64), memory: bounded(defaults.memory, "Memory", 512, 262144), full: defaults.full };
+  if (typeof normalized.full !== "boolean") throw err(400, "full must be a boolean");
+  return normalized;
+}
+async function updateLibraryEntry(id, b) {
+  const entry = libraryEntryOf(id);
+  if (!b || typeof b !== "object" || Object.keys(b).some((key) => !["name", "version", "defaults", "changelog", "confirmation"].includes(key)))
+    throw err(400, "An entry update accepts name, version, defaults, changelog and confirmation");
+  confirm(b.confirmation, `UPDATE ${entry.name}@${entry.version}`);
+  const name = b.name === undefined ? entry.name : b.name, version = b.version === undefined ? entry.version : b.version;
+  if (!safeCatalogText(name, 80) || !safeCatalogText(version, 40)) throw err(400, "Library name and version are required and cannot contain line breaks");
+  if (b.changelog !== undefined && !validChangelog(b.changelog)) throw err(400, `The changelog is limited to ${LIBRARY_CHANGELOG_MAX} characters`);
+  if (durableState.library.some((item) => item.id !== entry.id && item.name.toLowerCase() === name.toLowerCase() && item.version.toLowerCase() === version.toLowerCase()))
+    throw err(409, "That library name and version already exists");
+  const defaults = b.defaults === undefined ? entry.defaults : normalizedDefaults(b.defaults);
+  Object.assign(entry, { name, version, defaults, updatedAt: new Date().toISOString() });
+  if (b.changelog !== undefined) {
+    if (b.changelog.trim()) entry.changelog = b.changelog.trim();
+    else delete entry.changelog;
+  }
+  persistState();
+  audit("library.entry_updated", { libraryEntryId: entry.id });
+  return libraryEntryView(entry, await findVm(entry.source.vmid, true));
+}
+function removeLibraryEntry(id, b) {
+  const entry = libraryEntryOf(id);
+  if (!b || typeof b !== "object" || Object.keys(b).some((key) => key !== "confirmation")) throw err(400, "Removing an entry accepts only its confirmation");
+  confirm(b.confirmation, `REMOVE ${entry.name}@${entry.version}`);
+  if (durableState.instances.some((instance) => instance.libraryEntryId === entry.id && instance.state === "deploying"))
+    throw err(409, "An instance is still deploying from this entry; wait for it to finish");
+  if ([...tasks.values()].some((t) => t.templateVersion?.entryId === entry.id && ["submitting", "running"].includes(t.state)))
+    throw err(409, "A new version of this entry is still being made");
+  durableState.library = durableState.library.filter((item) => item.id !== entry.id);
+  persistState();
+  audit("library.entry_removed", { libraryEntryId: entry.id, templateVmid: entry.source.vmid });
+  return { removed: entry.id, templateRetained: { vmid: entry.source.vmid, node: entry.source.node } };
+}
+async function saveLibraryVersion(id, b) {
+  mutation();
+  const entry = libraryEntryOf(id);
+  const keys = ["sourceVmid", "templateVmid", "version", "changelog", "confirmation"];
+  if (!b || typeof b !== "object" || Object.keys(b).some((key) => !keys.includes(key))) throw err(400, `A new version accepts ${keys.join(", ")}`);
+  const sourceId = Number(b.sourceVmid), templateId = vmid(b.templateVmid, true);
+  if (!Number.isInteger(sourceId) || !(allowed(sourceId, VM_IDS) || allowed(sourceId, TEMPLATE_IDS))) throw err(400, "Choose a VM LabOps can see");
+  if (!safeCatalogText(b.version, 40)) throw err(400, "A version is required and cannot contain line breaks");
+  const changelog = b.changelog === undefined ? "" : b.changelog;
+  if (!validChangelog(changelog) || !changelog.trim()) throw err(400, `Say what changed in this version (up to ${LIBRARY_CHANGELOG_MAX} characters)`);
+  if (durableState.library.some((item) => item.name.toLowerCase() === entry.name.toLowerCase() && item.version.toLowerCase() === b.version.toLowerCase()))
+    throw err(409, `${entry.name}@${b.version} already exists`);
+  confirm(b.confirmation, `SAVE ${sourceId} AS ${entry.name}@${b.version}`);
+  const resources = DEMO ? [...client.vms, ...client.templates, ...client.builds] : await client.request("GET", "/cluster/resources?type=vm");
+  const source = resources.find((x) => x.vmid === sourceId && (DEMO || x.type === "qemu") && !x.template && NODES.has(x.node));
+  if (!source) throw err(404, "That VM isn't in the allowlisted inventory");
+  if (source.status !== "stopped") throw err(409, "Shut the VM down first so the new version is a clean copy");
+  if (resources.some((x) => x.vmid === templateId)) throw err(409, `ID ${templateId} is already in use`);
+  if ([...tasks.values()].some((t) => [t.vmid, t.targetVmid].some((v) => v === sourceId || v === templateId) && ["submitting", "running", "manual-reconciliation"].includes(t.state)))
+    throw err(409, "Another job is active or needs checking on one of these VMs");
+  const templateName = `${entry.name}-${b.version}`.replace(/[^A-Za-z0-9.-]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 63) || `template-${templateId}`;
+  const plan = { phase: "cloning", entryId: entry.id, family: libraryFamily(entry), name: entry.name, version: b.version, changelog: changelog.trim(),
+    sourceVmid: sourceId, templateVmid: templateId, node: source.node, templateName };
+  audit("library.version_requested", { libraryEntryId: entry.id, sourceVmid: sourceId, templateVmid: templateId });
+  if (DEMO)
+    return demoTask({ node: source.node, operation: "template-version", vmid: sourceId, targetVmid: templateId, templateVersion: plan }, () => {
+      client.templates.push({ vmid: templateId, node: source.node, name: templateName, status: "stopped", template: 1, maxcpu: source.maxcpu, maxmem: source.maxmem });
+      const made = recordLibraryVersion(plan, { node: source.node, name: templateName });
+      plan.phase = "registered";
+      plan.newEntryId = made.id;
+    });
+  const upid = await client.request("POST", `/nodes/${encodeURIComponent(source.node)}/qemu/${sourceId}/clone`,
+    { newid: templateId, name: templateName, target: source.node, full: 1, storage: entry.defaults.storage });
+  return register({ upid, node: source.node, operation: "template-version", vmid: sourceId, targetVmid: templateId, templateVersion: plan,
+    deadline: Date.now() + Math.max(TASK_TIMEOUT_MS, 3 * 3600 * 1000) });
+}
+function recordLibraryVersion(plan, observed) {
+  const previous = durableState.library.find((item) => item.id === plan.entryId);
+  const base = previous || durableState.library.find((item) => libraryFamily(item) === plan.family);
+  const now = new Date().toISOString(), entry = {
+    id: crypto.randomUUID(), kind: "proxmox-template", name: plan.name, version: plan.version,
+    source: { vmid: plan.templateVmid, node: observed.node, name: observed.name || `Template ${plan.templateVmid}` },
+    defaults: base ? { ...base.defaults } : { node: observed.node, storage: [...STORES][0], cores: 2, memory: 4096, full: true },
+    createdAt: now, updatedAt: now, validatedAt: now,
+    family: plan.family, previousEntryId: plan.entryId, changelog: plan.changelog, madeFrom: { vmid: plan.sourceVmid },
+  };
+  durableState.library.push(entry);
+  if (previous && !previous.family) previous.family = plan.family;
+  persistState();
+  audit("library.version_registered", { libraryEntryId: entry.id, previousEntryId: plan.entryId, templateVmid: plan.templateVmid });
+  return entry;
+}
+/* Called from task polling after each Proxmox step of a new version succeeds. Returns true while
+   there is another step to wait for. */
+async function advanceTemplateVersion(t) {
+  const plan = t.templateVersion;
+  if (plan.phase === "cloning") {
+    plan.phase = "convert-submitting";
+    t.updatedAt = new Date().toISOString();
+    persistTasks();
+    let upid;
+    try { upid = await client.request("POST", `/nodes/${encodeURIComponent(plan.node)}/qemu/${plan.templateVmid}/template`); }
+    catch (error) {
+      t.state = error.upstreamStatus >= 400 && error.upstreamStatus < 500 ? "complete" : "manual-reconciliation";
+      t.outcome = t.state === "complete" ? "failed" : "ambiguous";
+      t.error = `The copy was made as VM ${plan.templateVmid}, but Proxmox didn't make it a template. Check it in Proxmox; LabOps didn't add a version.`;
+      t.updatedAt = new Date().toISOString();
+      persistTasks();
+      return true;
+    }
+    t.upid = String(upid);
+    plan.phase = "converting";
+    t.updatedAt = new Date().toISOString();
+    persistTasks();
+    return true;
+  }
+  if (plan.phase === "converting") {
+    const observed = await findVm(plan.templateVmid, true).catch(() => null);
+    const entry = recordLibraryVersion(plan, observed || { node: plan.node, name: plan.templateName });
+    plan.phase = "registered";
+    plan.newEntryId = entry.id;
+    t.libraryEntryId = entry.id;
+    t.updatedAt = new Date().toISOString();
+    persistTasks();
+  }
+  return false;
 }
 /* ---------- Library media: download installer ISOs and disk images into Proxmox storage ----------
    Proxmox fetches the file itself (download-url) and verifies the checksum LabOps passes. LabOps
@@ -6721,6 +6885,17 @@ async function handleRequest(req, res) {
       if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
       return send(res, 201, { entry: await registerLibraryTemplate(await body(req)) });
     }
+    const entryMatch = path.match(/^\/library\/([0-9a-f-]{36})$/);
+    if (entryMatch && ["PUT", "DELETE"].includes(req.method)) {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      return req.method === "PUT" ? send(res, 200, { entry: await updateLibraryEntry(entryMatch[1], await body(req)) })
+        : send(res, 200, removeLibraryEntry(entryMatch[1], await body(req)));
+    }
+    const versionMatch = path.match(/^\/library\/([0-9a-f-]{36})\/versions$/);
+    if (versionMatch && req.method === "POST") {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      return send(res, 202, { task: await saveLibraryVersion(versionMatch[1], await body(req)) });
+    }
     let libraryMatch = path.match(/^\/library\/([0-9a-f-]{36})\/deploy$/);
     if (libraryMatch && req.method === "POST") {
       if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
@@ -6892,6 +7067,14 @@ async function reconcileStartup() {
       continue;
     }
     if (task.state !== "running") continue;
+    if (task.templateVersion?.phase === "convert-submitting") {
+      task.state = "manual-reconciliation";
+      task.outcome = "ambiguous";
+      task.updatedAt = new Date().toISOString();
+      task.recoveryNote = `LabOps restarted while asking Proxmox to make VM ${task.templateVersion.templateVmid} a template. Check it in Proxmox; no version was added.`;
+      persistTasks();
+      continue;
+    }
     if (task.followup?.phase === "applying") {
       task.state = "manual-reconciliation";
       task.outcome = "ambiguous";
