@@ -1,4 +1,5 @@
 import json
+import re
 import hashlib
 import http.client
 import os
@@ -353,6 +354,22 @@ class FakeProxmoxHandler(BaseHTTPRequestHandler):
                 if resource['vmid'] == 9002:
                     resource['template'] = 1
             return self._send(200, 'UPID:finalize')
+        clone_match = re.fullmatch(r'/nodes/lab-a/qemu/(\d+)/clone', path)
+        if clone_match and self.command == 'POST':
+            newid = int(fields['newid'][0])
+            state['image_resources'].append({
+                'type': 'qemu', 'vmid': newid, 'node': 'lab-a',
+                'name': fields['name'][0], 'status': 'stopped', 'template': 0,
+            })
+            return self._send(200, f'UPID:vclone:{clone_match.group(1)}:{newid}')
+        template_match = re.fullmatch(r'/nodes/lab-a/qemu/(\d+)/template', path)
+        if template_match and self.command == 'POST':
+            if state.get('refuse_template'):
+                return self._send(400, None, 'refusing to convert')
+            for resource in state['image_resources']:
+                if resource['vmid'] == int(template_match.group(1)):
+                    resource['template'] = 1
+            return self._send(200, f'UPID:vtemplate:{template_match.group(1)}')
         if path.endswith('/log') and '/tasks/' in path:
             return self._send(200, [
                 {'n': 1, 't': 'starting supported operation'},
