@@ -44,8 +44,17 @@ function readSettings() {
     channel: version.normalizeChannel(s.channel),
     autoCheck: s.autoCheck !== false, // daily check on by default
     lastCheckedAt: s.lastCheckedAt || null,
-    lastResult: s.lastResult || null,
+    lastResult: freshResult(s.lastResult),
   };
+}
+
+// A saved check was made against whatever version was running then. After an upgrade the running
+// version may already be the "latest" it found, so compare again before showing it.
+function freshResult(result) {
+  if (!result || typeof result !== "object") return null;
+  const current = version.readAppVersion();
+  const latest = result.latest && result.latest.version;
+  return { ...result, current, updateAvailable: !!(latest && version.compareSemver(latest, current) > 0) };
 }
 
 function writeSettings(patch) {

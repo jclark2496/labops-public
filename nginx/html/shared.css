@@ -1890,9 +1890,18 @@ body[data-access="operator"] .nav-link[data-view="simulations"] { display:none; 
 .dp-dx-main{flex:1;min-width:0;display:flex;flex-direction:column;gap:.1rem}
 .dp-dx-steps{padding:0 .65rem .5rem 2.5rem}
 .dp-dx[open]>.dp-dx-sum{background:var(--well,#F4F5F8)}
-/* Software updates: keep the "Update channel" label readable at wide widths; the select keeps its natural size. */
+/* Software updates: one status row, then the channel and actions on one line. */
 #updatesPanel .row>.grow{flex:1 1 12rem;min-width:min(12rem,100%)}
-#updatesPanel .row>select{flex:0 0 auto;width:auto;min-width:8.75rem;max-width:50%}
+.update-actions{align-items:center;flex-wrap:wrap}
+.inline-select{display:inline-flex;align-items:center;gap:.5rem;margin:0;font-size:.875rem;color:var(--dim)}
+label.inline-select>select{display:inline-block;margin-top:0;width:auto;min-width:7.5rem;min-height:2rem;padding-top:.25rem;padding-bottom:.25rem}
+.update-note{margin:.25rem 0;font-size:.875rem;color:var(--dim)}
+.update-help{font-size:.8125rem;color:var(--dim);margin-top:.25rem}
+.update-help>summary{cursor:pointer;width:fit-content}
+.update-help>p{margin:.375rem 0 0}
+.perm-status{display:inline-flex;align-items:center;gap:.4rem}
+.perm-status.missing{color:var(--text);font-weight:600}
+#connectionFacts dd:has(.perm-status){display:flex;flex-wrap:wrap;align-items:center;gap:.5rem}
 
 /* First-run wizard, step 3 (Sophos Fusion), and the getting-started checklist */
 .setup-only{display:none}
@@ -1915,3 +1924,20 @@ body.setup-sophos .main{max-width:51.25rem;margin:0 auto}
 input::placeholder,textarea::placeholder{color:var(--faint, #a3a9b3);opacity:.75}
 
 .field-warning{display:block;margin-top:.25rem;color:var(--warn,#9a6700);font-size:.8rem}
+
+/* Every drop-down: our own chevron with room on the right, drawn in the theme's text colour so it
+   follows light, dark and every skin. !important because several components reset "background". */
+select:not([multiple]):not([size]){
+  -webkit-appearance:none;appearance:none;
+  padding-right:2.25rem!important;
+  background-image:linear-gradient(45deg,transparent 50%,var(--dim) 50%),linear-gradient(135deg,var(--dim) 50%,transparent 50%)!important;
+  background-position:calc(100% - 1.125rem) 50%,calc(100% - .8125rem) 50%!important;
+  background-size:.3125rem .3125rem,.3125rem .3125rem!important;
+  background-repeat:no-repeat!important;
+  text-overflow:ellipsis;
+}
+select:not([multiple]):not([size]):disabled{opacity:.6}
+select::-ms-expand{display:none}
+.tenant-id{font-size:.8125rem;color:var(--dim)}
+.tenant-id>summary{cursor:pointer;width:fit-content}
+.tenant-id code{font:.8125rem var(--mono);user-select:all}

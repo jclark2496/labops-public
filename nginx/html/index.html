@@ -231,7 +231,7 @@ pveum user token add labops@pve labops --privsep 0</pre>
 
 
             <details id="permissionsSection" class="card disclosure">
-              <summary id="permissionsTitle">Proxmox permissions</summary>
+              <summary id="permissionsTitle">Permissions by machine</summary>
               <div class="permission-workspace">
                 <div class="permission-toolbar">
                   <div id="permissionSelector"></div>
@@ -255,7 +255,7 @@ pveum user token add labops@pve labops --privsep 0</pre>
           <div id="system-sophos" role="tabpanel" aria-labelledby="tab-sophos" tabindex="0" hidden>
             <div id="sophosSetupHead" class="connect-head setup-only">
               <div><p class="setup-step">Step 3 of 3</p><h2 id="sophosSetupTitle" class="section-title" tabindex="-1">Connect Sophos Fusion (optional)</h2>
-                <p class="lede">Connect a Sophos Central / Fusion tenant to see protection status and send simulations. Everything else works without it, and you can add it later under System → Sophos Fusion.</p></div>
+                <p class="lede">Optional. Connect a Sophos Fusion tenant for protection status and simulations. You can add it later.</p></div>
               <div class="actions"><button id="skipSophosBtn" class="btn" type="button">Skip and add later</button><button id="finishSetupBtn" class="btn btn-primary" type="button">Finish setup</button></div>
             </div>
             <div class="card" id="sophosCard"><h2 tabindex="-1">Sophos Fusion <small>formerly Sophos Central</small></h2><div id="sophosStatus"></div></div>
@@ -415,7 +415,7 @@ pveum user token add labops@pve labops --privsep 0</pre>
   <dialog id="proxmoxHelp" class="modal" aria-labelledby="proxmoxHelpTitle">
     <form method="dialog">
       <h2 id="proxmoxHelpTitle">Proxmox connection help</h2>
-      <p>Open <strong>Proxmox permissions</strong> to check access for a machine. If you saved the connection in LabOps, you can also review a token repair there.</p>
+      <p>Open <strong>Permissions by machine</strong> to check access for a machine. If you saved the connection in LabOps, you can also review a token repair there.</p>
       <a href="proxmox-maintenance.html" target="_blank" rel="noopener">Advanced maintenance guide <small>(new tab)</small></a>
       <div class="actions end"><button class="btn small" autofocus>Close</button></div>
     </form>
