@@ -708,12 +708,13 @@ const BUSY = {
   "lab-bench-configure": "Applying guest changes", "template-preparation": "Preparing the image", "sophos-install": "Installing Sophos",
   "image-local-user": "Creating a local user", "template-finalize": "Making the template", "image-vm-create": "Creating the build VM",
   "vm-account-create": "Creating a local user", "vm-account-disable": "Disabling a local user", "vm-account-reset": "Resetting a local password",
-  "software-chrome": "Installing Google Chrome", "sophos-control": "Updating endpoint protection",
-  "media-download": "Downloading media", "disk-image-import": "Importing the disk image", "template-version": "Saving a new template version",
+  "software-chrome": "Installing Google Chrome", "software-install": "Installing software", "sophos-control": "Updating endpoint protection",
+  "media-download": "Downloading media", "media-delete": "Deleting a file", "disk-image-import": "Importing the disk image", "template-version": "Saving a new template version",
 };
 function opTitle(t) {
   const name = nameOf(t.vmid);
   switch (t.operation) {
+    case "software-install": return `Install ${t.install?.name || "software"} on ${t.targetName || name}`;
     case "software-chrome": return `Install Google Chrome on ${t.targetName || (t.targetType === "image" ? "image" : "VM") + " " + t.vmid}`;
     case "start": return `Start ${name}`;
     case "shutdown": return `Shut down ${name}`;
@@ -734,6 +735,7 @@ function opTitle(t) {
     case "template-preparation": return `Prepare image ${name}`;
     case "template-finalize": return `Make a template from ${name}`;
     case "image-vm-create": return `Create build VM ${name}`;
+    case "media-delete": return `Delete ${String(t.media?.volid || t.media?.name || "a file").split("/").pop()}`;
     case "media-download": return `Add ${t.media?.name || "media"} to ${t.media?.storage || "storage"}`;
     case "template-version": return `Save VM ${t.vmid} as ${t.templateVersion?.name || "a template"} ${t.templateVersion?.version || ""}`.trim();
     case "disk-image-import": return `Import ${t.media?.filename || "a disk image"} as build VM ${t.vmid}`;
@@ -886,7 +888,7 @@ function renderAttention() {
   for (const e of (state.library.entries || []).filter((e) => e.validation.state !== "available"))
     items.push(`<div class="alert"><span class="dot attention"></span><div class="grow"><strong>${esc(e.name)} has lost its source template</strong><small>The library entry is kept, but it can’t be deployed until template ${e.source.vmid} is back in Proxmox.</small></div><button class="btn small" data-open-entry="${esc(e.id)}">Open</button></div>`);
   for (const t of state.tasks.filter((t) => t.outcome === "failed" && !needsAttention(t) && Date.now() - new Date(t.updatedAt).getTime() < 600000).slice(0, 2))
-    items.push(`<div class="alert bad"><span class="dot failed"></span><div class="grow"><strong>${esc(opTitle(t))} failed</strong><small>${esc(t.error || t.recoveryNote || t.progress?.error || "Open Activity for the details.")}</small></div><button class="btn small" data-open-task="${esc(t.id)}">Details</button></div>`);
+    items.push(`<div class="alert bad"><span class="dot failed"></span><div class="grow"><strong>${esc(opTitle(t))} failed</strong><small>${esc(t.error || t.recoveryNote || t.progress?.error || (t.operation === "software-install" && t.progress?.lines?.at(-1)) || "Open Activity for the details.")}</small></div><button class="btn small" data-open-task="${esc(t.id)}">Details</button></div>`);
   for (const t of state.tasks.filter(isActive))
     items.push(`<div class="alert busy"><span class="dot busy"></span><div class="grow"><strong>${esc(BUSY[t.operation] || "Working on")} ${esc(nameOf(t.targetVmid || t.vmid))}…</strong><div class="indeterminate" role="progressbar" aria-label="In progress"></div></div><button class="btn small btn-quiet" data-open-task="${esc(t.id)}">Activity</button></div>`);
   updateMarkup($("#attention"), items.join(""));
@@ -1213,6 +1215,18 @@ function taskResult(t) {
       })[status] || ["attention", "Check installation result"];
     return { statusLabel: t.outcome || t.state, statusClass: result[0], friendly: result[1], ambiguous };
   }
+  if (t.operation === "software-install") {
+    const code = t.install?.exitCode, ambiguous = t.state === "manual-reconciliation";
+    const [statusClass, friendly] = isActive(t) ? ["busy", "Installing"]
+      : ambiguous ? ["attention", "Result unknown. Check the machine"]
+      : t.install?.rebootRequired ? ["attention", "Installed · restart needed"]
+      : t.outcome === "installed" ? ["ok", "Installed"]
+      : t.install?.reason === "checksum" ? ["failed", "Checksum didn’t match, nothing was run"]
+      : t.install?.reason === "download" ? ["failed", "Couldn’t download the installer"]
+      : t.install?.reason === "exit-code" ? ["failed", `Installer exited with code ${code}`]
+      : ["failed", "Didn’t install"];
+    return { ambiguous, statusClass, statusLabel: t.outcome || t.state, friendly };
+  }
   if (t.operation === "software-chrome" && !isActive(t)) {
     const check = conclusiveChromeCheck(t);
     const status = check ? `observed-${check.status}` : t.outcome;
@@ -1277,6 +1291,10 @@ function libTile(name, family = "") {
   const kind = family || (/windows|virtio/i.test(text) ? "win" : /ubuntu|debian|kali|linux|rocky|alma|fedora|centos/i.test(text) ? "lin" : "");
   return `<span class="lib-tile ${kind}" aria-hidden="true">${esc((text.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase())}</span>`;
 }
+// Every Library row is one stretched button (the name) that opens a panel, plus a chevron. Real buttons in the row sit above it.
+const SHEETS = {};
+const CHEVRON = '<svg class="row-chevron" viewBox="0 0 20 20" aria-hidden="true"><path d="m7.5 4.5 5.5 5.5-5.5 5.5"/></svg>';
+const rowLink = (text, attrs) => `<button type="button" class="library-name row-link" ${attrs}>${text}</button>`;
 const libPill = (tone, text) => `<span class="pill ${tone}">${esc(text)}</span>`;
 // The Library's first-run guide: what a template is and the three steps to the first one.
 function libraryGuide() {
@@ -1311,13 +1329,13 @@ function renderLibrary() {
     const dots = made.slice(0, 8).map((i) => { const vm = vmById(i.vmid); return `<span class="dot ${i.state === "deploying" ? "deploying" : i.state === "failed" ? "failed" : vm ? esc(vm.status) : ""}" title="${esc(i.name)}"></span>`; }).join("");
     const note = valid ? (entry.validation.changedSinceRegistration ? "The source template was renamed or moved since you saved this. Check it before deploying." : "") : "Source template is missing from Proxmox. This entry is kept but can’t be deployed.";
     const status = !valid ? libPill("bad", "Source missing") : entry.validation.changedSinceRegistration ? libPill("warn", "Check source") : libPill("ok", "Ready");
-    return [entry.id, `<article class="item library-row" data-template-vmid="${esc(entry.source.vmid)}" id="library-entry-${esc(entry.id)}">${libTile(entry.name + " " + (entry.validation.observedName || ""))}
-      <div class="library-copy"><span class="library-title"><button class="library-name" type="button" data-open-entry="${esc(entry.id)}">${esc(entry.name)}</button>${status}<span class="chip">Version ${esc(entry.version)}</span></span>
+    return [entry.id, `<article class="item library-row rowlink" data-template-vmid="${esc(entry.source.vmid)}" id="library-entry-${esc(entry.id)}">${libTile(entry.name + " " + (entry.validation.observedName || ""))}
+      <div class="library-copy"><span class="library-title">${rowLink(esc(entry.name), `data-open-entry="${esc(entry.id)}"`)}${status}<span class="chip">Version ${esc(entry.version)}</span></span>
         <small>${(entry.history || []).length > 1 ? `${entry.history.length} versions · ` : ""}From ${esc(entry.validation.observedName || entry.source.registeredName)}</small>
         <small>${d.cores} CPU, ${mib(d.memory)} memory · ${esc(d.storage)} · ${d.full ? "Full copy" : "Linked copy"}</small>
         ${note ? `<small class="source-note">${note}</small>` : ""}
         ${made.length ? `<small><span class="dots">${dots}</span> ${plural(made.length, "instance")}</small>` : ""}</div>
-      <div class="library-actions"><button class="btn small" data-library-deploy="${esc(entry.id)}" ${gate(valid)}>Deploy</button></div></article>`];
+      <div class="library-actions"><button class="btn small" data-library-deploy="${esc(entry.id)}" ${gate(valid)}>Deploy</button></div>${CHEVRON}</article>`];
   });
   const templatesTab = $('[data-lib-tab="templates"]');
   const tab = templatesTab.getClientRects().length ? templatesTab : $("#librarySection");
@@ -1328,11 +1346,11 @@ function renderLibrary() {
   $("#readyTemplatesTitle").hidden = (!state.adapterActive || firstRun) && !data.entries.length;
 
   renderKeyedRows($("#libraryEntries"), saved, emptyEntries, tab);
-  const templates = loose.map((t) => [t.vmid, `<article class="item library-row" data-template-vmid="${esc(t.vmid)}">${libTile(t.name)}
-    <div class="library-copy"><span class="library-title"><strong>${esc(t.name)}</strong>${libPill("warn", "Not saved in LabOps")}</span><small>Found in Proxmox (template ${t.vmid} on ${esc(t.node)}) · ${esc(instanceSize(t, true))}</small><small>Give it a name and default sizes so it’s easy to find and deploy.</small></div>
+  const templates = loose.map((t) => [t.vmid, `<article class="item library-row rowlink" data-template-vmid="${esc(t.vmid)}">${libTile(t.name)}
+    <div class="library-copy"><span class="library-title">${rowLink(esc(t.name), `data-open-template="${t.vmid}"`)}${libPill("warn", "Not saved in LabOps")}</span><small>Found in Proxmox (template ${t.vmid} on ${esc(t.node)}) · ${esc(instanceSize(t, true))}</small><small>Give it a name and default sizes so it’s easy to find and deploy.</small></div>
     <div class="library-actions"><button class="btn small btn-quiet" data-credential-kind="templates" data-credential-id="${t.vmid}" data-credential-label="${esc(t.name)}">Sign-in</button>
       <button class="btn small" data-register="${t.vmid}" title="Save it with a name, a version and default sizing">Set up</button>
-      <button class="btn small" data-clone="${t.vmid}" ${gate()}>Deploy</button></div></article>`]);
+      <button class="btn small" data-clone="${t.vmid}" ${gate()}>Deploy</button></div>${CHEVRON}</article>`]);
   renderKeyedRows($("#templateList"), templates, "", tab);
   // Registration moves a template from the Proxmox list to the saved entries.
   if (focusedTemplate && document.activeElement === tab)
@@ -1364,6 +1382,11 @@ function softwareTargetOptions(targets, kind, label) {
   if (!targets.length) return "";
   return `<optgroup label="${label}">${targets.map(v => `<option value="${kind}:${v.vmid}">${esc(v.name)} · ${kind === "vm" ? "VM" : "Image"} ${v.vmid} · ${esc(v.status)}</option>`).join("")}</optgroup>`;
 }
+function softwareMode() {
+  return state.config?.syntheticData ? "Demo inventory is available to explore. Software installation requires a live guest."
+    : !state.adapterActive ? "Connect Proxmox to choose a machine or image build."
+    : !canMutate() ? "This lab is read-only. Turn on management before installing software." : "";
+}
 function renderSoftwareCatalog() {
   const root = $("#chromeCatalog"), pkg = state.software?.chrome;
   const waitingForInventory = !state.config || !state.inventory;
@@ -1375,29 +1398,48 @@ function renderSoftwareCatalog() {
   if (!state.config || !state.inventory || !state.software)
     return updateMarkup(root, '<p class="software-loading" role="status">Loading software and targets…</p>');
   if (!pkg) return updateMarkup(root, empty("Software catalog", catalogProblem(), state.software ? retry : ""));
-  const options = softwareTargetOptions(vms(), "vm", "Virtual machines") + softwareTargetOptions(state.imageBuilds, "image", "Being built");
-  const mode = state.config?.syntheticData ? "Demo inventory is available to explore. Software installation requires a live guest."
-    : !state.adapterActive ? "Connect Proxmox to choose a machine or image build."
-    : !canMutate() ? "This lab is read-only. Turn on management before installing software." : "";
-  const select = `<form id="softwareTargetForm" class="software-target-form">
-    <label for="softwareTarget">Choose a target</label>
-    <div class="software-target-controls"><select id="softwareTarget" required><option value="">Select a VM or image build</option>${options}</select>
-    <button class="btn btn-primary">Open target</button></div></form>`;
-  const selected = $("#softwareTarget")?.value;
-  updateMarkup(root, `<article class="software-package" aria-labelledby="chromePackageTitle">
-    <header class="software-product">${softwareMark}<div><h3 id="chromePackageTitle">${esc(pkg.name)}</h3><small>Web browser</small></div></header>
-    <dl class="software-facts"><div><dt>Publisher</dt><dd>${esc(pkg.publisher)}</dd></div><div><dt>Platform</dt><dd>${esc(pkg.platform)}</dd></div>
-    <div><dt>Package source</dt><dd>Google Enterprise MSI</dd></div></dl>
-    <div class="software-destination">
-    ${mode ? `<p class="software-mode">${esc(mode)}</p>` : ""}${options ? select : !mode ? '<p class="software-mode">No machines are available yet. Deploy or build one first.</p>' : ""}</div>
-    </article>`);
-  if (selected && Array.from($("#softwareTarget")?.options || []).some(o => o.value === selected)) $("#softwareTarget").value = selected;
+  updateMarkup(root, `<div class="library-list"><article class="library-row rowlink">${libTile("Google Chrome", "tool")}
+    <div class="library-copy"><span class="library-title">${rowLink(esc(pkg.name), 'data-open-software="chrome"')}${libPill("ok", "Ready")}</span><small>Web browser · ${esc(pkg.platform)}</small></div>${CHEVRON}</article></div>`);
 }
-function openSoftwareTarget(event) {
+// A panel's "Install on a machine": pick one, then continue in that machine's own page where the install runs.
+function installPicker(kind, options, disabled, note) {
+  return `<div class="sheet-section"><h3>Install on a machine</h3>${note ? `<p class="muted">${esc(note)}</p>` : ""}
+    <form id="softwareTargetForm" class="form" data-install-kind="${esc(kind)}"><label>Machine<select id="softwareTarget" required ${disabled ? "disabled" : ""}><option value="">Choose a machine</option>${options}</select></label>
+    <div class="actions"><button class="btn btn-primary" ${disabled ? "disabled" : ""}>Continue</button></div></form>
+    ${options ? "" : '<p class="footnote">No machines yet. Deploy or build one first.</p>'}</div>`;
+}
+SHEETS.software = (sheet) => {
+  const owner = state.role === "owner", mode = softwareMode();
+  if (sheet.pkg === "chrome") {
+    const pkg = state.software?.chrome;
+    if (!pkg) return null;
+    const options = softwareTargetOptions(vms(), "vm", "Machines") + softwareTargetOptions(state.imageBuilds, "image", "Being built");
+    return sheetHead(libTile("Google Chrome", "tool"), pkg.name, "Software · built in") +
+      `<div class="sheet-status">${libPill("ok", "Ready")}</div><p class="lede">Google’s web browser. LabOps installs it quietly on a Windows machine, or one you’re building, and checks that it’s there afterwards.</p>
+      <div class="sheet-section"><dl class="facts"><div><dt>Publisher</dt><dd>${esc(pkg.publisher)}</dd></div><div><dt>Platform</dt><dd>${esc(pkg.platform)}</dd></div><div><dt>Package</dt><dd>Google Enterprise MSI</dd></div></dl></div>` +
+      installPicker("chrome", options, !owner || !options, mode);
+  }
+  const key = String(sheet.pkg || "").replace(/^sophos:/, ""), offer = sophosOffers().find((o) => `${o.platform}-${o.type}` === key);
+  if (!offer) return null;
+  const products = (offer.supportedProducts || []).map((c) => `<span class="chip">${esc(SOPHOS_PRODUCTS[c] || c)}</span>`).join(" ") || '<span class="muted">Components not listed</span>';
+  const options = softwareTargetOptions(vms(), "vm", "Machines");
+  return sheetHead(`<span class="lib-tile">S</span>`, offer.label, "Software · from Sophos") +
+    `<div class="sheet-status">${libPill("ok", "Offered by your tenant")}</div><p class="lede">The Sophos installer for a ${esc(offer.label)}, fetched from your tenant. LabOps runs it inside the machine and enrolls it in ${esc(state.sophos?.tenant?.name || "your tenant")}.</p>
+    <div class="sheet-section"><h3>Installs</h3><div class="chips">${products}</div></div>` +
+    installPicker(`sophos`, options, !owner || !options, "Installing and checking protection happens on the machine’s Protection tab.");
+};
+function openInstallOnMachine(event) {
+  const form = event.target.closest("#softwareTargetForm");
+  if (!form) return;
   event.preventDefault();
   if (state.role !== "owner") return;
   const [kind, value] = $("#softwareTarget").value.split(":"), id = Number(value);
-  if (kind === "vm" ? !vmById(id) : kind !== "image" || !state.imageBuilds.some(b => b.vmid === id)) return;
+  if (form.dataset.installKind === "sophos") {
+    if (kind !== "vm" || !vmById(id)) return;
+    closeSheet(); return go(`lab/vm/${id}/protection`);
+  }
+  if (kind === "vm" ? !vmById(id) : kind !== "image" || !state.imageBuilds.some((b) => b.vmid === id)) return;
+  closeSheet();
   history.replaceState(history.state, "", `#/library/software/${kind}/${id}`);
   go(kind === "vm" ? `lab/vm/${id}/guest/software` : `library/builds/${id}/software`);
 }
@@ -1584,10 +1626,10 @@ function renderImageBuilds() {
     const steps = ["Create machine", "Install the operating system", "Prepare for copying", "Make template"].map((label, i) =>
       `<span class="${i + 1 < stage ? "done" : i + 1 === stage ? "now" : ""}">${i + 1 < stage ? "✓" : i + 1 === stage ? "●" : "○"} ${label}</span>`).join("");
     const pill = p.prepStuck ? libPill("warn", "Needs a check") : p.canFinalize ? libPill("ok", "Ready to finish") : libPill("busy", `Step ${stage} of 4`);
-    return `<article class="library-row" id="build-${v.vmid}">${libTile(v.name)}<div class="library-copy"><span class="library-title"><strong>${esc(v.name)}</strong>${pill}</span>
+    return `<article class="library-row rowlink" id="build-${v.vmid}">${libTile(v.name)}<div class="library-copy"><span class="library-title">${rowLink(esc(v.name), `data-open-build="${v.vmid}"`)}${pill}</span>
       <small>Machine ${v.vmid} on ${esc(v.node)} · ${esc(v.status)} · ${esc(instanceSize(v, true))}</small><small>${progress}</small></div>
       <div class="library-actions"><button class="btn small" data-open-build="${v.vmid}">Prepare</button>
-      <button class="btn small" data-finalize="${v.vmid}" data-preparation-task="${p.prepReady ? p.prep.id : ""}" ${gate(p.canFinalize)}>Make template</button></div>
+      <button class="btn small" data-finalize="${v.vmid}" data-preparation-task="${p.prepReady ? p.prep.id : ""}" ${gate(p.canFinalize)}>Make template</button></div>${CHEVRON}
       <div class="lib-progress"><div class="lib-steps-line">${steps}</div><div class="lib-bar"><i style="width:${Math.round((stage - .5) / 4 * 100)}%"></i></div></div></article>`;
   }).join("")}</div>`);
 }
@@ -1621,24 +1663,55 @@ function describeMedia(image) {
   if (seed) return describe("support", `Sophos NDR seed ${seed[1]}`);
   return describe("other", file);
 }
+// What each file is for, in one line. Helper disks are explained, not just listed.
+function mediaPurpose(d) {
+  const f = d.file;
+  if (/^virtio/i.test(f)) return "Drivers that let Windows see its virtual disk and network card. LabOps attaches this as a second CD drive when you build a Windows machine.";
+  if (/^autounattend\.iso$/i.test(f)) return "An answer file for Windows setup. When it’s attached to a machine as an extra CD drive, Windows installs without asking questions.";
+  if (/^sophos-ndr-/i.test(f)) return "A small disk of settings for a Sophos NDR sensor. Attached to the sensor as an extra CD drive, it’s read the first time the sensor starts.";
+  return ({ os: `The installer for ${d.title}. Build a machine from it, finish the install, then save the machine as a template.`,
+    other: "An installer file LabOps doesn’t recognize. You can still build a machine from it.",
+    disks: "A ready-made disk. LabOps imports it into a new machine that you can turn into a template.",
+    support: "A helper disk that goes with a machine as an extra CD drive.",
+    containers: "A container template for Proxmox containers. LabOps lists it; containers are managed in Proxmox." })[d.group];
+}
+const mediaKey = (d) => d.group === "support" ? `support|${d.title}` : `${d.group}|${d.title}|${d.variant}`;
+const mediaVersion = (d) => { const m = /(\d+(?:\.\d+)+)/.exec(d.variant || d.file); return m ? m[1].split(".").map(Number) : null; };
+function newerMedia(a, b) {
+  const va = mediaVersion(a.d), vb = mediaVersion(b.d);
+  if (va && !vb) return -1;
+  if (vb && !va) return 1;
+  if (va && vb) for (let i = 0; i < Math.max(va.length, vb.length); i++) if ((va[i] || 0) !== (vb[i] || 0)) return (vb[i] || 0) - (va[i] || 0);
+  return (b.image.size || 0) - (a.image.size || 0);
+}
+// Files that are the same thing (several copies of the VirtIO drivers) become one row; the copies live in its panel.
+function mediaGroups() {
+  const map = new Map();
+  for (const image of state.storage?.images || []) {
+    if (image.unavailable) continue;
+    const d = describeMedia(image), key = mediaKey(d);
+    if (!map.has(key)) map.set(key, []);
+    map.get(key).push({ image, d });
+  }
+  for (const copies of map.values()) copies.sort(newerMedia);
+  return map;
+}
 function renderMedia() {
-  const images = state.storage?.images || [];
   const groups = { os: [], support: [], other: [], disks: [], containers: [] }, errors = [];
-  for (const image of images) {
-    if (image.unavailable) {
-      errors.push(`<p class="error-text">${esc(image.storage)} content unavailable: ${esc(image.error)}</p>`);
-      continue;
-    }
-    const { group, file, title, variant } = describeMedia(image);
+  for (const image of state.storage?.images || [])
+    if (image.unavailable) errors.push(`<p class="error-text">${esc(image.storage)} content unavailable: ${esc(image.error)}</p>`);
+  for (const copies of mediaGroups().values()) {
+    const { image, d } = copies[0], { group, file, title, variant } = d;
     const location = [image.storage, image.node].filter(Boolean).map(esc).join(" · ");
     const build = group === "os" || group === "other", disk = group === "disks";
-    groups[group].push(`<article class="library-row media-row">${libTile(title)}
-      <div class="library-copy"><span class="library-title"><strong>${esc(title)}${variant ? ` <span class="media-variant">${esc(variant)}</span>` : ""}</strong>${libPill("ok", "Ready")}</span>
+    const dup = copies.length > 1 ? `<span class="chip" title="The other copies are in this file’s panel">${copies.length} copies</span>` : "";
+    groups[group].push(`<article class="library-row media-row rowlink">${libTile(title)}
+      <div class="library-copy"><span class="library-title">${rowLink(`${esc(title)}${variant ? ` <span class="media-variant">${esc(variant)}</span>` : ""}`, `data-open-media="${esc(image.volid)}" data-media-node="${esc(image.node || "")}"`)}${libPill("ok", "Ready")}${dup}</span>
         ${file === title ? "" : `<small class="media-filename">${esc(file).replaceAll("_", "_<wbr>")}</small>`}</div>
       <div class="media-location"><span>${bytes(image.size)}</span><small>${location}</small></div>
       ${build ? `<div class="library-actions"><button class="btn small" data-new-build-iso="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Build a machine</button></div>` : ""}
       ${disk ? `<div class="library-actions"><button class="btn small" data-disk-build="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Build a machine</button></div>` : ""}
-      </article>`);
+      ${CHEVRON}</article>`);
   }
   const titles = { os: "Ready to use", support: "Drivers and setup files", other: "Other installer files", disks: "Ready-made disks", containers: "Container templates" };
   const sections = Object.entries(groups).filter(([, rows]) => rows.length).map(([group, rows]) =>
@@ -1648,6 +1721,294 @@ function renderMedia() {
   updateMarkup($("#imageList"), sections.join("") + errors.join("") ||
     (!state.adapterActive ? `<div class="lib-empty"><div><h3>Connect Proxmox to see your operating systems</h3><p>Installer files are read from your Proxmox storage.</p></div><div class="actions"><button class="btn btn-primary" data-goto="settings">Connect Proxmox</button></div></div>`
       : `<div class="lib-empty"><div><h3>No operating systems yet</h3><p>Every machine starts from one. Pick Windows or Linux from the catalog and LabOps downloads it into Proxmox and checks it.</p></div><div class="actions"><button class="btn btn-primary" type="button" data-add-media ${gate()}>Choose from the catalog</button><button class="btn" type="button" data-media-url>Use a web address</button></div></div>`));
+}
+// Who attaches a file, read from Proxmox when a file's panel opens (it can't be known from the file list).
+async function loadMediaUsage() {
+  try { state.mediaUsage = await api("/media/usage"); }
+  catch (error) { state.mediaUsage = { error: error.message, usage: {}, unreadable: [] }; }
+  refreshSheet();
+}
+const usageKind = (u) => u.template ? "Template" : state.imageBuilds.some((b) => b.vmid === u.vmid) ? "Build" : "Machine";
+function mediaUsers(volid) {
+  const usage = state.mediaUsage;
+  if (!usage) return null;
+  return usage.usage[volid] || [];
+}
+// Why a file can't be deleted right now, or "" when it can.
+function mediaBlock(image, d) {
+  if (d.group === "containers") return "Container templates are removed in Proxmox.";
+  const users = mediaUsers(image.volid), usage = state.mediaUsage;
+  if (!users) return "Checking whether anything uses it…";
+  if (usage.error) return "LabOps couldn’t check what uses it, so it won’t delete it.";
+  if (usage.unreadable?.length) return `LabOps couldn’t read machine ${usage.unreadable[0]} to check, so it won’t delete anything yet.`;
+  if (users.length) return `In use by ${users.map((u) => u.name).join(", ")}. Detach it there first.`;
+  return "";
+}
+function mediaDeleteBlock(image, d, key) {
+  const block = mediaBlock(image, d), asking = state.sheet.confirm === image.volid + "@" + image.node;
+  const id = `${image.volid}@${image.node}`;
+  if (asking) return `<div class="confirm-box" role="group" aria-label="Confirm delete">
+      <p><strong>Delete ${esc(d.file)}?</strong> Proxmox removes it from ${esc(image.storage)} on ${esc(image.node)}. This can’t be undone. Machines aren’t touched.</p>
+      ${state.sheet.deleteError ? `<p class="form-error" role="alert">${esc(state.sheet.deleteError)}</p>` : ""}
+      <div class="actions"><button type="button" class="btn btn-danger" data-media-delete="${esc(id)}" ${gate()}>Delete file</button><button type="button" class="btn btn-quiet" data-media-delete-cancel>Keep it</button></div></div>`;
+  return `<div class="actions"><button type="button" class="btn btn-danger-quiet" data-media-delete-ask="${esc(id)}" ${block ? `disabled title="${esc(block)}"` : gate()}>Delete file…</button></div>
+    ${block ? `<p class="footnote" data-delete-blocked>${esc(block)}</p>` : ""}`;
+}
+SHEETS.media = (sheet) => {
+  const all = mediaGroups(), image = (state.storage?.images || []).find((i) => i.volid === sheet.volid && i.node === sheet.node && !i.unavailable);
+  if (!image) return null;
+  const d = describeMedia(image), group = all.get(mediaKey(d)) || [], others = group.filter((c) => !(c.image.volid === image.volid && c.image.node === image.node));
+  const users = mediaUsers(image.volid), location = `${image.storage} on ${image.node}`;
+  const kind = { os: "Operating systems", other: "Operating systems", disks: "Operating systems", support: "Operating systems · helper disk", containers: "Operating systems · container template" }[d.group];
+  const usedBy = users === null ? '<p class="muted">Checking Proxmox…</p>' : state.mediaUsage.error ? `<p class="hint warn">${esc(state.mediaUsage.error)}</p>`
+    : users.length ? `<div class="rows">${users.map((u) => `<div class="row"><div class="grow"><strong>${esc(u.name)}</strong> <span class="id">${u.vmid}</span></div><span class="chip">${usageKind(u)}</span></div>`).join("")}</div>`
+    : `<p class="muted">Nothing uses this file right now.</p>`;
+  const otherRows = others.map(({ image: o, d: od }) => {
+    const ou = mediaUsers(o.volid), blocked = mediaBlock(o, od);
+    return `<div class="copy-row"><div class="grow"><strong>${esc(od.file)}</strong><small>${bytes(o.size)} · ${esc(o.storage)} on ${esc(o.node)} · ${ou === null ? "checking…" : ou.length ? `used by ${esc(ou.map((u) => u.name).join(", "))}` : "not used"}</small></div>
+      <div class="copy-actions"><button type="button" class="btn small btn-quiet" data-open-media="${esc(o.volid)}" data-media-node="${esc(o.node)}">Details</button>
+        <button type="button" class="btn small btn-danger-quiet" data-media-delete-open="${esc(o.volid)}@${esc(o.node)}" ${blocked ? `disabled title="${esc(blocked)}"` : gate()}>Delete…</button></div></div>`;
+  }).join("");
+  return sheetHead(libTile(d.title), `${d.title}${d.variant ? ` ${d.variant}` : ""}`, kind) +
+    `<div class="sheet-status">${libPill("ok", "Ready")}</div><p class="lede">${esc(mediaPurpose(d))}</p>` + readOnlyHint() +
+    ((d.group === "os" || d.group === "other") ? `<div class="actions"><button class="btn btn-primary" data-new-build-iso="${esc(image.volid)}" data-media-node="${esc(image.node)}" ${gate()}>Build a machine</button></div>` : "") +
+    (d.group === "disks" ? `<div class="actions"><button class="btn btn-primary" data-disk-build="${esc(image.volid)}" data-media-node="${esc(image.node)}" ${gate()}>Build a machine</button></div>` : "") +
+    `<div class="sheet-section"><dl class="facts">
+      <div><dt>File name</dt><dd><code>${esc(d.file)}</code></dd></div><div><dt>Size</dt><dd>${bytes(image.size)}</dd></div>
+      <div><dt>Location</dt><dd>${esc(location)}</dd></div></dl></div>
+    ${d.group === "containers" ? "" : `<div class="sheet-section"><h3>Used by</h3>${usedBy}</div>`}
+    ${others.length ? `<div class="sheet-section"><h3>Other copies <span class="chip">${others.length}</span></h3>
+      <p class="muted">These are the same kind of file. Open one to see what uses it, then delete the older or unused copy.</p><div class="copy-list">${otherRows}</div></div>` : ""}
+    <div class="sheet-section"><h3>Delete</h3>${mediaDeleteBlock(image, d)}</div>`;
+};
+SHEETS.looseTemplate = (sheet) => {
+  const t = state.templates.find((x) => x.vmid === sheet.id);
+  if (!t) return null;
+  return sheetHead(hex("template", "warn"), t.name, "Machine template") +
+    `<div class="sheet-status">${libPill("warn", "Not saved in LabOps")}</div>
+    <p class="lede">A template LabOps found in Proxmox. You can deploy copies of it right now. Set it up to give it a name, a version and default sizes that LabOps remembers.</p>` + readOnlyHint() +
+    `<div class="actions"><button class="btn btn-primary" data-clone="${t.vmid}" ${gate()}>Deploy</button><button class="btn" data-register="${t.vmid}" ${gate()}>Set up</button></div>
+    <div class="sheet-section"><dl class="facts"><div><dt>In Proxmox</dt><dd>Template <span class="id">${t.vmid}</span> on ${esc(t.node)}</dd></div>
+      <div><dt>Size</dt><dd>${esc(instanceSize(t, true))}</dd></div>${credentialRow("templates", t.vmid, t.name)}</dl></div>
+    <p class="footnote">The template stays in Proxmox. LabOps never deletes it.</p>`;
+};
+SHEETS.signinPanel = (sheet) => {
+  const p = (state.guestProfiles || []).find((x) => x.id === sheet.id);
+  if (!p) return null;
+  const os = /win/i.test(p.platform) ? "Windows" : /linux/i.test(p.platform) ? "Linux" : p.platform;
+  const asking = sheet.confirm;
+  return sheetHead(libTile(p.label, /win/i.test(p.platform) ? "win" : /linux/i.test(p.platform) ? "lin" : ""), p.label, "Sign-in") +
+    `<div class="sheet-status"><span class="chip">${esc(os)}</span> ${libPill("ok", "Saved")}</div>
+    <p class="lede">A saved ${esc(os)} account. LabOps signs in with it to set up, prepare and install software on machines. The password is stored encrypted and is never shown again.</p>
+    <div class="actions"><button class="btn" type="button" data-signin-replace="${esc(p.id)}">Replace password</button></div>
+    <div class="sheet-section"><dl class="facts"><div><dt>System</dt><dd>${esc(os)}</dd></div><div><dt>Storage</dt><dd>Encrypted on this server</dd></div></dl></div>
+    <div class="sheet-section"><h3>Used by</h3><p class="muted">You choose it when you build or set up a machine. Machines you’ve already set up keep the sign-in they were saved with.</p></div>
+    <div class="sheet-section"><h3>Remove</h3>${asking ? `<div class="confirm-box" role="group" aria-label="Confirm remove"><p><strong>Remove ${esc(p.label)}?</strong> Machines already set up keep working. You’ll need to add it again to use it for new ones.</p>
+      <div class="actions"><button class="btn btn-danger" type="button" data-signin-remove="${esc(p.id)}">Remove sign-in</button><button class="btn btn-quiet" type="button" data-signin-remove-cancel>Keep it</button></div></div>`
+      : `<div class="actions"><button class="btn btn-danger-quiet" type="button" data-signin-remove-ask>Remove sign-in…</button></div>`}</div>`;
+};
+const installerItem = (id) => (state.installers?.items || []).find((i) => i.id === id);
+const roleOptions = (current) => `<option value="" ${current ? "" : "selected"}>Nothing, just keep it here</option>` +
+  Object.entries(INSTALLER_ROLE).map(([k, r]) => `<option value="${k}" ${current === k ? "selected" : ""}>${esc(r.label)}</option>`).join("");
+// Running any installer: a type, silent arguments for the types that take them, one confirm step, then a status that follows the job.
+const INSTALL_KINDS = { msi: ".msi · Windows Installer", exe: ".exe · Windows program", ps1: ".ps1 · PowerShell script", deb: ".deb · Debian or Ubuntu package", rpm: ".rpm · Red Hat or SUSE package", sh: ".sh · shell script" };
+const INSTALL_OS_KINDS = { windows: ["msi", "exe", "ps1"], linux: ["deb", "rpm", "sh"], any: ["msi", "exe", "ps1", "deb", "rpm", "sh"] };
+const INSTALL_PRESETS = { inno: ["Inno Setup", "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"], nsis: ["NSIS", "/S"], installshield: ["InstallShield", '/s /v"/qn /norestart"'] };
+const installTakesArgs = (kind) => ["exe", "ps1", "sh"].includes(kind);
+const installDefaultArgs = (item, kind) => installTakesArgs(kind) ? (item.args || (kind === "exe" ? "/S" : "")) : "";
+const installHelp = (kind) => kind === "msi" ? "Runs msiexec /i with /qn /norestart. An .msi takes no arguments here."
+  : kind === "exe" ? "Silent switches differ by installer. /S suits NSIS; pick another preset or type your own."
+  : kind === "ps1" ? "Passed to the script after its path." : kind === "sh" ? "Passed to the script, split on spaces." : kind ? "Installed with the machine’s package manager. It takes no arguments here." : "";
+const installMachines = () => vms().filter((v) => !v.template);
+function installTaskFor(item) {
+  return (state.tasks || []).find((t) => t.operation === "software-install" && t.install?.installerId === item.id);
+}
+// What the panel says about the latest install of this installer. It is repainted as the job moves, without touching the form.
+function installStatusHtml(item) {
+  const t = installTaskFor(item);
+  if (!t) return "";
+  const result = taskResult(t), where = t.targetName || `VM ${t.vmid}`;
+  const pill = isActive(t) ? libPill("busy", "Installing") : t.state === "manual-reconciliation" ? libPill("warn", "Result unknown")
+    : t.install?.rebootRequired ? libPill("warn", "Installed · restart needed") : t.outcome === "installed" ? libPill("ok", "Installed") : libPill("bad", "Didn’t install");
+  const retry = !isActive(t) && t.outcome !== "installed" ? `<div class="actions"><button type="button" class="btn small btn-primary" data-install-retry="${esc(t.id)}" ${gate()}>Try again</button></div>` : "";
+  return `<div class="install-status" role="status" aria-live="polite" data-install-task="${esc(t.id)}"><p>${pill} <strong>${esc(where)}</strong></p>
+    ${isActive(t) ? '<div class="indeterminate" role="progressbar" aria-label="Installing"></div>' : ""}
+    <p class="muted">${esc((t.progress?.lines || []).join(" ") || result.friendly)}</p>${t.install?.exitCode !== null && t.install?.exitCode !== undefined && !isActive(t) ? `<p class="footnote">Exit code ${esc(t.install.exitCode)}</p>` : ""}
+    ${retry}<p class="footnote"><button type="button" class="text-link" data-open-task="${esc(t.id)}">Open in Activity</button></p></div>`;
+}
+function paintInstallStatus() {
+  const sheet = state.sheet, item = sheet?.type === "installerItem" && installerItem(sheet.id), root = $("#installStatus");
+  if (!item || !root) return;
+  updateMarkup(root, installStatusHtml(item));
+  const t = installTaskFor(item), busy = Boolean(t && isActive(t));
+  // While a job runs the form is locked; when it ends the form goes back to what it was.
+  $("#installRunForm")?.querySelectorAll("button, select, input").forEach((el) => {
+    if (busy && el.dataset.wasOff === undefined) { el.dataset.wasOff = el.disabled ? "1" : "0"; el.disabled = true; }
+    else if (!busy && el.dataset.wasOff !== undefined) { el.disabled = el.dataset.wasOff === "1"; delete el.dataset.wasOff; }
+  });
+}
+function askInstall(form) {
+  const sheet = state.sheet, item = installerItem(form.dataset.installerId);
+  if (!item || state.role !== "owner") return;
+  const kind = $("#installKind").value, machine = $("#installMachine").value, args = installTakesArgs(kind) ? $("#installArgs").value.trim() : "";
+  sheet.installError = "";
+  if (!machine || !kind) { sheet.installError = "Choose a running machine and the installer type."; return renderSheet(); }
+  if (args.length > 400 || /[^\x20-\x7e]/.test(args) || /\{[{%#]/.test(args)) { sheet.installError = "Arguments can use plain keyboard characters only, up to 400, and no {{ or {%."; return renderSheet(); }
+  sheet.installDraft = { machine, kind, args };
+  sheet.installConfirm = { vmid: Number(machine), kind, args };
+  renderSheet(); $("[data-install-go]")?.focus();
+}
+async function runInstall() {
+  const sheet = state.sheet, item = sheet && installerItem(sheet.id), d = sheet?.installConfirm;
+  if (!item || !d) return;
+  const button = $("[data-install-go]"); if (button) button.disabled = true;
+  try {
+    const { task } = await api(`/vms/${d.vmid}/software/install`, { method: "POST", body: JSON.stringify({
+      installerId: item.id, kind: d.kind, ...(installTakesArgs(d.kind) ? { args: d.args } : {}), confirmation: `INSTALL ${item.id} ON VM ${d.vmid}` }) });
+    if (!task?.id) throw new Error("The server did not return a task. Check Activity before trying again.");
+    state.tasks = [task, ...state.tasks.filter((t) => t.id !== task.id)];
+    sheet.installConfirm = null; sheet.installError = ""; renderSheet();
+    notice(`Installing ${item.name}. Follow it here or in Activity.`);
+  } catch (e) { sheet.installConfirm = null; sheet.installError = e.message; renderSheet(); }
+}
+function retryInstall(taskId) {
+  const sheet = state.sheet, item = sheet && installerItem(sheet.id), t = state.tasks.find((row) => row.id === taskId);
+  if (!item || !t?.install) return;
+  const kind = t.install.kind, args = sheet.installDraft?.args ?? installDefaultArgs(item, kind);
+  sheet.installDraft = { machine: String(t.vmid), kind, args };
+  sheet.installConfirm = { vmid: t.vmid, kind, args: installTakesArgs(kind) ? args : "" };
+  renderSheet(); $("[data-install-go]")?.focus();
+}
+function installFormHtml(item, sheet) {
+  const kinds = INSTALL_OS_KINDS[item.os] || INSTALL_OS_KINDS.any, draft = sheet.installDraft || {};
+  const kind = draft.kind || item.installKind && kinds.includes(item.installKind) && item.installKind || "";
+  const machines = installMachines(), owner = state.role === "owner", off = !owner || !machines.some((v) => v.status === "running");
+  const options = machines.map((v) => `<option value="${v.vmid}" ${v.status !== "running" ? "disabled" : ""} ${String(draft.machine) === String(v.vmid) ? "selected" : ""}>${esc(v.name)} · VM ${v.vmid} · ${esc(v.status)}</option>`).join("");
+  const args = draft.args ?? installDefaultArgs(item, kind);
+  return `<form id="installRunForm" class="form" data-installer-id="${esc(item.id)}" autocomplete="off">
+    <label>Machine<select id="installMachine" required ${off ? "disabled" : ""}><option value="">Choose a running machine</option>${options}</select></label>
+    <label>Installer type<select id="installKind" required ${off ? "disabled" : ""}>${kind ? "" : '<option value="">Choose the type of file</option>'}${kinds.map((k) => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(INSTALL_KINDS[k])}</option>`).join("")}</select>
+      <span class="field-help">${item.installKind ? `Taken from the web address (.${esc(item.installKind)}). Change it if the file is a different type.` : "The web address doesn’t end in a known type, so say what the file is."}</span></label>
+    <div id="installArgsWrap" ${installTakesArgs(kind) ? "" : "hidden"}>
+      <label id="installPresetLabel" ${kind === "exe" ? "" : "hidden"}>Silent switches for<select id="installPreset"><option value="">Custom</option>${Object.entries(INSTALL_PRESETS).map(([k, [label, value]]) => `<option value="${k}" ${value === args ? "selected" : ""}>${esc(label)} · ${esc(value)}</option>`).join("")}</select></label>
+      <label>Arguments <span class="optional">(optional)</span><input id="installArgs" maxlength="400" spellcheck="false" value="${esc(args)}" placeholder="/S"><span id="installArgsHelp" class="field-help">${esc(installHelp(kind))}</span></label></div>
+    <p id="installPlainHelp" class="field-help" ${!kind || installTakesArgs(kind) ? "hidden" : ""}>${esc(installHelp(kind))}</p>
+    <p id="installError" class="form-error" role="alert">${esc(sheet.installError || "")}</p>
+    <div class="actions"><button class="btn btn-primary" ${off ? "disabled" : ""} ${gate()}>Install…</button></div>
+    ${off ? `<p class="footnote">${!owner ? "Only the owner can install software." : machines.length ? "Start a machine to install on it." : "No machines yet. Deploy or build one first."}</p>` : ""}</form>`;
+}
+function installConfirmHtml(item, sheet) {
+  const d = sheet.installConfirm, v = vmById(d.vmid), where = v ? `${v.name} (VM ${d.vmid})` : `VM ${d.vmid}`;
+  return `<div class="confirm-box install-confirm" role="group" aria-label="Confirm install"><p><strong>Install ${esc(item.name)} on ${esc(where)}?</strong> The machine downloads the file over https, LabOps checks its SHA-256, and the installer runs with administrator rights${d.args ? ` and these arguments: <code>${esc(d.args)}</code>` : ""}.
+    An exit code of 0 or 3010 counts as success. 3010 means the machine needs a restart; LabOps won’t do that for you.</p>
+    <div class="actions"><button type="button" class="btn btn-primary" data-install-go ${gate()}>Install ${esc(item.name)}</button><button type="button" class="btn btn-quiet" data-install-cancel>Cancel</button></div></div>`;
+}
+SHEETS.installerItem = (sheet) => {
+  const item = installerItem(sheet.id);
+  if (!item) return null;
+  const os = { windows: "Windows", linux: "Linux", any: "Any operating system" }[item.os] || item.os, serverSet = item.source === "server-configuration";
+  const usedBy = state.installers?.installers?.find((i) => i.kind === item.useAs)?.usedBy || [];
+  const role = item.useAs ? INSTALLER_ROLE[item.useAs] : null;
+  return sheetHead(libTile(item.name, item.os === "windows" ? "win" : item.os === "linux" ? "lin" : ""), item.name, "Software · your own") +
+    `<div class="sheet-status"><span class="chip">${esc(os)}</span> ${serverSet ? libPill("muted", "Set on the server") : item.useAs ? libPill("ok", `Used as ${role.short}`) : libPill("ok", "Ready to install")}</div>
+    <p class="lede">${role ? esc(role.text) : serverSet ? "This installer comes from the server’s configuration, so it can’t be changed here." : "An installer you added. You can run it on any machine below. LabOps downloads it inside the machine and checks its SHA-256 before it runs."}</p>` +
+    (serverSet ? "" : `<div class="sheet-section"><dl class="facts">
+      <div><dt>Web address</dt><dd class="wrap"><a href="${esc(item.artifactUrl)}" target="_blank" rel="noopener noreferrer">${esc(item.artifactUrl)}</a></dd></div>
+      <div><dt>SHA-256</dt><dd><code class="wrap">${esc(item.sha256)}</code> <button type="button" class="btn small btn-quiet" data-copy-text="${esc(item.sha256)}">Copy</button></dd></div>
+      ${item.serverUrl ? `<div><dt>Reports to</dt><dd class="wrap">${esc(item.serverUrl)}</dd></div>` : ""}
+      <div><dt>Added</dt><dd>${esc(new Date(item.addedAt).toLocaleString())}</dd></div></dl></div>
+    <div class="sheet-section"><h3>Install on a machine</h3><p class="muted">Run it on any running machine, whatever it is. LabOps downloads it there, checks the checksum and runs it.</p>
+      ${sheet.installConfirm ? installConfirmHtml(item, sheet) : installFormHtml(item, sheet)}<div id="installStatus">${installStatusHtml(item)}</div></div>
+    <div class="sheet-section"><h3>Used by</h3>${usedBy.length ? `<div class="chips">${usedBy.map((u) => `<span class="chip">${esc(u)}</span>`).join(" ")}</div>`
+      : `<p class="muted">Nothing. That’s fine; you don’t need a role to run an installer.</p>`}</div>
+    <div class="sheet-section"><h3>Use as <span class="optional">(optional)</span></h3><p class="muted">Only if you want LabOps to use this in place of its own agent, endpoint or browser installer when it sets up a machine.</p>
+      <form id="installerUseForm" class="form" data-installer-id="${esc(item.id)}"><label>Use as<select id="installerUseAs">${roleOptions(item.useAs)}</select></label>
+        <label id="installerUseServerLabel" ${item.useAs === "agent" ? "" : "hidden"}>Server address the agent reports to<input id="installerUseServer" type="url" maxlength="2048" value="${esc(item.serverUrl || "")}" placeholder="https://caldera.example.org:8443" spellcheck="false"></label>
+        <label>Your LabOps password<input id="installerUsePassword" type="password" autocomplete="current-password" required><span class="field-help">Installers run with administrator rights on machines, so LabOps asks again.</span></label>
+        <p id="installerUseError" class="form-error" role="alert">${esc(sheet.useError || "")}</p>
+        <div class="actions"><button class="btn btn-primary" ${gate()}>Save</button></div></form></div>
+    <div class="sheet-section"><h3>Remove</h3>${sheet.confirm ? `<div class="confirm-box" role="group" aria-label="Confirm remove"><p><strong>Remove ${esc(item.name)}?</strong> LabOps forgets the address and checksum. The file itself isn’t touched.</p>
+      ${sheet.removeError ? `<p class="form-error" role="alert">${esc(sheet.removeError)}</p>` : ""}
+      <div class="actions"><button class="btn btn-danger" type="button" data-installer-item-remove="${esc(item.id)}">Remove installer</button><button class="btn btn-quiet" type="button" data-installer-item-remove-cancel>Keep it</button></div></div>`
+      : `<div class="actions"><button class="btn btn-danger-quiet" type="button" data-installer-item-remove-ask>Remove installer…</button></div>`}</div>`);
+};
+SHEETS.installerItem.bind = () => {
+  $("#installKind")?.addEventListener("change", (e) => {
+    const sheet = state.sheet, item = installerItem(sheet.id), kind = e.target.value, takes = installTakesArgs(kind);
+    $("#installArgsWrap").hidden = !takes; $("#installPresetLabel").hidden = kind !== "exe"; $("#installPlainHelp").hidden = !kind || takes;
+    $("#installPlainHelp").textContent = installHelp(kind); $("#installArgsHelp").textContent = installHelp(kind);
+    $("#installArgs").value = installDefaultArgs(item, kind); $("#installPreset").value = "";
+    for (const [k, [, value]] of Object.entries(INSTALL_PRESETS)) if (value === $("#installArgs").value) $("#installPreset").value = k;
+  });
+  $("#installPreset")?.addEventListener("change", (e) => { if (e.target.value) $("#installArgs").value = INSTALL_PRESETS[e.target.value][1]; });
+  $("#installArgs")?.addEventListener("input", (e) => { const hit = Object.entries(INSTALL_PRESETS).find(([, [, value]]) => value === e.target.value); $("#installPreset").value = hit ? hit[0] : ""; });
+  $("#installerUseAs")?.addEventListener("change", (e) => { $("#installerUseServerLabel").hidden = e.target.value !== "agent"; $("#installerUseServer").required = e.target.value === "agent"; });
+};
+SHEETS.installerAdd = () => sheetHead("", "Add installer", "Software · your own") +
+  `<p class="lede">Any installer you want to run on a machine: .msi, .exe or .ps1 on Windows, .deb, .rpm or .sh on Linux. LabOps keeps the web address and checksum, and checks the file when a machine downloads it. You choose the machine afterwards, from the installer’s panel.</p>
+  <form id="installerAddForm" class="form sheet-section" autocomplete="off">${readOnlyHint()}
+    <label>Name<input id="installerName" required maxlength="60" placeholder="Wireshark 4.4" data-autofocus></label>
+    <label>Runs on<select id="installerOs"><option value="windows">Windows</option><option value="linux">Linux</option><option value="any">Any operating system</option></select></label>
+    <label>Web address<input id="installerAddUrl" type="url" required maxlength="2048" placeholder="https://example.org/downloads/installer.msi" spellcheck="false"><span class="field-help">Must start with https://</span></label>
+    <label>SHA-256 checksum<input id="installerAddSha" required spellcheck="false" pattern="[0-9A-Fa-f]{64}" placeholder="64 characters, from the publisher’s download page"></label>
+    <div class="file-hash"><label class="btn small file-pick">Have the file? Fill in the checksum from it<input id="installerFile" type="file" hidden></label><span id="installerFileNote" class="field-help" aria-live="polite"></span></div>
+    <label>Silent arguments <span class="optional">(optional)</span><input id="installerAddArgs" maxlength="400" spellcheck="false" placeholder="/S or /VERYSILENT /NORESTART"><span class="field-help">Saved as the default for an .exe, .ps1 or .sh. You can change them each time you install. An .msi runs with /qn /norestart.</span></label>
+    <label>Use as <span class="optional">(optional, leave it alone to just keep the installer)</span><select id="installerAddUseAs">${roleOptions("")}</select><span class="field-help">Only for replacing what LabOps normally uses, such as endpoint protection. Any installer can be run on a machine without it.</span></label>
+    <label id="installerAddServerLabel" hidden>Server address the agent reports to<input id="installerAddServer" type="url" maxlength="2048" placeholder="https://caldera.example.org:8443" spellcheck="false"></label>
+    <label>Your LabOps password<input id="installerAddPassword" type="password" autocomplete="current-password" required><span class="field-help">Installers run with administrator rights on machines, so LabOps asks again.</span></label>
+    <p id="installerAddError" class="form-error" role="alert"></p>
+    <div class="actions"><button id="installerAddSubmit" class="btn btn-primary" ${gate()}>Add installer</button><button type="button" class="btn btn-quiet" data-close-sheet>Cancel</button></div>
+  </form>`;
+SHEETS.installerAdd.bind = () => {
+  $("#installerAddUseAs").addEventListener("change", (e) => { $("#installerAddServerLabel").hidden = e.target.value !== "agent"; $("#installerAddServer").required = e.target.value === "agent"; });
+};
+async function hashChosenFile(input) {
+  const note = $("#installerFileNote"), file = input.files?.[0];
+  if (!file) return;
+  if (file.size > 600 * 1024 * 1024) { note.textContent = "That file is too big to check here. Paste the checksum from the publisher instead."; return; }
+  note.textContent = `Reading ${file.name}…`;
+  try {
+    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    $("#installerAddSha").value = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
+    note.textContent = `Checksum filled in from ${file.name}. The file stays on your computer; LabOps still needs the web address.`;
+  } catch { note.textContent = "Couldn’t read that file. Paste the checksum instead."; }
+}
+async function submitInstallerAdd(form) {
+  const button = $("#installerAddSubmit"), err = $("#installerAddError");
+  err.textContent = ""; button.disabled = true;
+  const useAs = $("#installerAddUseAs").value;
+  try {
+    state.installers = await api("/settings/installer-items", { method: "POST", body: JSON.stringify({
+      name: $("#installerName").value.trim(), os: $("#installerOs").value, artifactUrl: $("#installerAddUrl").value.trim(), sha256: $("#installerAddSha").value.trim(),
+      useAs, ...($("#installerAddArgs").value.trim() ? { args: $("#installerAddArgs").value.trim() } : {}), ...(useAs === "agent" ? { serverUrl: $("#installerAddServer").value.trim() } : {}), password: $("#installerAddPassword").value }) });
+    const name = $("#installerName").value.trim();
+    closeSheet(); state.labBenchFor = null; render();
+    notice(`${name} added. LabOps hasn’t downloaded it; a machine does, and checks the checksum, when you use it.`);
+  } catch (error) { $("#installerAddPassword").value = ""; err.textContent = error.message; button.disabled = false; }
+}
+async function submitInstallerUse(form) {
+  const id = form.dataset.installerId, useAs = $("#installerUseAs").value;
+  const error = $("#installerUseError"); error.textContent = "";
+  try {
+    state.installers = await api(`/settings/installer-items/${id}`, { method: "PUT", body: JSON.stringify({ useAs, ...(useAs === "agent" ? { serverUrl: $("#installerUseServer").value.trim() } : {}), password: $("#installerUsePassword").value }) });
+    state.labBenchFor = null; render(); renderSheet();
+    notice(useAs ? `Saved. It’s now used as ${INSTALLER_ROLE[useAs].short}.` : "Saved. It’s kept here and isn’t used by anything.");
+  } catch (e) { $("#installerUsePassword").value = ""; error.textContent = e.message; }
+}
+async function removeInstallerItem(id) {
+  try {
+    const item = installerItem(id);
+    state.installers = await api(`/settings/installer-items/${id}`, { method: "DELETE" });
+    closeSheet(); state.labBenchFor = null; render();
+    notice(`${item?.name || "Installer"} removed.`);
+  } catch (e) { state.sheet.removeError = e.message; renderSheet(); }
+}
+async function deleteMediaFile(id) {
+  const at = id.lastIndexOf("@"), volid = id.slice(0, at), node = id.slice(at + 1), file = volid.split("/").pop();
+  try {
+    await api("/media/delete", { method: "POST", body: JSON.stringify({ node, volid, confirmation: `DELETE MEDIA ${volid}` }) });
+    closeSheet(); notice(`Deleting ${file}. Follow it in Activity.`); await loadAll();
+  } catch (error) { state.sheet.deleteError = error.message; renderSheet(); $("[data-media-delete-cancel]")?.focus(); }
 }
 // Downloads in progress (and recent failures) show in the list itself; Activity keeps the full log.
 // Proxmox reports no byte counts for these, so progress is the state plus a moving bar.
@@ -1661,10 +2022,10 @@ function renderMediaDownloads() {
     const m = t.media || {}, name = m.name || m.filename || "Download", active = isActive(t);
     const where = [m.storage, t.node].filter(Boolean).join(" on ");
     const retry = m.entryId ? `data-media-retry="${esc(m.entryId)}"` : "data-media-url";
-    return `<article class="library-row media-download" data-download-task="${esc(t.id)}">${libTile(name)}
-      <div class="library-copy"><span class="library-title"><strong>${esc(name)}</strong>${active ? libPill("busy", t.state === "submitting" ? "Starting" : "Downloading") : libPill("bad", "Download failed")}</span>
+    return `<article class="library-row rowlink media-download" data-download-task="${esc(t.id)}">${libTile(name)}
+      <div class="library-copy"><span class="library-title">${rowLink(esc(name), `data-open-task="${esc(t.id)}"`)}${active ? libPill("busy", t.state === "submitting" ? "Starting" : "Downloading") : libPill("bad", "Download failed")}</span>
         <small>${active ? `To ${esc(where)} · then Proxmox checks the checksum` : esc(t.error || t.message || "The download didn’t finish. Nothing was added to Proxmox.")}</small></div>
-      <div class="library-actions">${active ? "" : `<button class="btn small btn-primary" type="button" ${retry} ${gate()}>Try again</button>`}<button class="btn small btn-quiet" type="button" data-open-task="${esc(t.id)}">Details</button></div>
+      <div class="library-actions">${active ? "" : `<button class="btn small btn-primary" type="button" ${retry} ${gate()}>Try again</button>`}</div>${CHEVRON}
       ${active ? '<div class="lib-progress"><div class="lib-bar indeterminate" role="progressbar" aria-label="Downloading"><i></i></div></div>' : ""}</article>`;
   }).join(""));
 }
@@ -1794,22 +2155,28 @@ function renderActivity() {
 /* Installers a guest change downloads inside the guest. Each is a download address plus the
    checksum the file must match. */
 function renderInstallers() {
-  const root = $("#installerList"), list = state.installers?.installers;
+  const root = $("#installerList"), list = state.installers;
   if (!root) return;
-  if (!list) return updateMarkup(root, '<p class="muted">Installer sources are unavailable. Refresh to try again.</p>');
-  updateMarkup(root, list.map((item) => {
-    const name = INSTALLER_NAMES[item.kind], server = item.source === "server-configuration";
-    const detail = server ? (item.configured ? "Set up on the server." : "The server’s setup for this is incomplete.")
-      : item.configured ? "Web address and checksum saved." : "";
-    const pill = item.configured ? libPill("ok", "Added") : server ? libPill("warn", "Needs setup") : libPill("muted", "Not added");
-    const actions = server ? "" : item.configured
-      ? `<button class="btn small" type="button" data-installer="${item.kind}">Change</button><button class="btn small btn-quiet" type="button" data-installer-remove="${item.kind}">Remove</button>`
-      : `<button class="btn small" type="button" data-installer="${item.kind}">Add</button>`;
-    return `<div class="library-row" data-installer-row="${item.kind}" data-configured="${item.configured}">${libTile(name)}
-      <div class="library-copy"><span class="library-title"><strong>${esc(name)}</strong>${pill}</span><small>${esc(INSTALLER_PURPOSE[item.kind] || "")}</small>${detail ? `<small>${detail}</small>` : ""}</div>
-      ${actions ? `<div class="library-actions">${actions}</div>` : ""}</div>`;
+  const items = list?.items || [], add = $("#addInstallerBtn");
+  if (add) add.hidden = !items.length;
+  root.classList.toggle("library-list", items.length > 0);
+  if (!list) return updateMarkup(root, '<div class="lib-empty compact"><p>Your installers couldn’t be loaded. Refresh to try again.</p></div>');
+  if (!items.length) return updateMarkup(root, `<div class="lib-empty"><div><h3>Add any installer</h3><p>Any .msi, .exe, .ps1, .deb, .rpm or .sh you want to run on a machine. Give LabOps a web address and its SHA-256 checksum, then install it on a running machine from its panel. LabOps checks the file before it runs. No label or role needed.</p></div>
+    <div class="actions"><button type="button" class="btn btn-primary" data-add-installer>Add installer</button></div></div>`);
+  updateMarkup(root, items.map((item) => {
+    const os = { windows: "Windows", linux: "Linux", any: "Any OS" }[item.os] || item.os;
+    const pill = item.source === "server-configuration" ? libPill("muted", "Set on the server") : item.useAs ? libPill("ok", `Used as ${INSTALLER_ROLE[item.useAs].short}`) : "";
+    const where = item.artifactUrl ? new URL(item.artifactUrl).hostname : "Set in the server’s configuration";
+    return `<div class="library-row rowlink" data-installer-item="${esc(item.id)}" data-use-as="${esc(item.useAs || "")}">${libTile(item.name, item.os === "windows" ? "win" : item.os === "linux" ? "lin" : "")}
+      <div class="library-copy"><span class="library-title">${rowLink(esc(item.name), `data-open-installer-item="${esc(item.id)}"`)}<span class="chip">${esc(os)}</span>${pill}</span>
+        <small>${esc(where)}${item.addedAt ? ` · added ${esc(new Date(item.addedAt).toLocaleDateString([], { dateStyle: "medium" }))}` : ""}</small></div>${CHEVRON}</div>`;
   }).join(""));
 }
+const INSTALLER_ROLE = {
+  agent: { short: "the security-test agent", label: "Security-test agent", text: "LabOps installs it when you choose “Install the security-test agent” while setting up a machine. It needs the address of the server the agent reports to, such as your Caldera server." },
+  endpoint: { short: "endpoint protection", label: "Endpoint protection", text: "Used for “Install endpoint protection” and when preparing a managed image, in place of Sophos." },
+  browser: { short: "the browser", label: "Browser", text: "Used for “Install a browser” when you set up a machine." },
+};
 function openInstallerDialog(kind) {
   const item = state.installers?.installers.find((entry) => entry.kind === kind);
   if (!item) return;
@@ -2658,6 +3025,7 @@ function openSheet(sheet) {
     if (sheet.tab === "overview" && state.role === "owner" && !state.config.syntheticData) loadGuestSetup(sheet.id, true);
   }
   if (sheet.type === "entry") { const e = entryById(sheet.id); if (e) fetchCredential("templates", e.source.vmid); }
+  if (sheet.type === "media") { state.mediaUsage = null; loadMediaUsage(); }
   if (sheet.type === "deploy" && sheet.kind) {
     const id = sheet.kind === "template" ? sheet.id : entryById(sheet.id)?.source.vmid;
     if (id) fetchCredential("templates", id);
@@ -2701,12 +3069,13 @@ function sheetSignature() {
     state.imageBuilds.map((b) => [b.vmid, b.name, b.node, b.status, b.templatePreparationAvailable, b.softwareAvailable]), state.snapshots, state.credentials,
     state.labBench && [state.labBench.deployment, state.labBench.groups.map((g) => g.options.map((o) => o.selectable))],
     state.labBenchProfile, [...state.labBenchOutcomes], state.prepProfile, [...state.templatePreparation.unmanaged], [...state.templatePreparation.managed],
-    state.config?.mutationsEnabled, state.consoles, state.guestSetup, state.installers, state.software, state.management?.guestSetup, state.sophos, state.protection, state.sophosInstallers,
+    state.config?.mutationsEnabled, state.consoles, state.guestSetup, state.installers, state.software, state.management?.guestSetup, state.sophos, state.protection, state.sophosInstallers, state.mediaUsage, (state.storage?.images || []).map((i) => i.volid),
     endpoint && endpointConnectivity(endpoint).state,
   ]);
 }
 function refreshSheet() {
-  if (!state.sheet || ["deploy", "register", "newBuild", "add", "management"].includes(state.sheet.type)) return;
+  if (state.sheet?.type === "installerItem") return paintInstallStatus();
+  if (!state.sheet || ["deploy", "register", "newBuild", "add", "management", "installerAdd"].includes(state.sheet.type)) return;
   if (sheetSignature() === state.sheetSig) {
     if (state.sheet.type === "instance" && state.sheet.tab === "overview") paintVmUsage($("#sheetBody"));
     return;
@@ -2717,7 +3086,6 @@ function refreshSheet() {
       && !(state.sheet.fusion && state.sheet.fusion.scope !== fusionScope(vmById(state.sheet.id)))) return;
   renderSheet();
 }
-const SHEETS = {};
 function renderSheet(focus = false) {
   const sheet = state.sheet, root = $("#sheetBody");
   if (!sheet || !state.config) return;
@@ -3252,6 +3620,7 @@ async function loadSophosInstallers(fresh = false) {
       (catalog.status === "unavailable" || (catalog.status === "ready" && Array.isArray(catalog.installers)));
     state.sophosInstallers = usable ? catalog : { status: "unavailable", problem: "failed" };
     renderLibrarySophos();
+    renderSophos();
   }
   refreshSheet();
 }
@@ -3353,29 +3722,15 @@ function sophosTime(value) {
   const date = sophosDate(value);
   return date ? `<time datetime="${esc(value)}">${esc(date)}</time>` : "Not reported";
 }
-// Licences come from the Licensing API. Without it, say the product list is only what has installers.
-function sophosLicenseLine(catalog) {
-  if (catalog?.status !== "ready") return "";
-  const licenses = catalog.licenses;
-  if (licenses?.status === "ready")
-    return `<p data-sophos-licenses="ready"><strong>Licensed products</strong> · ${licenses.products.length ? esc(licenses.products.map((p) => p.name).join(", ")) : "None reported"}</p>`;
-  const installed = catalog.licensedProducts?.length ? `<p data-sophos-licenses="${esc(licenses?.status || "unavailable")}"><strong>Products with installers</strong> · ${esc(sophosProductNames(catalog.licensedProducts))}</p>` : "";
-  const why = licenses?.status === "not-permitted" ? "The full licence list needs a Sophos API credential that may read licences."
-    : "LabOps couldn’t read the licence list this time. Refresh to try again.";
-  return `${installed}<p class="muted">${why}</p>`;
-}
 function sophosCatalog() {
   const catalog = state.sophosInstallers, message = sophosCatalogMessage(), offers = sophosOffers();
-  const rows = offers.map(offer => `<li data-sophos-offer><span class="offer-icon">${offer.type === "computer" ? ICON.screen : ICON.host}</span>
-    <div><strong>${esc(offer.label)}</strong><small>${esc(sophosProductNames(offer.supportedProducts) || "Components not listed")}</small></div></li>`).join("");
+  const rows = offers.map((offer) => `<article class="library-row rowlink" data-sophos-offer>${libTile("S")}
+    <div class="library-copy"><span class="library-title">${rowLink(esc(offer.label), `data-open-software="sophos:${esc(offer.platform)}-${esc(offer.type)}"`)}${libPill("ok", "Available")}</span>
+      <small>${esc(sophosProductNames(offer.supportedProducts) || "Components not listed")}</small></div>${CHEVRON}</article>`).join("");
   return `<section class="sophos-catalog" aria-labelledby="sophosInstallersTitle">
     <header class="lib-group-head"><h3 id="sophosInstallersTitle" tabindex="-1">From Sophos</h3>
-      <button type="button" class="btn small" data-sophos-installers-refresh aria-disabled="${!catalog}">Refresh</button></header>
-    <div class="software-package"><div role="status">${message ? `<p class="sophos-catalog-message">${esc(message)}</p>` : `<ul class="sophos-offers">${rows}</ul>`}
-    <div class="sophos-notes">${sophosLicenseLine(catalog)}
-    <p>${esc(state.sophos.tenant.name || "Connected tenant")}${catalog?.checkedAt ? ` · checked ${sophosTime(catalog.checkedAt)}` : ""}</p>
-    <details class="tenant-id"><summary>Tenant ID</summary><code>${esc(state.sophos.tenant.id)}</code> <button type="button" class="btn small btn-quiet" data-copy-text="${esc(state.sophos.tenant.id)}">Copy</button></details></div></div></div>
-    <p class="footnote">Install protection from a VM’s Protection tab.</p></section>`;
+      <button type="button" class="btn small btn-quiet" data-goto-sophos>Licences and tenant</button></header>
+    ${message ? `<div class="lib-empty compact" role="status"><p>${esc(message)}</p><div class="actions"><button type="button" class="btn small" data-sophos-installers-refresh aria-disabled="${!catalog}">Refresh</button></div></div>` : `<div class="library-list" role="status">${rows}</div>`}</section>`;
 }
 function sophosPackageDescription(platform, offers) {
   if (platform === "linux") return "Linux server";
@@ -3890,8 +4245,23 @@ function renderSophos() {
     <dl class="sophos-connection"><div><dt>Connected tenant</dt><dd data-sophos-tenant>${esc(s.tenant.name || s.tenant.id)}${s.tenant.region ? ` <span class="id">${esc(s.tenant.region)}</span>` : ""}</dd></div>
       <div><dt>Device group</dt><dd>${esc(s.groupName)}</dd></div>
       <div><dt>Instances enrolled</dt><dd>${checked ? `${enrolled} of ${vms().length}` : state.protection ? "Unavailable" : "Checking…"}</dd></div></dl>
-    <div class="actions card-foot"><button class="btn small" type="button" data-sophos-catalog>Open installer catalog in Library</button><button class="btn small" type="button" data-sophos-connect>Change credential</button><button class="btn small btn-quiet" type="button" data-sophos-disconnect>Disconnect</button></div>
+    ${sophosLicensing()}
+    <div class="actions card-foot"><button class="btn small" type="button" data-sophos-catalog>Open Sophos installers</button><button class="btn small" type="button" data-sophos-connect>Change credential</button><button class="btn small btn-quiet" type="button" data-sophos-disconnect>Disconnect</button></div>
     <p class="footnote">Disconnecting forgets the credential. Enrolled devices stay in Sophos Fusion.</p>`);
+}
+// Licences and tenant details live here, with the connection, not in the Library.
+function sophosLicensing() {
+  const s = state.sophos, catalog = state.sophosInstallers, licenses = catalog?.licenses;
+  const head = `<div class="card-subhead"><h3 id="sophosLicenses" tabindex="-1">Licensed products</h3><button type="button" class="btn small btn-quiet" data-sophos-installers-refresh aria-disabled="${!catalog}">Refresh</button></div>`;
+  let body;
+  if (!catalog) body = '<p class="muted" role="status">Checking with Sophos…</p>';
+  else if (catalog.status !== "ready") body = `<p class="muted" role="status">${esc(sophosCatalogMessage())}</p>`;
+  else if (licenses?.status === "ready") body = licenses.products.length ? `<ul class="chips">${licenses.products.map((p) => `<li class="chip">${esc(p.name)}</li>`).join("")}</ul>` : '<p class="muted">Sophos reported no licensed products.</p>';
+  else body = `${catalog.licensedProducts?.length ? `<p class="muted">The full licence list isn’t available, so these are the products that have installers.</p><ul class="chips">${catalog.licensedProducts.map((c) => `<li class="chip">${esc(SOPHOS_PRODUCTS[c] || c)}</li>`).join("")}</ul>` : ""}
+      <p class="muted">${licenses?.status === "not-permitted" ? "The full licence list needs a Sophos API credential that may read licences." : "LabOps couldn’t read the licence list this time. Refresh to try again."}</p>`;
+  const checked = catalog?.checkedAt ? `<small class="muted">Checked ${sophosTime(catalog.checkedAt)}</small>` : "";
+  return `<div class="sophos-licensing">${head}${body}${checked}
+    <details class="tenant-id"><summary>Tenant ID</summary><code>${esc(s.tenant.id)}</code> <button type="button" class="btn small btn-quiet" data-copy-text="${esc(s.tenant.id)}">Copy</button></details></div>`;
 }
 const AI_PILOT_PATH = "/sophos/ai-pilot";
 const AI_UPLOAD_LABELS = {
@@ -4188,13 +4558,6 @@ New-NetFirewallRule -DisplayName "WinRM HTTPS (LabOps)" -Direction Inbound -Prot
 const WINRM_FINGERPRINT = `Get-ChildItem Cert:\\LocalMachine\\My | ForEach-Object { $_.Subject; [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace("-", ":") }`;
 const INSTALLER_FOR = { agent: "agent", "endpoint-provider": "endpoint", browser: "browser" };
 const INSTALLER_NAMES = { agent: "Security-test agent", endpoint: "Custom endpoint software", browser: "Custom browser" };
-// One plain line per installer so it's clear what each is for. The agent is the per-machine
-// piece of an attack tool (for example a Caldera agent); the tool itself is under Lab → Attack tools.
-const INSTALLER_PURPOSE = {
-  agent: "The agent an attack tool runs on target machines, such as a Caldera agent. Needs the tool’s server address.",
-  endpoint: "Your own endpoint protection installer, for when you don’t use Sophos.",
-  browser: "Your own browser installer, for when you need something other than Chrome.",
-};
 async function loadGuestSetup(id, passive = false) {
   const sheet = state.sheet;
   if (sheet?.type !== "instance" || sheet.id !== id) return;
@@ -5336,10 +5699,8 @@ function labResourceModal(id, action) {
 }
 function paintGuestProfiles(profiles) {
   state.guestProfiles = profiles;
-  updateMarkup($("#guestProfileList"), profiles.length ? profiles.map(p => `<article class="library-row">${libTile(p.label, /win/i.test(p.platform) ? "win" : "lin")}
-    <div class="library-copy"><span class="library-title"><strong>${esc(p.label)}</strong><span class="chip">${esc(/win/i.test(p.platform) ? "Windows" : /linux/i.test(p.platform) ? "Linux" : p.platform)}</span></span><small>Saved encrypted on this server</small></div>
-    <div class="library-actions"><button type="button" class="btn small" data-edit-profile="${esc(p.id)}">Replace</button>
-    <button type="button" class="btn btn-quiet small" data-remove-profile="${esc(p.id)}">Remove</button></div></article>`).join("") :
+  updateMarkup($("#guestProfileList"), profiles.length ? profiles.map(p => `<article class="library-row rowlink">${libTile(p.label, /win/i.test(p.platform) ? "win" : "lin")}
+    <div class="library-copy"><span class="library-title">${rowLink(esc(p.label), `data-open-signin="${esc(p.id)}"`)}<span class="chip">${esc(/win/i.test(p.platform) ? "Windows" : /linux/i.test(p.platform) ? "Linux" : p.platform)}</span>${libPill("ok", "Saved")}</span><small>Stored encrypted on this server</small></div>${CHEVRON}</article>`).join("") :
     `<div class="lib-empty"><div><h3>No sign-ins saved yet</h3><p>Save the administrator account you use for Windows or Linux once, and LabOps can set up any machine with it.</p></div><div class="actions"><button type="button" class="btn btn-primary" data-new-signin>Add sign-in</button></div></div>`);
 }
 async function loadGuestProfiles() {
@@ -5675,7 +6036,7 @@ function startPolling() {
         // A task may have started and finished between ticks.
         lastTemplateAttempt = Date.now();
         // Media downloads change what's on storage, so the Installer media list follows them.
-        const mediaChanged = taskChanged && state.tasks.some((t) => ["media-download", "disk-image-import"].includes(t.operation));
+        const mediaChanged = taskChanged && state.tasks.some((t) => ["media-download", "media-delete", "disk-image-import"].includes(t.operation));
         const [builds, templates, , media] = await Promise.allSettled([taskChanged && api("/image-builds"), api("/templates"), taskChanged && !due && readInventory(), mediaChanged && api("/storage")]);
         if (generation !== state.workspaceLoad) return;
         if (mediaChanged && media.status === "fulfilled" && media.value) state.storage = media.value;
@@ -5742,6 +6103,8 @@ function openDestination(target) {
   } else if (target.type === "task") {
     focusActivityTask(target.id);
   } else if (target.type === "catalog") {
+    // Back from a machine's Software tab: reopen Chrome's panel with that machine already chosen.
+    openSheet({ type:"software", pkg:"chrome" });
     const picker = $("#softwareTarget");
     if (picker && Array.from(picker.options).some(option => option.value === target.value)) picker.value = target.value;
     picker?.focus();
@@ -6036,6 +6399,27 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-disk-build"))) return openSheet({ type: "diskBuild", volume: el.dataset.diskBuild, node: el.dataset.mediaNode });
   if ((el = hit("data-media-entry"))) return openSheet({ type: "mediaReview", entry: el.dataset.mediaEntry });
   if ((el = hit("data-media-url"))) { closeLibraryMenu(); return state.mediaCatalog ? openSheet({ type: "mediaUrl" }) : openAddMedia({ url: true }); }
+  if ((el = hit("data-open-media"))) return openSheet({ type: "media", volid: el.dataset.openMedia, node: el.dataset.mediaNode });
+  if ((el = hit("data-media-delete-open"))) { const [v, n] = [el.dataset.mediaDeleteOpen.slice(0, el.dataset.mediaDeleteOpen.lastIndexOf("@")), el.dataset.mediaDeleteOpen.slice(el.dataset.mediaDeleteOpen.lastIndexOf("@") + 1)]; return openSheet({ type: "media", volid: v, node: n, confirm: el.dataset.mediaDeleteOpen }); }
+  if ((el = hit("data-media-delete-ask"))) { state.sheet.confirm = el.dataset.mediaDeleteAsk; delete state.sheet.deleteError; renderSheet(); return $("[data-media-delete-cancel]")?.focus(); }
+  if (hit("data-media-delete-cancel")) { delete state.sheet.confirm; delete state.sheet.deleteError; renderSheet(); return $("[data-media-delete-ask]")?.focus(); }
+  if ((el = hit("data-media-delete"))) return deleteMediaFile(el.dataset.mediaDelete);
+  if ((el = hit("data-open-template"))) return openSheet({ type: "looseTemplate", id: Number(el.dataset.openTemplate) });
+  if ((el = hit("data-open-software"))) return openSheet({ type: "software", pkg: el.dataset.openSoftware });
+  if ((el = hit("data-open-installer-item"))) return openSheet({ type: "installerItem", id: el.dataset.openInstallerItem });
+  if (hit("data-add-installer")) return openSheet({ type: "installerAdd" });
+  if (hit("data-install-go")) return runInstall();
+  if (hit("data-install-cancel")) { state.sheet.installConfirm = null; return renderSheet(); }
+  if ((el = hit("data-install-retry"))) return retryInstall(el.dataset.installRetry);
+  if (hit("data-installer-item-remove-ask")) { state.sheet.confirm = true; delete state.sheet.removeError; renderSheet(); return $("[data-installer-item-remove-cancel]")?.focus(); }
+  if (hit("data-installer-item-remove-cancel")) { delete state.sheet.confirm; renderSheet(); return $("[data-installer-item-remove-ask]")?.focus(); }
+  if ((el = hit("data-installer-item-remove"))) return removeInstallerItem(el.dataset.installerItemRemove);
+  if ((el = hit("data-open-signin"))) return openSheet({ type: "signinPanel", id: el.dataset.openSignin });
+  if ((el = hit("data-signin-replace"))) { const p = state.guestProfiles.find((x) => x.id === el.dataset.signinReplace); closeSheet(); return openGuestProfile(p); }
+  if (hit("data-signin-remove-ask")) { state.sheet.confirm = true; renderSheet(); return $("[data-signin-remove-cancel]")?.focus(); }
+  if (hit("data-signin-remove-cancel")) { delete state.sheet.confirm; renderSheet(); return $("[data-signin-remove-ask]")?.focus(); }
+  if ((el = hit("data-signin-remove"))) { const id = el.dataset.signinRemove; closeSheet(); return removeGuestProfile(id); }
+  if (hit("data-goto-sophos")) { closeSheet(); go("system/sophos"); requestAnimationFrame(() => $("#sophosLicenses")?.scrollIntoView({ block: "start" })); return; }
   if ((el = hit("data-media-retry"))) return openAddMedia({ entry: el.dataset.mediaRetry });
   if (hit("data-media-existing")) { closeLibraryMenu(); return openSheet({ type: "mediaExisting" }); }
   if (hit("data-media-recheck")) { closeSheet(); go("library/os"); notice("Checking Proxmox storage…"); return loadAll(); }
@@ -6147,7 +6531,7 @@ $("#inventoryRetry").onclick = async () => {
 };
 $("#refreshBtn").onclick = () => { state.snapshots = {}; loadAll(); };
 $("#deployBtn").onclick = () => openSheet({ type: "deploy" });
-$("#softwareCatalog").onsubmit = openSoftwareTarget;
+$("#sheet").addEventListener("submit", openInstallOnMachine);
 for (const tab of $$("[data-lib-tab]")) {
   const label = tab.querySelector("strong").textContent.trim();
   $("#librarySection").add(new Option(label, tab.dataset.libTab));
@@ -6216,6 +6600,12 @@ $("#setupForm").onsubmit = createAdministrator;
 $("#credentialForm").onsubmit = saveGuestCredential;
 $("#newGuestProfile").onclick = () => openGuestProfile();
 document.addEventListener("click", (event) => { if (event.target.closest("[data-new-signin]")) openGuestProfile(); });
+$("#sheet").addEventListener("submit", (event) => {
+  if (event.target.id === "installRunForm") { event.preventDefault(); askInstall(event.target); return; }
+  if (event.target.id === "installerAddForm") { event.preventDefault(); submitInstallerAdd(event.target); }
+  else if (event.target.id === "installerUseForm") { event.preventDefault(); submitInstallerUse(event.target); }
+});
+$("#sheet").addEventListener("change", (event) => { if (event.target.id === "installerFile") hashChosenFile(event.target); });
 $("#profilePlatform").onchange = () => { $("#profileDomainField").hidden = $("#profilePlatform").value !== "Windows"; };
 $("#profileForm").onsubmit = saveGuestProfile;
 $("#profileDialog").addEventListener("close", () => { $("#profileForm").reset(); state.editGuestProfile = null; });

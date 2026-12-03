@@ -217,10 +217,11 @@ class GuestSetupBrowserTests(unittest.TestCase):
                 'outcome': 'lab-bench-configure', 'options': ['rdp', 'defender'], 'profile': 'unmanaged', 'vmid': 201}})
             self.assertEqual([item for item in self.fake.server.state['requests'] if item['method'] != 'GET'], [])
 
-            # Installers are also listed under System.
-            page.locator('.nav-link[data-view="system"]').click()
-            self.assertEqual(page.locator('[data-installer-row="browser"]').get_attribute('data-configured'), 'true')
-            self.assertEqual(page.locator('[data-installer-row="agent"]').get_attribute('data-configured'), 'false')
+            # The installer added above is a row under Library > Software, used as the browser.
+            page.evaluate("location.hash = '#/library/software'")
+            page.locator('#installerList [data-installer-item]').first.wait_for()
+            self.assertEqual(page.locator('#installerList [data-installer-item][data-use-as="browser"]').count(), 1)
+            self.assertEqual(page.locator('#installerList [data-installer-item][data-use-as="agent"]').count(), 0)
 
             page.set_viewport_size({'width': 390, 'height': 844})
             page.locator('.nav-link[data-view="lab"]').click()

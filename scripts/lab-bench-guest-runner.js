@@ -22,9 +22,9 @@ function readInput() {
   // Reading a Linux guest's SSH host key needs no sign-in and sends none.
   if (value.jobType === "ssh-host-key") return { jobType: "ssh-host-key", vmid: value.vmid, address: value.address, port: value.port, fixtureUrl: value.fixtureUrl };
   if (![undefined, "windows", "linux"].includes(value.os)) throw new Error("invalid bounded guest job");
-  if (value.os === "linux" && !["sign-in-check", "sophos-install"].includes(value.jobType)) throw new Error("this job is not available for Linux guests");
+  if (value.os === "linux" && !["sign-in-check", "sophos-install", "software-install"].includes(value.jobType)) throw new Error("this job is not available for Linux guests");
   if (!Array.isArray(value.options) || value.options.length > OPTIONS.size || new Set(value.options).size !== value.options.length || value.options.some(item => !OPTIONS.has(item))) throw new Error("invalid Lab Bench option set");
-  if (!["lab-bench-configure", "template-preparation", "sign-in-check", "sophos-install", "run-detections", "software-labops-detect"].includes(value.jobType || "lab-bench-configure")) throw new Error("invalid bounded guest job type");
+  if (!["lab-bench-configure", "template-preparation", "sign-in-check", "sophos-install", "software-install", "run-detections", "software-labops-detect"].includes(value.jobType || "lab-bench-configure")) throw new Error("invalid bounded guest job type");
   if (value.jobType === "sophos-install") {
     // The installer links carry a registration token. They go to the guest and nowhere else.
     const link = (text) => text === "" || (typeof text === "string" && text.length <= 2048 && /^https:\/\/[^\s'"`$]+$/.test(text)) || (process.env.NODE_ENV === "test" && /^http:\/\/127\.0\.0\.1:\d+\/[^\s'"`$]*$/.test(text));
@@ -32,6 +32,14 @@ function readInput() {
     if (value.os === "linux" && !s?.serverUrl) throw new Error("invalid Sophos install job");
     if (value.options.length || !s || !link(s.computerUrl) || !link(s.serverUrl) || !(s.computerUrl || s.serverUrl) || !/^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(s.group || "") || typeof s.goldImage !== "boolean")
       throw new Error("invalid Sophos install job");
+  }
+  if (value.jobType === "software-install") {
+    // Any installer the administrator saved: an https address, its SHA-256, a type that fits the guest, and arguments that are plain text.
+    const i = value.install, kinds = { windows: ["msi", "exe", "ps1"], linux: ["deb", "rpm", "sh"] }[value.os || "windows"];
+    if (value.options.length || !i || typeof i !== "object" || !kinds.includes(i.kind) || typeof i.name !== "string" || !i.name || i.name.length > 60 ||
+        !/^https:\/\/[^\s'"`\\]{1,2040}$/.test(i.url || "") || /\{[{%#]/.test(i.url) || !/^[0-9a-f]{64}$/.test(i.sha256 || "") ||
+        typeof i.args !== "string" || i.args.length > 400 || !/^[\u0020-\u007e]*$/.test(i.args) || /\{[{%#]/.test(i.args) || (i.args && i.kind === "msi"))
+      throw new Error("invalid software install job");
   }
   if (DETECT_JOBS.has(value.jobType)) {
     // Detection Pack jobs are Windows-only, carry no Lab Bench options, and (for run-detections) are
@@ -128,6 +136,7 @@ function linuxInventory(input, hosts) {
     ansible_become: true, ansible_become_method: "sudo", ansible_become_password: input.credential.password,
     ansible_ssh_common_args: `-o UserKnownHostsFile=${hosts.file} -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=${input.trust.hostKey.split(" ")[0]} -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o ConnectTimeout=15`,
     sophos_server_url: input.sophos?.serverUrl || "", sophos_group: input.sophos?.group || "", sophos_gold_image: input.sophos?.goldImage === true,
+    install_url: input.install?.url || "", install_sha256: input.install?.sha256 || "", install_kind: input.install?.kind || "", install_args: input.install?.args || "",
   } } } });
 }
 function fixture(input, tunnel) {
@@ -135,9 +144,10 @@ function fixture(input, tunnel) {
     const target = new URL(input.fixtureUrl);
     if (process.env.NODE_ENV !== "test" || target.protocol !== "https:" || !["127.0.0.1", "::1", "localhost"].includes(target.hostname)) throw new Error("the HTTPS fixture is restricted to loopback test mode");
     const body = JSON.stringify({ outcome: input.jobType || "lab-bench-configure", options: input.options, profile: input.profile, vmid: input.vmid, ...(input.os === "linux" ? { os: "linux" } : {}),
+      ...(input.jobType === "software-install" ? { install: { kind: input.install.kind, url: input.install.url, sha256: input.install.sha256, args: input.install.args } } : {}),
       ...(input.jobType === "sophos-install" ? { group: input.sophos.group, goldImage: input.sophos.goldImage, installers: [input.sophos.computerUrl, input.sophos.serverUrl].filter(Boolean).length } : {}) });
     const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: `Basic ${Buffer.from(`${input.credential.username}:${input.credential.password}`).toString("base64")}` };
-    const done = (res) => { let raw = ""; res.on("data", c => { if (raw.length < 65536) raw += c; }); res.on("end", () => res.statusCode === 200 ? resolve() : reject(Object.assign(new Error(`fixture returned ${res.statusCode}`), { rejected: res.statusCode === 401 }))); };
+    const done = (res) => { let raw = ""; res.on("data", c => { if (raw.length < 65536) raw += c; }); res.on("end", () => res.statusCode === 200 ? resolve(raw) : reject(Object.assign(new Error(`fixture returned ${res.statusCode}`), { rejected: res.statusCode === 401 }))); };
     const req = tunnel
       ? http.request({ host: "127.0.0.1", port: tunnel.address().port, path: target.pathname, method: "POST", headers }, done)
       : https.request(target, { method: "POST", rejectUnauthorized: true, ca: input.trust.ca, headers }, done);
@@ -160,6 +170,7 @@ function inventoryFor(input, tunnel) {
     sophos_computer_url: input.sophos?.computerUrl || "", sophos_server_url: input.sophos?.serverUrl || "", sophos_group: input.sophos?.group || "", sophos_gold_image: input.sophos?.goldImage === true,
     run_verb: input.detect?.verb || "list", run_scenario: input.detect?.scenarioId || "all", run_id: input.detect?.runId || "", run_chain: input.detect?.chainId || "", run_step: input.detect?.step || 0, run_from_step: input.detect?.fromStep || 0,
     run_test_lab_ack: input.detect?.testLabAck === true, run_cleanup_all: input.detect?.all === true,
+    install_url: input.install?.url || "", install_sha256: input.install?.sha256 || "", install_kind: input.install?.kind || "", install_args: input.install?.args || "",
   } } } });
 }
 function ansibleWorkdir() {
@@ -193,6 +204,24 @@ function playbook(input, tunnel, filename, acknowledgement, capture) {
     child.once("close", code => { dropInventory(); code === 0 ? resolve(output) : reject(Object.assign(new Error("allowlisted WinRM workflow failed"), { output })); });
   });
 }
+/* The playbook prints one marker line holding the installer's result. Read only that, and only its three fields. */
+const INSTALL_REASONS = ["download", "checksum", "start", "tool", "unsupported", "exit-code"];
+function installReport(value) {
+  const r = typeof value === "string" ? JSON.parse(value) : value;
+  const ok = r && typeof r === "object" && ["installed", "reboot-required", "failed"].includes(r.status) &&
+    (r.status === "failed" ? INSTALL_REASONS.includes(r.reason) : r.reason === undefined || r.reason === null) &&
+    (r.status === "installed" ? r.exitCode === 0 : r.status === "reboot-required" ? r.exitCode === 3010
+      : r.reason === "exit-code" ? Number.isInteger(r.exitCode) && Math.abs(r.exitCode) <= 4294967295 && r.exitCode !== 0 && r.exitCode !== 3010 : r.exitCode === undefined || r.exitCode === null);
+  if (!ok) throw Object.assign(new Error("invalid install report"), { output: "FAILED! invalid install report" });
+  return { status: r.status, ...(r.exitCode === undefined || r.exitCode === null ? {} : { exitCode: r.exitCode }), ...(r.status === "failed" ? { reason: r.reason } : {}) };
+}
+async function softwareInstall(input, tunnel) {
+  if (input.fixtureUrl) return installReport(await fixture(input, tunnel) || "{}");
+  const out = await playbook(input, tunnel, input.os === "linux" ? "software-install-linux.yml" : "software-install-windows.yml", undefined, true);
+  const marker = /LABOPS_SOFTWARE_INSTALL_([A-Za-z0-9+\/=]{8,2400})/.exec(out);
+  if (!marker) throw Object.assign(new Error("no install report"), { output: "FAILED! no install report" });
+  return installReport(Buffer.from(marker[1], "base64").toString("utf8"));
+}
 async function ansible(input, tunnel) {
   if (input.jobType === "software-labops-detect") return playbook(input, tunnel, "software-labops-detect-windows.yml");
   // Detection runs capture the playbook output so the pack's own result (carried in one debug line that holds
@@ -216,9 +245,10 @@ async function signInCheck(input, tunnel) {
   }
 }
 (async () => {
-  let tunnel = null, cleanup = () => {};
+  let tunnel = null, cleanup = () => {}, failedPhase = "failed";
   try {
     const input = readInput();
+    if (input.jobType === "software-install") failedPhase = "software-install";
     if (input.jobType === "ssh-host-key") { process.stdout.write(`${JSON.stringify({ phase: "host-key", ...(await hostKey(input)) })}\n`); return; }
     emit("preflight", "started");
     const target = input.fixtureUrl ? new URL(input.fixtureUrl) : null;
@@ -229,6 +259,13 @@ async function signInCheck(input, tunnel) {
     emit("preflight", "complete");
     if (input.jobType === "sign-in-check") { emit("sign-in", await signInCheck(input, tunnel)); return; }
     emit("preparing", "started");
+    if (input.jobType === "software-install") {
+      // The result is this job's own last line; there is no separate runner-complete line to follow it.
+      const report = await softwareInstall(input, tunnel);
+      emit("preparing", "complete");
+      process.stdout.write(`${JSON.stringify({ phase: "software-install", ...report })}\n`);
+      return;
+    }
     if (input.fixtureUrl) await fixture(input, tunnel); else await ansible(input, tunnel);
     emit("preparing", "complete");
     if (input.jobType === "template-preparation") emit("verifying", input.fixtureUrl ? "fixture-accepted" : "ansible-exit-zero-guest-shutdown-unverified");
@@ -243,8 +280,8 @@ async function signInCheck(input, tunnel) {
       : /UNREACHABLE|timed out|Connection refused|ConnectTimeout|Max retries|Connection reset/i.test(out) ? "guest-transport"
       : /FAILED!|fatal:/i.test(out) ? "guest-script" : null;
     const codes = { "controller-init": 10, "guest-auth": 13, "guest-transport": 12, "guest-script": 27 };
-    if (diagnostic) { process.stdout.write(`${JSON.stringify({ phase: "failed", status: "unverified", diagnostic })}\n`); process.exitCode = codes[diagnostic]; }
-    else { emit("failed", "failed"); process.exitCode = 1; }
+    if (diagnostic) { process.stdout.write(`${JSON.stringify({ phase: failedPhase, status: "unverified", diagnostic })}\n`); process.exitCode = codes[diagnostic]; }
+    else { emit(failedPhase, "failed"); process.exitCode = 1; }
   }
   // Connections kept alive through the tunnel would hold the process open after the work is done.
   finally { try { cleanup(); } catch {} if (tunnel) { tunnel.close(); process.exit(process.exitCode || 0); } }

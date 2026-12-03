@@ -140,12 +140,12 @@
             <p id="librarySourcePolicy" class="footnote">Templates and their disks stay in Proxmox. LabOps never deletes them automatically.</p>
           </div>
           <div id="softwareCatalog" class="lib-pane hidden" role="tabpanel" aria-labelledby="softwareTab" data-lib-pane="software">
-            <header class="lib-section-head"><div><h2>Software</h2><p>Programs LabOps installs on a running machine or one you’re building. Pick a program, then choose the machine.</p>
+            <header class="lib-section-head"><div><h2>Software</h2><p>Programs LabOps installs on a running machine or one you’re building. Pick a program to see what it does and install it on a machine.</p>
               <p class="lib-used">Used when you <span>set up a machine</span> <span>prepare a template</span></p></div></header>
             <section class="lib-group" aria-labelledby="builtInTitle"><h3 id="builtInTitle">Built in</h3><div id="chromeCatalog"></div></section>
             <section id="librarySophos" class="lib-group" hidden></section>
             <section id="installersCard" class="lib-group" aria-labelledby="customInstallersTitle">
-              <h3 id="customInstallersTitle" tabindex="-1">Your own</h3>
+              <div class="lib-group-head"><h3 id="customInstallersTitle" tabindex="-1">Your own</h3><button id="addInstallerBtn" type="button" class="btn small" data-add-installer hidden>Add installer</button></div>
               <div id="installerList" class="library-list"></div>
             </section>
           </div>

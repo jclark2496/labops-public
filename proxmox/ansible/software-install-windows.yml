@@ -1,0 +1,26 @@
+- name: Download, verify and run an installer on the selected Windows VM
+  hosts: labops-target
+  gather_facts: false
+  tasks:
+    - name: Check the guest connection
+      ansible.windows.win_ping:
+
+    - name: Download over https, check the SHA-256, run the installer and report its exit code
+      no_log: true
+      ansible.windows.win_powershell:
+        error_action: stop
+        parameters:
+          Url: "{{ install_url }}"
+          Sha256: "{{ install_sha256 }}"
+          Kind: "{{ install_kind }}"
+          InstallArgs: "{{ install_args }}"
+        script: |
+          {{ lookup('ansible.builtin.file', playbook_dir + '/files/software_install.ps1') }}
+          $report = Invoke-LabOpsInstall -Url $Url -Sha256 $Sha256 -Kind $Kind -InstallArgs $InstallArgs
+          $Ansible.Result = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $report)))
+          $Ansible.Changed = $report.status -ne 'failed'
+      register: install_report
+
+    - name: Report the installer's result
+      ansible.builtin.debug:
+        msg: "LABOPS_SOFTWARE_INSTALL_{{ install_report.result }}"
