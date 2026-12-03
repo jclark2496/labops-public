@@ -3,6 +3,19 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 0.9.1
+
+### Every Library row opens
+- **Click any row in the Library.** Operating systems, templates, builds, downloads, software and sign-ins all open a panel with a plain one-line purpose, the details, and what uses them. Rows have a hover state and an arrow, and work with the keyboard.
+- **Drivers and setup files are explained.** The Windows VirtIO drivers, the unattended-setup disk and the Sophos NDR seed each say what they're for. The VirtIO drivers are attached to Windows machines as a second CD drive when you build one.
+- **One row for duplicate drivers.** Several copies of the VirtIO drivers show as one row with the version. The other copies are in its panel.
+- **Delete files you don't need, safely.** A file's panel can delete it after a confirm step. LabOps reads Proxmox first and won't delete a file a template or machine still uses, or when it can't tell, and says why.
+
+### Software that does something
+- **Sophos licences moved.** The licensed products, tenant and last check are now on **System → Sophos Fusion**, as a short list with a Refresh button.
+- **From Sophos and Chrome are rows.** Open one to see what it installs, then choose a machine under **Install on a machine**.
+- **Your own installers.** The three placeholder slots are gone. **Add installer** takes a name, the operating system, a web address and a SHA-256 checksum (it can work the checksum out from a file you pick). You can optionally say it replaces the security-test agent, endpoint protection or the browser. Installers you'd already set up appear as rows.
+
 ## 0.9.0
 
 ### A clearer Library

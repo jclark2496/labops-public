@@ -2109,12 +2109,64 @@ select::-ms-expand{display:none}
 @media (max-width:640px) { .lib-cats { display:none; } .lib-section-head { flex-direction:column; } .lib-menu { left:0; right:auto; } }
 @container (max-width:32rem) { .library-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr); } .library-row:has(> .lib-tile) > .library-actions { grid-column:2; } }
 /* Installer rows keep their size and storage columns, after the tile. */
-.media-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) 10rem 9rem; }
+.media-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) 10rem auto 1.25rem; }
 .media-row .media-location small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
 .media-row:has(> .lib-tile) .library-actions { justify-content:flex-end; }
-.media-row:has(> .lib-tile):not(:has(> .library-actions)) .media-location { grid-column:3 / -1; justify-self:end; text-align:right; }
 @container (max-width:32rem) {
   .media-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) auto; }
   .media-row:has(> .lib-tile) .library-copy { grid-column:2 / -1; }
   .media-row:has(> .lib-tile) .media-location { grid-column:2; }
 }
+
+/* 0.9.1: every Library row opens a panel. The name is the real button; its ::after covers the row, so a click
+   anywhere opens it, Tab reaches it once, and buttons inside the row sit above it. */
+.library-row.rowlink { position:relative; transition:background .12s ease; }
+.library-row.rowlink:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) auto 1.25rem; }
+.library-row.rowlink:not(:has(> .lib-tile)) { grid-template-columns:minmax(0,1fr) auto 1.25rem; }
+.library-row.rowlink.media-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) 10rem auto 1.25rem; }
+.library-row.rowlink:hover { background:var(--s1); }
+.library-list > .library-row.rowlink:first-child { border-radius:var(--r-m) var(--r-m) 0 0; }
+.library-list > .library-row.rowlink:last-child { border-radius:0 0 var(--r-m) var(--r-m); }
+.library-list > .library-row.rowlink:only-child { border-radius:var(--r-m); }
+.row-link { position:static; cursor:pointer; font:600 1rem/1.35 var(--ui); color:var(--text); text-align:left; }
+.row-link::after { content:""; position:absolute; inset:0; z-index:0; }
+.row-link:hover { text-decoration:none; color:var(--text); }
+.row-link:focus-visible { outline:none; }
+.library-row.rowlink:has(.row-link:focus-visible) { outline:2px solid var(--cyan); outline-offset:-2px; }
+.library-row.rowlink :is(.library-actions,.copy-actions) { position:relative; z-index:1; }
+.row-chevron { width:1.25rem; height:1.25rem; grid-column:-2 / -1; justify-self:end; fill:none; stroke:var(--faint); stroke-width:1.75; stroke-linecap:round; stroke-linejoin:round; transition:transform .12s ease, stroke .12s ease; }
+.library-row.rowlink:hover .row-chevron { stroke:var(--text); transform:translateX(2px); }
+@media (prefers-reduced-motion:reduce) { .library-row.rowlink, .row-chevron { transition:none; } .library-row.rowlink:hover .row-chevron { transform:none; } }
+.lib-progress { position:relative; z-index:1; }
+.chips { display:flex; flex-wrap:wrap; gap:.375rem; list-style:none; margin:0; padding:0; }
+.btn-danger-quiet { background:none; color:var(--bad); border-color:color-mix(in srgb,var(--bad) 40%,transparent); }
+.btn-danger-quiet:hover:not(:disabled) { background:var(--bad-bg); }
+.btn-danger-quiet:disabled { opacity:.55; }
+.confirm-box .actions { margin-top:.75rem; }
+.copy-list { display:grid; border:1px solid var(--line); border-radius:var(--r-m); overflow:hidden; }
+.copy-row { display:flex; align-items:center; justify-content:space-between; gap:.75rem; padding:.75rem .875rem; }
+.copy-row + .copy-row { border-top:1px solid var(--line); }
+.copy-row .grow { min-width:0; overflow-wrap:anywhere; }
+.copy-row small { display:block; color:var(--dim); font-size:.8125rem; margin-top:.125rem; }
+.copy-actions { display:flex; gap:.375rem; flex:none; }
+.sheet-section > h3 .chip { margin-left:.375rem; vertical-align:middle; }
+.facts dd.wrap, .facts .wrap { overflow-wrap:anywhere; word-break:break-all; font-size:.8125rem; }
+.optional { color:var(--faint); font-weight:400; }
+.file-hash { display:grid; gap:.375rem; justify-items:start; }
+.file-pick { cursor:pointer; }
+.file-pick:has(input:focus-visible) { outline:2px solid var(--cyan); outline-offset:2px; }
+.card-subhead { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin:1.1rem 0 .5rem; }
+.card-subhead h3 { font:600 .9375rem/1.3 var(--ui); margin:0; }
+.sophos-licensing { margin-top:.25rem; border-top:1px solid var(--line); padding-top:.1rem; }
+.sophos-licensing .chips { margin-bottom:.5rem; }
+.sophos-licensing > small { display:block; margin-bottom:.5rem; }
+.sophos-licensing .muted { margin:.25rem 0 .5rem; }
+@media (max-width:640px) {
+  .library-row.rowlink:has(> .lib-tile), .library-row.rowlink.media-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) 1.25rem; }
+  .library-row.rowlink > :is(.library-actions,.media-location) { grid-column:2; justify-self:start; }
+  .library-row.rowlink > .row-chevron { grid-column:3; grid-row:1; }
+}
+#addInstallerBtn[hidden] { display:none; }
+.sheet-section > p.muted + form { margin-top:.5rem; }
+.sheet-section > p.muted { margin:0 0 .5rem; }
+#sheet [hidden] { display:none !important; }

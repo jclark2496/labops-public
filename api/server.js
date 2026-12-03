@@ -471,7 +471,7 @@ function updateGuestProfile(req, id, data, remove = false) {
 const GUEST_SETUP_FILE = nodePath.join(nodePath.dirname(STATE_FILE), "guest-setup.json");
 const INSTALLER_KINDS = ["agent", "endpoint", "browser"];
 const SSH_HOST_KEY = /^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|ssh-rsa) ([A-Za-z0-9+/]{40,1200}={0,2})$/;
-let guestSetupState = { schemaVersion: 1, targets: {}, installers: {} };
+let guestSetupState = { schemaVersion: 1, targets: {}, installers: {}, customInstallers: [] };
 const guestChecks = new Map();
 const verificationPending = new Set();
 const verificationStates = ["unchecked", "verified", "rejected", "unreachable", "unknown", "stale"];
@@ -518,8 +518,11 @@ function loadGuestSetup() {
     if (!INSTALLER_KINDS.includes(kind) || !plain(record) || !validInstaller(kind, record) || !validTime(record.updatedAt))
       throw new Error("Guest setup file has an invalid installer");
   }
+  if (parsed.customInstallers !== undefined && (!Array.isArray(parsed.customInstallers) || parsed.customInstallers.some((item) => !validInstallerItem(item))))
+    throw new Error("Guest setup file has an invalid installer entry");
   fs.chmodSync(GUEST_SETUP_FILE, 0o600);
-  guestSetupState = parsed;
+  guestSetupState = { ...parsed, customInstallers: parsed.customInstallers || [] };
+  if (syncInstallerItems()) persistGuestSetup();
 }
 function persistGuestSetup() { atomicWriteJson(GUEST_SETUP_FILE, guestSetupState); }
 
@@ -2176,6 +2179,7 @@ class Demo {
         maxcpu: 4,
         maxmem: 8589934592,
         template: 1,
+        isos: ["iso-library:iso/virtio-win-0.1.262.iso"],
       },
     ];
     this.builds = [];
@@ -2216,6 +2220,10 @@ class Demo {
         content: "iso",
         size: 734003200,
       },
+      { node: "lab-a", storage: "iso-library", volid: "iso-library:iso/virtio-win-0.1.262.iso", content: "iso", size: 725614592 },
+      { node: "lab-a", storage: "iso-library", volid: "iso-library:iso/virtio-win.iso", content: "iso", size: 38797312 },
+      { node: "lab-a", storage: "iso-library", volid: "iso-library:iso/autounattend.iso", content: "iso", size: 382976 },
+      { node: "lab-a", storage: "iso-library", volid: "iso-library:iso/sophos-ndr-202-seed.iso", content: "iso", size: 380928 },
       {
         node: "lab-a",
         storage: "iso-library",
@@ -2471,8 +2479,38 @@ function installerBindings(kinds) {
 const INSTALLER_USES = {
   agent: ["Install the security-test agent"], endpoint: ["Install endpoint protection", "Managed image preparation"], browser: ["Install a browser"],
 };
+/* Installers an administrator added, shown as rows in the Library. An installer may be marked "Use as" the
+   security-test agent, endpoint protection or browser; that fills the same slot guest jobs have always read
+   (installers[kind]), so nothing about how jobs run changed. Slots saved before rows existed become rows. */
+const INSTALLER_OS = ["windows", "linux", "any"];
+const INSTALLER_SLOT_NAMES = { agent: "Security-test agent", endpoint: "Endpoint protection installer", browser: "Browser installer" };
+function validInstallerItem(item) {
+  return item && typeof item === "object" && !Array.isArray(item) && /^[0-9a-f-]{36}$/.test(item.id) && typeof item.name === "string" && item.name.length >= 1 && item.name.length <= 60 &&
+    INSTALLER_OS.includes(item.os) && validHttpsBinding(item.artifactUrl) && /^[0-9a-f]{64}$/.test(item.sha256 || "") && validTime(item.addedAt) &&
+    (item.useAs === "" || INSTALLER_KINDS.includes(item.useAs)) && (item.serverUrl === undefined || item.serverUrl === "" || validHttpsBinding(item.serverUrl));
+}
+function syncInstallerItems() {
+  let changed = false;
+  for (const kind of INSTALLER_KINDS) {
+    const saved = guestSetupState.installers[kind];
+    if (saved && !guestSetupState.customInstallers.some((item) => item.useAs === kind)) {
+      guestSetupState.customInstallers.push({ id: crypto.randomUUID(), name: INSTALLER_SLOT_NAMES[kind], os: "any", artifactUrl: saved.artifactUrl, sha256: saved.sha256,
+        ...(kind === "agent" ? { serverUrl: saved.serverUrl } : {}), useAs: kind, addedAt: saved.updatedAt });
+      changed = true;
+    }
+  }
+  return changed;
+}
+function installerItemView(item) {
+  return { id: item.id, name: item.name, os: item.os, artifactUrl: item.artifactUrl, sha256: item.sha256, serverUrl: item.serverUrl || null, useAs: item.useAs, addedAt: item.addedAt, source: "browser" };
+}
+function installerItems() {
+  const fromServer = INSTALLER_KINDS.filter((kind) => installer(kind).source === "server-configuration")
+    .map((kind) => ({ id: `server:${kind}`, name: INSTALLER_SLOT_NAMES[kind], os: "any", useAs: kind, source: "server-configuration", readOnly: true, configured: providerReady(kind) }));
+  return [...guestSetupState.customInstallers.map(installerItemView), ...fromServer];
+}
 function installersStatus() {
-  return { installers: INSTALLER_KINDS.map((kind) => {
+  return { items: installerItems(), installers: INSTALLER_KINDS.map((kind) => {
     const item = installer(kind), saved = guestSetupState.installers[kind];
     // Values set in the server's configuration are reported as present, never echoed.
     return { kind, configured: providerReady(kind), source: item.source, usedBy: INSTALLER_USES[kind], needsServerUrl: kind === "agent",
@@ -2491,14 +2529,83 @@ function saveInstaller(kind, payload, auth, address) {
   // An installer runs with administrator rights inside guests, so adding one asks for the password again.
   checkAdministratorPassword(auth.username, payload.password, address);
   guestSetupState.installers[kind] = { ...record, updatedAt: new Date().toISOString() };
+  guestSetupState.customInstallers = guestSetupState.customInstallers.filter((item) => item.useAs !== kind);
+  syncInstallerItems();
   persistGuestSetup();
   audit("guest.installer_saved", { kind, username: auth.username, host: new URL(record.artifactUrl).hostname });
+  return installersStatus();
+}
+function installerItemFields(payload, auth, address, { partial = false } = {}) {
+  const allowed = partial ? ["useAs", "serverUrl", "password"] : ["name", "os", "artifactUrl", "sha256", "serverUrl", "useAs", "password"];
+  if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).some((key) => !allowed.includes(key)))
+    throw err(400, "Installer settings contain unsupported fields");
+  const text = (value) => typeof value === "string" ? value.trim() : "";
+  const useAs = text(payload.useAs);
+  if (useAs && !INSTALLER_KINDS.includes(useAs)) throw err(400, "Use as must be the security-test agent, endpoint protection or a browser");
+  return { text, useAs };
+}
+function claimInstallerSlot(useAs, exceptId) {
+  if (!useAs) return;
+  if (installer(useAs).source === "server-configuration") throw err(409, `The ${INSTALLER_SLOT_NAMES[useAs].toLowerCase()} is set in the server’s configuration, so it can’t be replaced here`);
+  const other = guestSetupState.customInstallers.find((item) => item.useAs === useAs && item.id !== exceptId);
+  if (other) throw err(409, `“${other.name}” is already used as the ${INSTALLER_SLOT_NAMES[useAs].toLowerCase()}. Change or remove it first.`);
+}
+function fillInstallerSlot(item) {
+  if (!item.useAs) return;
+  guestSetupState.installers[item.useAs] = { artifactUrl: item.artifactUrl, sha256: item.sha256, ...(item.useAs === "agent" ? { serverUrl: item.serverUrl } : {}), updatedAt: new Date().toISOString() };
+}
+function addInstallerItem(payload, auth, address) {
+  const { text, useAs } = installerItemFields(payload, auth, address);
+  const name = text(payload.name), os = text(payload.os) || "any";
+  if (!name || name.length > 60 || /[\u0000-\u001f<>]/.test(name)) throw err(400, "Give the installer a short name (up to 60 characters)");
+  if (!INSTALLER_OS.includes(os)) throw err(400, "Choose Windows, Linux or Any for the target operating system");
+  const record = { artifactUrl: text(payload.artifactUrl), sha256: text(payload.sha256).toLowerCase(), ...(useAs === "agent" || text(payload.serverUrl) ? { serverUrl: text(payload.serverUrl) } : {}) };
+  if (!validHttpsBinding(record.artifactUrl)) throw err(400, "The web address must start with https:// and have no sign-in in it");
+  if (!/^[0-9a-f]{64}$/.test(record.sha256)) throw err(400, "The SHA-256 must be the 64-character checksum of the installer file");
+  if (useAs === "agent" ? !validHttpsBinding(record.serverUrl) : record.serverUrl && !validHttpsBinding(record.serverUrl)) throw err(400, "The server address must start with https://");
+  if (guestSetupState.customInstallers.length >= 40) throw err(409, "That’s plenty of installers. Remove one you don’t use first.");
+  claimInstallerSlot(useAs);
+  // An installer runs with administrator rights inside guests, so adding one asks for the password again.
+  checkAdministratorPassword(auth.username, payload.password, address);
+  const item = { id: crypto.randomUUID(), name, os, ...record, useAs, addedAt: new Date().toISOString() };
+  guestSetupState.customInstallers.push(item);
+  fillInstallerSlot(item);
+  persistGuestSetup();
+  audit("guest.installer_saved", { kind: useAs || "custom", username: auth.username, host: new URL(record.artifactUrl).hostname });
+  return installersStatus();
+}
+function updateInstallerItem(id, payload, auth, address) {
+  const item = guestSetupState.customInstallers.find((entry) => entry.id === id);
+  if (!item) throw err(404, "That installer isn’t in the Library any more");
+  const { text, useAs } = installerItemFields(payload, auth, address, { partial: true });
+  if (payload.useAs === undefined) throw err(400, "Choose what to use it as");
+  const serverUrl = payload.serverUrl === undefined ? item.serverUrl || "" : text(payload.serverUrl);
+  if (useAs === "agent" ? !validHttpsBinding(serverUrl) : serverUrl && !validHttpsBinding(serverUrl))
+    throw err(400, useAs === "agent" ? "The agent needs the https:// address of the server it reports to" : "The server address must start with https://");
+  claimInstallerSlot(useAs, id);
+  checkAdministratorPassword(auth.username, payload.password, address);
+  if (item.useAs) delete guestSetupState.installers[item.useAs];
+  item.useAs = useAs;
+  if (serverUrl) item.serverUrl = serverUrl; else delete item.serverUrl;
+  fillInstallerSlot(item);
+  persistGuestSetup();
+  audit("guest.installer_saved", { kind: useAs || "custom", username: auth.username, host: new URL(item.artifactUrl).hostname });
+  return installersStatus();
+}
+function removeInstallerItem(id, auth) {
+  const at = guestSetupState.customInstallers.findIndex((entry) => entry.id === id);
+  if (at < 0) throw err(404, "That installer isn’t in the Library any more");
+  const [item] = guestSetupState.customInstallers.splice(at, 1);
+  if (item.useAs) delete guestSetupState.installers[item.useAs];
+  persistGuestSetup();
+  audit("guest.installer_removed", { kind: item.useAs || "custom", username: auth.username });
   return installersStatus();
 }
 function removeInstaller(kind, auth) {
   if (installer(kind).source === "server-configuration") throw err(409, "This installer is set in the server’s configuration, so it can’t be changed here");
   if (guestSetupState.installers[kind]) {
     delete guestSetupState.installers[kind];
+    guestSetupState.customInstallers = guestSetupState.customInstallers.filter((item) => item.useAs !== kind);
     persistGuestSetup();
     audit("guest.installer_removed", { kind, username: auth.username });
   }
@@ -3635,7 +3742,7 @@ async function chromeRequest(req, kind, raw, data, inspect) {
 /* ---------- Sophos: glue between Proxmox, the guest runner and the Sophos module ---------- */
 const VM_ACCOUNT_OPERATIONS = ["vm-account-create", "vm-account-disable", "vm-account-reset"];
 // Library media tasks keep Proxmox's failure reason, worded for people, so Activity can say what went wrong.
-const MEDIA_OPERATIONS = ["media-download", "disk-image-import"];
+const MEDIA_OPERATIONS = ["media-download", "disk-image-import", "media-delete"];
 const GUEST_OPERATIONS = ["lab-bench-configure", "template-preparation", "sophos-install", "image-local-user", "software-chrome"];
 
 // Detection Pack catalog + the guest dispatcher the simulations pilot uses to run labops-detect on VM 200.
@@ -4550,7 +4657,8 @@ async function refreshOnce(t) {
   if (s.exitstatus !== "OK") {
     t.state = "complete";
     t.outcome = "failed";
-    if (MEDIA_OPERATIONS.includes(t.operation)) t.error = mediaTaskError(s.exitstatus);
+    if (t.operation === "media-delete") t.error = `Proxmox couldn't delete the file: ${clean({ message: String(s.exitstatus || "").slice(0, 300) }) || "unknown error"}`;
+    else if (MEDIA_OPERATIONS.includes(t.operation)) t.error = mediaTaskError(s.exitstatus);
     if (t.operation === "template-version") t.error = `${t.templateVersion?.phase === "converting" ? `Proxmox copied the VM to ${t.templateVersion.templateVmid} but couldn't make it a template` : "Proxmox couldn't copy the VM"}: ${clean({ message: String(s.exitstatus || "") })}. LabOps didn't add a version.`;
     t.updatedAt = new Date().toISOString();
     persistTasks();
@@ -5136,6 +5244,63 @@ async function startMediaDownload(b) {
   fingerprintThenDownload(t, entry?.id === "virtio-win" ? ["fedorapeople.org"] : hosts);
   return taskView(t);
 }
+/* Which machines attach a given installer or helper disk. Every QEMU machine on the allowed nodes is read,
+   not only the ones LabOps manages, because Proxmox would happily delete a disk another machine boots from. */
+const MEDIA_VOLUME = /^([A-Za-z0-9._-]+):(iso|import|vztmpl)\/([A-Za-z0-9][A-Za-z0-9._+() -]{0,180})$/;
+const DISK_SLOT = /^(ide|sata|scsi|virtio)\d+$/;
+async function mediaUsage() {
+  const usage = {}, unreadable = [];
+  const add = (volid, row) => { (usage[volid] ||= []).push(row); };
+  if (DEMO) {
+    for (const [list, template] of [[client.vms, false], [client.templates, true], [client.builds, false]])
+      for (const vm of list) for (const volid of vm.isos || []) add(volid, { vmid: vm.vmid, name: vm.name, node: vm.node, template: template || Boolean(vm.template) });
+    return { usage, unreadable };
+  }
+  const resources = (await client.request("GET", "/cluster/resources?type=vm")).filter((r) => r.type === "qemu" && NODES.has(r.node));
+  await Promise.all(resources.map(async (r) => {
+    const config = await client.request("GET", `/nodes/${encodeURIComponent(r.node)}/qemu/${r.vmid}/config`).catch(() => null);
+    if (!recordMap(config)) return unreadable.push(r.vmid);
+    for (const [key, value] of Object.entries(config))
+      if (DISK_SLOT.test(key) && typeof value === "string") add(value.split(",")[0], { vmid: r.vmid, name: r.name || `VM ${r.vmid}`, node: r.node, template: Boolean(r.template) });
+  }));
+  return { usage, unreadable };
+}
+async function deleteMedia(b, username) {
+  mutation();
+  if (!b || typeof b !== "object" || Object.keys(b).some((key) => !["node", "volid", "confirmation"].includes(key)))
+    throw err(400, "Deleting media takes node, volid and confirmation");
+  const n = node(b.node), match = typeof b.volid === "string" ? MEDIA_VOLUME.exec(b.volid) : null;
+  if (!match || match[2] === "vztmpl") throw err(400, "Choose an installer ISO or a disk image from storage");
+  const [, storageName, content, file] = match;
+  store(storageName);
+  confirm(b.confirmation, `DELETE MEDIA ${b.volid}`);
+  const { images } = await storage();
+  if (!images.some((image) => image.node === n && image.volid === b.volid && !image.unavailable)) throw err(404, "That file isn't on this storage any more. Refresh the Library.");
+  if ([...tasks.values()].some((t) => ["submitting", "running"].includes(t.state) && JSON.stringify(taskRecord(t)).includes(b.volid)))
+    throw err(409, `${file} is being used by a task that's still running. Wait for it to finish.`);
+  const { usage, unreadable } = await mediaUsage();
+  if (unreadable.length) throw err(409, `LabOps couldn't read machine ${unreadable[0]}'s configuration, so it can't tell whether ${file} is in use. Nothing was deleted.`);
+  const users = usage[b.volid] || [];
+  if (users.length) throw err(409, `${file} is in use by ${users.map((u) => u.name).join(", ")}. Detach it there first. Nothing was deleted.`);
+  audit("media.delete.requested", { node: n, volid: b.volid, username });
+  const detail = { entryId: null, name: file, filename: file, storage: storageName, content };
+  if (DEMO) return demoTask({ node: n, operation: "media-delete", media: detail }, () => { client.images = client.images.filter((image) => !(image.node === n && image.volid === b.volid)); });
+  const t = beginSubmission({ node: n, operation: "media-delete", media: detail });
+  try {
+    const upid = await client.request("DELETE", `/nodes/${encodeURIComponent(n)}/storage/${encodeURIComponent(storageName)}/content/${encodeURIComponent(b.volid)}`);
+    return acceptSubmission(t, upid);
+  } catch (error) {
+    if (error.upstreamStatus >= 400 && error.upstreamStatus < 500) {
+      tasks.delete(t.id); persistTasks();
+      if (error.upstreamStatus === 403) throw media.mediaError("LabOps's Proxmox token isn't allowed to delete files from this storage. It needs Datastore.AllocateTemplate. Open Settings → Management and choose Repair LabOps token permissions.", 403);
+      throw media.mediaError(`Proxmox refused to delete it: ${clean(error).replace(/^Proxmox request failed \(\d+\): /, "")}`, 400);
+    }
+    t.state = "manual-reconciliation"; t.outcome = "ambiguous"; t.updatedAt = new Date().toISOString();
+    t.recoveryNote = "LabOps lost contact with Proxmox while deleting the file. Check the storage before trying again.";
+    persistTasks();
+    throw error;
+  }
+}
 /* What the Library's media actions can do with the current token. Cached briefly because the Library
    page is refreshed often; a repair clears it. */
 let mediaPermissionCache = null;
@@ -5419,7 +5584,7 @@ async function createImageVm(b) {
   if (DEMO)
     return demoTask(
       { node: targetNode, operation: "image-vm-create", vmid: id },
-      () => client.builds.push({ vmid: id, node: targetNode, name: vmName, status: "stopped", maxcpu: cores, maxmem: memory * 1048576, template: 0 }),
+      () => client.builds.push({ vmid: id, node: targetNode, name: vmName, status: "stopped", maxcpu: cores, maxmem: memory * 1048576, template: 0, isos: [iso, driverIso].filter(Boolean) }),
     );
   const fields = {
     vmid: id, name: vmName, ostype: osType, cores, memory,
@@ -6838,6 +7003,13 @@ async function handleRequest(req, res) {
       const kind = softwareMatch[1] === "vms" ? "vm" : "image";
       return send(res, softwareMatch[3] ? 200 : 202, { task: await chromeRequest(req, kind, softwareMatch[2], await body(req), Boolean(softwareMatch[3])) });
     }
+    const itemMatch = path.match(/^\/settings\/installer-items(?:\/([0-9a-f-]{36}))?$/);
+    if (itemMatch) {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      if (!itemMatch[1] && req.method === "POST") return send(res, 201, addInstallerItem(await body(req), auth, clientAddress(req)));
+      if (itemMatch[1] && req.method === "PUT") return send(res, 200, updateInstallerItem(itemMatch[1], await body(req), auth, clientAddress(req)));
+      if (itemMatch[1] && req.method === "DELETE") return send(res, 200, removeInstallerItem(itemMatch[1], auth));
+    }
     const installerMatch = path.match(/^\/settings\/installers(?:\/(agent|endpoint|browser))?$/);
     if (installerMatch) {
       if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
@@ -6948,6 +7120,14 @@ async function handleRequest(req, res) {
       return send(res, 200, await storage());
     if (path === "/media/catalog" && req.method === "GET")
       return send(res, 200, await mediaCatalog());
+    if (path === "/media/usage" && req.method === "GET") {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      return send(res, 200, await mediaUsage());
+    }
+    if (path === "/media/delete" && req.method === "POST") {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      return send(res, 202, { task: await deleteMedia(await body(req), auth.username) });
+    }
     if (path === "/media/downloads" && req.method === "POST") {
       if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
       return send(res, 202, { task: await startMediaDownload(await body(req)) });
