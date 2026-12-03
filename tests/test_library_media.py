@@ -181,6 +181,89 @@ class MediaContractTests(unittest.TestCase):
         self.assertEqual(library['mediaPermissions']['missing'], ['Datastore.AllocateTemplate', 'Sys.AccessNetwork'])
 
 
+class DiskImageImportTests(unittest.TestCase):
+    """A disk image or OVA in import storage becomes an image build through import-from."""
+
+    def setUp(self):
+        self.fake = FakeProxmox()
+        self.state = self.fake.server.state
+        self.state['iso_library_content'] = 'iso,import'
+        self.state['extra_volumes'] = [
+            {'volid': 'iso-library:import/router.qcow2', 'content': 'import', 'size': 4096},
+            {'volid': 'iso-library:import/appliance.ova', 'content': 'import', 'size': 8192},
+        ]
+
+    def start(self, version):
+        self.state['access']['version'] = version
+        self.api = RealApiProcess(self.fake)
+        self.api.create_browser_admin()
+
+    def tearDown(self):
+        if hasattr(self, 'api'):
+            self.api.close()
+        self.fake.close()
+
+    def build(self, volume, vmid=9002, **extra):
+        file = volume.split('/')[-1]
+        body = {'vmid': vmid, 'name': 'router-build', 'node': 'lab-a', 'volume': volume, 'storage': 'fast-lvm', 'bridge': 'vmbr0',
+                'cores': 2, 'memory': 2048, 'preset': 'linux-standard', **extra, 'confirmation': f'IMPORT {file} AS {vmid}'}
+        return self.api.browser_request('/image-builds/from-disk', 'POST', body)
+
+    def test_versions_gate_what_can_be_imported(self):
+        self.start('8.3.2')
+        status, result = self.build('iso-library:import/router.qcow2')
+        self.assertEqual(status, 409)
+        self.assertIn('8.4', result['error'])
+        self.state['ova_metadata'] = {'type': 'vm', 'create-args': {'ostype': 'l26'}, 'disks': {'scsi0': 'iso-library:import/appliance.ova/disk1.vmdk'}}
+        status, result = self.build('iso-library:import/appliance.ova')
+        self.assertEqual(status, 202, result)
+
+    def test_a_qcow2_becomes_a_build_vm_with_import_from(self):
+        self.start('8.4.1')
+        status, result = self.build('iso-library:import/router.qcow2', cloudInit=True)
+        self.assertEqual(status, 202, result)
+        fields = {key: value[0] for key, value in self.state['image_create_fields'].items()}
+        self.assertEqual(fields['scsi0'], 'fast-lvm:0,import-from=iso-library:import/router.qcow2')
+        self.assertEqual((fields['boot'], fields['ide2'], fields['net0'], fields['ostype']), ('order=scsi0', 'fast-lvm:cloudinit', 'virtio,bridge=vmbr0', 'l26'))
+        task = self.api.wait_task(result['task']['id'])
+        self.assertEqual((task['operation'], task['outcome'], task['vmid']), ('disk-image-import', 'ok', 9002))
+        status, builds = self.api.browser_request('/image-builds')
+        self.assertIn(9002, [build['vmid'] for build in builds['builds']])
+        # Windows disks boot from SATA, with UEFI and a TPM.
+        status, result = self.build('iso-library:import/router.qcow2', vmid=9010, preset='windows-uefi')
+        self.assertEqual(status, 202, result)
+        fields = {key: value[0] for key, value in self.state['image_create_fields'].items()}
+        self.assertEqual(fields['sata0'], 'fast-lvm:0,import-from=iso-library:import/router.qcow2')
+        self.assertNotIn('scsi0', fields)
+        self.assertEqual((fields['bios'], fields['boot']), ('ovmf', 'order=sata0'))
+        self.assertTrue(fields['efidisk0'].startswith('fast-lvm:1') and fields['tpmstate0'].startswith('fast-lvm:1'))
+        for volume, message in (('iso-library:iso/test-installer.iso', 'disk image'), ('fast-lvm:import/router.qcow2', "isn't on allowlisted storage"),
+                                ('iso-library:import/missing.qcow2', "isn't on allowlisted storage"), ('other:import/router.qcow2', 'allowlist')):
+            status, result = self.build(volume, vmid=9011)
+            self.assertIn(status, (400, 404), (volume, result))
+            self.assertIn(message, result['error'])
+
+    def test_an_ova_keeps_its_settings_but_only_imports_its_own_disks(self):
+        self.start('9.0.3')
+        self.state['ova_metadata'] = {'type': 'vm', 'create-args': {'ostype': 'win10', 'bios': 'ovmf', 'name': 'ignored', 'cores': 64, 'args': '-evil'},
+            'disks': {'scsi0': 'iso-library:import/appliance.ova/disk1.vmdk', 'sata1': 'iso-library:import/appliance.ova/disk2.vmdk'},
+            'net': {'net0': {'model': 'e1000'}}, 'warnings': [{'type': 'ovf-unsupported-hardware', 'key': 'sound'}]}
+        status, result = self.build('iso-library:import/appliance.ova')
+        self.assertEqual(status, 202, result)
+        self.assertEqual(self.state['metadata_queries'][-1], 'volume=iso-library%3Aimport%2Fappliance.ova')
+        fields = {key: value[0] for key, value in self.state['image_create_fields'].items()}
+        self.assertEqual(fields['scsi0'], 'fast-lvm:0,import-from=iso-library:import/appliance.ova/disk1.vmdk')
+        self.assertEqual(fields['sata1'], 'fast-lvm:0,import-from=iso-library:import/appliance.ova/disk2.vmdk')
+        self.assertEqual((fields['ostype'], fields['bios'], fields['cores'], fields['boot'], fields['net0']), ('win10', 'ovmf', '2', 'order=scsi0', 'virtio,bridge=vmbr0'))
+        self.assertNotIn('args', fields)
+        self.assertTrue(fields['efidisk0'].startswith('fast-lvm:1'))
+        self.assertIn('ovf-unsupported-hardware', ' '.join(result['task']['progress']['lines']))
+        self.state['ova_metadata']['disks']['scsi2'] = 'fast-lvm:vm-100-disk-0'
+        status, result = self.build('iso-library:import/appliance.ova', vmid=9012)
+        self.assertEqual(status, 409)
+        self.assertIn('outside the appliance', result['error'])
+
+
 class MediaBrowserTests(unittest.TestCase):
     """The preview (demo) server: the Library's Installer media tab is never a dead end."""
 
@@ -279,6 +362,11 @@ class MediaBrowserTests(unittest.TestCase):
             page.locator('#mediaSubmit').click()
             page.wait_for_function("document.querySelector('#imageList')?.textContent.includes('lab-router.qcow2')", timeout=8000)
             self.assertIn('Disk images for import', page.locator('#imageList').inner_text())
+            page.locator('[data-disk-build="iso-library:import/lab-router.qcow2"]').click()
+            page.locator('#diskName').fill('lab-router')
+            page.screenshot(path=str(folder / 'library-disk-image-build.png'))
+            page.locator('#diskBuildSubmit').click()
+            page.wait_for_function("document.querySelector('#imageBuildList')?.textContent.includes('lab-router')", timeout=8000)
             page.locator('.nav-link[data-view="activity"]').click()
             page.wait_for_function("document.body.innerText.includes('Add Windows Server 2022 to iso-library') && document.body.innerText.includes('Add lab-router.qcow2 to iso-library')")
             page.screenshot(path=str(folder / 'activity-media-download.png'))

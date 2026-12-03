@@ -708,7 +708,7 @@ const BUSY = {
   "image-local-user": "Creating a local user", "template-finalize": "Making the template", "image-vm-create": "Creating the build VM",
   "vm-account-create": "Creating a local user", "vm-account-disable": "Disabling a local user", "vm-account-reset": "Resetting a local password",
   "software-chrome": "Installing Google Chrome", "sophos-control": "Updating endpoint protection",
-  "media-download": "Downloading media",
+  "media-download": "Downloading media", "disk-image-import": "Importing the disk image",
 };
 function opTitle(t) {
   const name = nameOf(t.vmid);
@@ -734,6 +734,7 @@ function opTitle(t) {
     case "template-finalize": return `Make a template from ${name}`;
     case "image-vm-create": return `Create build VM ${name}`;
     case "media-download": return `Add ${t.media?.name || "media"} to ${t.media?.storage || "storage"}`;
+    case "disk-image-import": return `Import ${t.media?.filename || "a disk image"} as build VM ${t.vmid}`;
     default: return `${t.operation} on ${name}`;
   }
 }
@@ -1600,12 +1601,13 @@ function renderMedia() {
     }
     const { group, file, title, variant } = describeMedia(image);
     const location = [image.storage, image.node].filter(Boolean).map(esc).join(" · ");
-    const build = group === "os" || group === "other";
+    const build = group === "os" || group === "other", disk = group === "disks";
     groups[group].push(`<article class="library-row media-row">
       <div class="library-copy"><strong>${esc(title)}${variant ? ` <span class="media-variant">${esc(variant)}</span>` : ""}</strong>
         ${file === title ? "" : `<small class="media-filename">${esc(file).replaceAll("_", "_<wbr>")}</small>`}</div>
       <div class="media-location"><span>${bytes(image.size)}</span><small>${location}</small></div>
       ${build ? `<div class="library-actions"><button class="btn small" data-new-build-iso="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Build an image</button></div>` : ""}
+      ${disk ? `<div class="library-actions"><button class="btn small" data-disk-build="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Make a build VM</button></div>` : ""}
       </article>`);
   }
   const titles = { os: "Operating system installers", support: "Drivers and setup files", other: "Other ISO files", disks: "Disk images for import", containers: "Container templates" };
@@ -4785,9 +4787,49 @@ SHEETS.mediaUrl.bind = () => {
     submitMedia({ url: $("#mediaUrl").value.trim(), filename, content: $("#mediaContent").value, checksum, algorithm, ...(compression ? { compression } : {}) }, filename, {}, $("#mediaSubmit"));
   };
 };
+SHEETS.diskBuild = (sheet) => {
+  const image = (state.storage.images || []).find((i) => i.volid === sheet.volume && i.content === "import");
+  if (!image) return null;
+  const file = String(image.volid).split("/").pop(), ova = /\.ova$/i.test(file);
+  const stores = (state.storage.storages || []).filter((s) => s.node === image.node && String(s.content).includes("images"));
+  return sheetHead(hex("build"), "Make a build VM from a disk image", "New template, step 1 of 4") +
+    `<p class="lede">Proxmox copies <code>${esc(file)}</code> into a new VM’s disk; the file itself stays in storage. Check the build, then make it a template from Image builds.</p>
+    <form id="diskBuildForm" class="form sheet-section">${readOnlyHint()}
+      <div class="field-grid two"><label>Name<input id="diskName" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,62}" value="${esc(file.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63))}" required data-autofocus></label><label>VM ID<input id="diskVmid" type="number" min="100" value="${suggestBuildVmid()}" required></label></div>
+      <label>Hardware<select id="diskPreset"><option value="linux-standard">Linux (VirtIO SCSI disk)</option><option value="windows-uefi">Windows (UEFI, TPM 2.0, SATA disk)</option></select><span class="field-help">${ova ? "The appliance’s own OS type, firmware and disks are kept where Proxmox can read them." : "Windows disks boot from SATA so they work before VirtIO drivers are installed."}</span></label>
+      ${ova ? "" : '<label class="check-line"><input type="checkbox" id="diskCloudInit"> Add a cloud-init drive (for cloud images; set the user and key in Proxmox)</label>'}
+      <details class="more"><summary>Hardware and placement</summary><div class="field-grid two"><label>Disk storage<select id="diskStorage">${stores.map((s) => `<option>${esc(s.storage)}</option>`).join("")}</select></label><label>Network bridge<select id="diskBridge">${state.config.allowedBridges.map((b) => `<option>${esc(b)}</option>`).join("")}</select></label><label>CPU cores<input id="diskCores" type="number" min="1" max="64" value="2" required></label><label>Memory (MiB)<input id="diskMemory" type="number" min="512" max="262144" value="4096" required></label></div></details>
+      <p id="diskBuildError" class="form-error" role="alert"></p>
+      <div class="actions"><button id="diskBuildSubmit" class="btn btn-primary" ${gate()}>Import and create the build VM</button><button type="button" class="btn btn-quiet" data-close-sheet>Cancel</button></div>
+    </form>`;
+};
+SHEETS.diskBuild.bind = (sheet) => {
+  const image = (state.storage.images || []).find((i) => i.volid === sheet.volume), file = String(sheet.volume).split("/").pop();
+  $("#diskBuildForm").onsubmit = async (event) => {
+    event.preventDefault();
+    const vmid = Number($("#diskVmid").value), name = $("#diskName").value.trim(), button = $("#diskBuildSubmit");
+    $("#diskBuildError").textContent = "";
+    button.disabled = true;
+    try {
+      await api("/image-builds/from-disk", { method: "POST", body: JSON.stringify({
+        vmid, name, node: image.node, volume: sheet.volume, storage: $("#diskStorage").value, bridge: $("#diskBridge").value,
+        cores: Number($("#diskCores").value), memory: Number($("#diskMemory").value), preset: $("#diskPreset").value,
+        ...($("#diskCloudInit")?.checked ? { cloudInit: true } : {}), confirmation: `IMPORT ${file} AS ${vmid}`,
+      }) });
+      closeSheet();
+      go("library/builds");
+      notice(`Importing ${file} as build VM ${name}. Make it a template from Image builds when it’s ready.`);
+      await loadAll();
+    } catch (error) {
+      $("#diskBuildError").textContent = error.message;
+      button.disabled = false;
+    }
+  };
+};
 SHEETS.add = () => sheetHead("", "Add template", "") +
   `<div class="sheet-section list"><button id="addLibraryTemplateBtn" class="choice" data-register="" ${state.templates.length ? "" : "disabled"}><strong>Add an existing Proxmox template</strong><small>${state.templates.length ? "Save a version and default sizing." : "No templates are visible in Proxmox yet."}</small></button><button class="choice" data-new-build ${gate()}><strong>Build an image from installer media</strong><small>LabOps creates a VM with an ISO attached. You install the OS, then turn it into a template.</small></button></div>
-  <p class="footnote">Add ISO and disk files in Proxmox storage.</p>`;
+  <button class="choice" data-goto-media ${gate()}><strong>Make a template from a disk image</strong><small>Import a qcow2, raw, vmdk or OVA appliance from Installer media, then turn the build into a template.</small></button>
+  <p class="footnote">Add installer ISOs and disk images under Library → Installer media.</p>`;
 
 SHEETS.register = (sheet) => {
   if (!state.templates.length) return null;
@@ -5703,9 +5745,11 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-pick-source"))) { const [kind, id] = el.dataset.pickSource.split(":"); return openSheet({ type: "deploy", kind, id: kind === "template" ? Number(id) : id }); }
   if ((el = hit("data-deploy-change")) || (el = hit("data-deploy-open"))) return openSheet({ type: "deploy" });
   if ((el = hit("data-register"))) return openSheet({ type: "register", vmid: Number(el.dataset.register) || null });
+  if ((el = hit("data-disk-build"))) return openSheet({ type: "diskBuild", volume: el.dataset.diskBuild, node: el.dataset.mediaNode });
   if ((el = hit("data-media-entry"))) return openSheet({ type: "mediaReview", entry: el.dataset.mediaEntry });
   if ((el = hit("data-media-url"))) return openSheet({ type: "mediaUrl" });
   if ((el = hit("data-add-media"))) return openAddMedia();
+  if (hit("data-goto-media")) { closeSheet(); return go("library/media"); }
   if ((el = hit("data-new-build-iso"))) return openSheet({ type: "newBuild", iso: el.dataset.newBuildIso, node: el.dataset.mediaNode });
   if ((el = hit("data-new-build"))) return openSheet({ type: "newBuild" });
   if ((el = hit("data-open-instance"))) return go(instancePath({id:Number(el.dataset.openInstance)}));

@@ -293,6 +293,9 @@ class FakeProxmoxHandler(BaseHTTPRequestHandler):
                 {'volid': 'iso-library:backup/ignored.vma.zst', 'content': 'backup', 'size': 4096},
                 *state.get('extra_volumes', []),
             ])
+        if path == '/nodes/lab-a/storage/iso-library/import-metadata':
+            state.setdefault('metadata_queries', []).append(parsed.query)
+            return self._send(200, state.get('ova_metadata'))
         if path == '/nodes/lab-a/storage/iso-library/download-url' and self.command == 'POST':
             if state.get('download_refusal'):
                 return self._send(*state['download_refusal'])

@@ -5273,6 +5273,101 @@ async function createImageVm(b) {
   const upid = await client.request("POST", `/nodes/${encodeURIComponent(targetNode)}/qemu`, fields);
   return register({ upid, node: targetNode, operation: "image-vm-create", vmid: id });
 }
+/* ---------- Disk image to template ----------
+   A qcow2, raw or vmdk disk image (or an OVA appliance) already in storage with "import" content
+   becomes an image build: Proxmox copies the disk into the chosen VM storage with import-from, so
+   the source file stays where it is. The build then follows the same path as any other image build
+   (start it, check it, Make it a template). Proxmox 8.3 imports OVAs; 8.4 also imports plain disk
+   images from import storage, which is what the version check below follows. */
+const DISK_IMAGE_PRESETS = ["linux-standard", "windows-uefi"];
+function importVolume(volume) {
+  const m = typeof volume === "string" ? /^([A-Za-z0-9][A-Za-z0-9_.-]{0,63}):import\/([A-Za-z0-9][A-Za-z0-9._-]{0,159}\.(ova|qcow2|raw|vmdk))$/.exec(volume) : null;
+  if (!m) throw err(400, "Choose a disk image (qcow2, raw, vmdk or OVA) from storage with import content");
+  store(m[1]);
+  return { volume, storage: m[1], file: m[2], format: m[3] };
+}
+// The parts of an OVA's own settings LabOps carries over. Everything else comes from LabOps's form.
+const OVA_ARGS = { ostype: /^(l24|l26|other|solaris|w2k|w2k3|w2k8|win7|win8|win10|win11|wvista|wxp)$/, bios: /^(seabios|ovmf)$/,
+  scsihw: /^(lsi|lsi53c810|megasas|pvscsi|virtio-scsi-pci|virtio-scsi-single)$/, sockets: /^[1-4]$/ };
+async function ovaPlan(nodeName, source, targetStore) {
+  const meta = await client.request("GET", `/nodes/${encodeURIComponent(nodeName)}/storage/${encodeURIComponent(source.storage)}/import-metadata?volume=${encodeURIComponent(source.volume)}`);
+  if (!meta || typeof meta !== "object" || meta.type !== "vm" || !meta.disks || typeof meta.disks !== "object")
+    throw media.mediaError("Proxmox couldn't read that OVA's settings, so nothing was created", 409);
+  const args = meta["create-args"] && typeof meta["create-args"] === "object" ? meta["create-args"] : {};
+  const carried = Object.fromEntries(Object.entries(OVA_ARGS).filter(([key, pattern]) => args[key] !== undefined && pattern.test(String(args[key]))).map(([key]) => [key, String(args[key])]));
+  const prefix = `${source.storage}:import/${source.file}/`;
+  const disks = Object.entries(meta.disks).filter(([key]) => /^(scsi|sata|ide|virtio)\d{1,2}$/.test(key));
+  if (!disks.length || disks.length > 8) throw media.mediaError("That OVA has no disks LabOps can import (or more than 8)", 409);
+  const fields = {};
+  for (const [key, volume] of disks) {
+    if (typeof volume !== "string" || !volume.startsWith(prefix) || /[,=\s]/.test(volume.slice(prefix.length)))
+      throw media.mediaError("That OVA lists a disk outside the appliance file, so nothing was created", 409);
+    fields[key] = `${targetStore}:0,import-from=${volume}`;
+  }
+  const warnings = (Array.isArray(meta.warnings) ? meta.warnings : []).slice(0, 10).map((row) => clean({ message: `${row?.type || "warning"}${row?.key ? ` (${row.key})` : ""}` }));
+  return { carried, fields, boot: disks[0][0], warnings };
+}
+async function createDiskImageVm(b) {
+  mutation();
+  const keys = ["vmid", "name", "node", "volume", "storage", "bridge", "cores", "memory", "preset", "cloudInit", "confirmation"];
+  if (!b || typeof b !== "object" || Object.keys(b).some((key) => !keys.includes(key))) throw err(400, `A disk image build accepts ${keys.join(", ")}`);
+  const id = vmid(b.vmid, true), vmName = safeName(b.name, "Image VM name"), targetNode = node(b.node), targetStore = store(b.storage),
+    targetBridge = bridge(b.bridge), source = importVolume(b.volume),
+    cores = bounded(b.cores, "Cores", 1, 64), memory = bounded(b.memory, "Memory", 512, 262144),
+    preset = DISK_IMAGE_PRESETS.includes(b.preset) ? b.preset : null;
+  if (!preset) throw err(400, `Preset must be one of ${DISK_IMAGE_PRESETS.join(", ")}`);
+  if (b.cloudInit !== undefined && typeof b.cloudInit !== "boolean") throw err(400, "cloudInit must be true or false");
+  if (b.cloudInit && source.format === "ova") throw err(400, "Cloud-init is for plain disk images, not OVA appliances");
+  confirm(b.confirmation, `IMPORT ${source.file} AS ${id}`);
+  const features = await pveFeatures();
+  if (source.format === "ova" ? !features.ova : !features.diskImport)
+    throw err(409, `${source.format === "ova" ? "Importing an OVA needs Proxmox 8.3" : "Importing a disk image needs Proxmox 8.4"} or later (this server reports ${features.version || "an unknown version"}).`);
+  const visible = await storage();
+  if (!visible.images.some((x) => x.node === targetNode && x.volid === source.volume && x.content === "import" && !x.unavailable))
+    throw err(404, "That disk image isn't on allowlisted storage on the selected node");
+  if (!visible.storages.some((x) => x.node === targetNode && x.storage === targetStore && x.status === "available" && /\bimages\b/.test(x.content)))
+    throw err(409, "Disk storage is unavailable or does not accept VM images on the selected node");
+  const existing = DEMO
+    ? [...client.vms, ...client.templates, ...client.builds].find((x) => x.vmid === id)
+    : (await client.request("GET", "/cluster/resources?type=vm")).find((x) => x.vmid === id);
+  if (existing) throw err(409, "Image VM ID already exists");
+  if ([...tasks.values()].some((t) => t.operation === "disk-image-import" && t.vmid === id && ["submitting", "running"].includes(t.state)))
+    throw err(409, "An import into this ID is already running");
+  audit("image.disk_import.requested", { vmid: id, node: targetNode, storage: targetStore, source: source.volume, format: source.format, preset });
+  const detail = { media: { name: source.file, filename: source.file, storage: source.storage, content: "import", phase: null, checksumSource: null } };
+  if (DEMO)
+    return demoTask({ node: targetNode, operation: "disk-image-import", vmid: id, ...detail },
+      () => client.builds.push({ vmid: id, node: targetNode, name: vmName, status: "stopped", maxcpu: cores, maxmem: memory * 1048576, template: 0 }));
+  const windows = preset === "windows-uefi";
+  let fields = {
+    vmid: id, name: vmName, cores, memory, agent: 1, onboot: 0,
+    net0: `virtio,bridge=${targetBridge}`,
+    ostype: windows ? "win11" : "l26", scsihw: "virtio-scsi-single",
+    ...(windows ? { machine: "q35", bios: "ovmf", efidisk0: `${targetStore}:1,efitype=4m,pre-enrolled-keys=1`, tpmstate0: `${targetStore}:1,version=v2.0` } : {}),
+  };
+  let warnings = [];
+  if (source.format === "ova") {
+    const plan = await ovaPlan(targetNode, source, targetStore);
+    warnings = plan.warnings;
+    fields = { ...fields, ...plan.carried, ...plan.fields, boot: `order=${plan.boot}` };
+    if (fields.bios === "ovmf" && !fields.efidisk0) fields.efidisk0 = `${targetStore}:1,efitype=4m`;
+  } else {
+    // Windows disks usually lack VirtIO storage drivers, so they boot from SATA until those are added.
+    const bus = windows ? "sata0" : "scsi0";
+    fields[bus] = `${targetStore}:0,import-from=${source.volume}`;
+    fields.boot = `order=${bus}`;
+    if (b.cloudInit) fields.ide2 = `${targetStore}:cloudinit`;
+  }
+  const upid = await client.request("POST", `/nodes/${encodeURIComponent(targetNode)}/qemu`, fields);
+  const view = register({ upid, node: targetNode, operation: "disk-image-import", vmid: id, ...detail });
+  if (warnings.length) {
+    const t = tasks.get(view.id);
+    t.progress = { source: "proxmox-task-log", status: "unknown", lines: [`Proxmox noted while reading the OVA: ${warnings.join(", ")}`] };
+    persistTasks();
+    return taskView(t);
+  }
+  return view;
+}
 function localImageUserName(platform, username, domain) {
   const format = platform === "Linux" ? /^[a-z][a-z0-9_-]{0,31}$/ : /^[A-Za-z][A-Za-z0-9_-]{0,19}$/;
   return ["Linux", "Windows"].includes(platform) && (!domain || domain === ".") && format.test(username) &&
@@ -6635,6 +6730,10 @@ async function handleRequest(req, res) {
       return send(res, 200, await imageBuilds());
     if (path === "/image-builds" && req.method === "POST")
       return send(res, 202, { task: await createImageVm(await body(req)) });
+    if (path === "/image-builds/from-disk" && req.method === "POST") {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      return send(res, 202, { task: await createDiskImageVm(await body(req)) });
+    }
     const imageUserMatch = path.match(/^\/image-builds\/(\d+)\/local-user$/);
     if (imageUserMatch && req.method === "POST") {
       ownerSession(req);
