@@ -581,7 +581,7 @@ LabOps follows [semantic versioning](https://semver.org). The running version is
 Software updates**, and returned by `GET /api/version`:
 
 ```json
-{ "name": "LabOps", "version": "0.8.1", "packVersion": "0.6.1",
+{ "name": "LabOps", "version": "0.8.2", "packVersion": "0.6.1",
   "channel": "stable", "image": "ghcr.io/jclark2496/labops", "repo": "jclark2496/labops-public" }
 ```
 
@@ -589,14 +589,14 @@ Software updates**, and returned by `GET /api/version`:
 
 Pushing a `v*.*.*` tag triggers `.github/workflows/release.yml`, which builds a multi-arch image
 (`linux/amd64,linux/arm64`), pushes it to `ghcr.io/jclark2496/labops:<version>` (and `:latest` for a
-non-prerelease), and creates a GitHub Release with generated notes and the Detect pack bundle. Pushing
+non-prerelease), and creates a GitHub Release whose notes are that version's section of [CHANGELOG.md](CHANGELOG.md), plus the Detect pack bundle. Pushing
 to `main` publishes a `:beta` image for the beta channel. The workflow uses only the built-in
 `GITHUB_TOKEN`.
 
-Cut a release by bumping `VERSION`, committing, then:
+Cut a release by bumping `VERSION`, adding its `## <version>` section to `CHANGELOG.md` (the release fails without one), committing, then:
 
 ```bash
-git tag v0.8.1 && git push origin v0.8.1   # tag must match the VERSION file
+git tag v0.8.2 && git push origin v0.8.2   # tag must match the VERSION file
 ```
 
 ### Run a Fusion validation from the terminal
