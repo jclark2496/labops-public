@@ -23,7 +23,7 @@ Each instance row names the source it came from. Each library entry lists the in
 
 - *Templates*: library entries, plus Proxmox templates not yet added to the library.
 - *Image builds*: installer VMs being turned into templates, each shown as four steps with the next action.
-- *Installer media*: ISOs already on allowlisted storage. Read-only.
+- *Installer media*: ISOs and disk images on allowlisted storage. **Add media** downloads one from the built-in catalog or an https address with its SHA-256.
 - *Apps*: the two registered lab resources and their start/stop controls.
 
 **Activity** is every change you confirmed, in plain language, grouped into needs you, in progress and finished. A task that needs a manual check says what to verify and warns against repeating the operation.
