@@ -3,6 +3,11 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 0.9.4
+
+### Manage tab fixes
+- **Read accounts returns the account list.** The account job itself succeeded, but the API rejected the runner's progress lines that come before its result and reported result-invalid. Those progress lines are now accepted for account reads.
+
 ## 0.9.3
 
 ### Manage tab fixes
