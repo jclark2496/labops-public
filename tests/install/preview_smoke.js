@@ -39,6 +39,19 @@ function check(ok, what, detail) { if (!ok) { console.error("FAIL", what, JSON.s
     await new Promise((r) => setTimeout(r, 500));
   }
   check(job && job.status === "completed" && job.accepted > 0, "Populate Fusion completes locally (nothing leaves the machine)", job);
+  // The Library's Installer media works in preview: the built-in catalog, and a download that lands on storage.
+  const media = await call("/media/catalog");
+  check(media.status === 200 && media.data.entries.length === 12 && media.data.permissions.state === "granted",
+    "the Library media catalog lists the built-in images", media.status);
+  const download = await call("/media/downloads", { method: "POST", csrf, body: { source: { catalog: "ubuntu-2604-server" },
+    node: "lab-a", storage: "iso-library", confirmation: "ADD MEDIA ubuntu-2604-server TO iso-library" } });
+  check(download.status === 202 && download.data.task.operation === "media-download", "Add media starts a download task", download);
+  let stored = null;
+  for (let i = 0; i < 20 && !stored; i++) {
+    await new Promise((r) => setTimeout(r, 200));
+    stored = ((await call("/storage")).data.images || []).find((image) => image.volid === "iso-library:iso/ubuntu-2604-server.iso");
+  }
+  check(stored, "the downloaded media shows on storage", stored);
   const machines = await call("/inventory");
   check(machines.status === 200, "inventory answers", machines.status);
   console.log("preview smoke passed");

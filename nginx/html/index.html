@@ -135,8 +135,10 @@
             </section>
           </div>
           <div class="lib-pane hidden" id="mediaPanel" role="tabpanel" aria-labelledby="mediaTab" data-lib-pane="media">
+            <header class="library-heading"><h2>Installer media and disk images</h2><button id="addMediaBtn" class="btn small" type="button" data-add-media>Add media</button></header>
+            <div id="mediaHint"></div>
             <div id="imageList"></div>
-            <p class="footnote">To add media, upload the file under ISO Images in Proxmox storage, then refresh LabOps.</p>
+            <p class="footnote">Add media downloads from the built-in catalog or an https address straight into Proxmox storage. You can still upload files under ISO Images in Proxmox and refresh LabOps.</p>
           </div>
           <div class="lib-pane hidden" id="signinsPanel" role="tabpanel" aria-labelledby="signinsTab" data-lib-pane="signins">
             <header class="library-heading"><h2>Saved guest sign-ins</h2><button id="newGuestProfile" type="button" class="btn small">Add guest sign-in</button></header>
