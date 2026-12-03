@@ -28,6 +28,7 @@ function initAppearance() {
 initAppearance();
 
 const VIEWS = ["lab", "library", "simulations", "activity", "system"];
+const LIBRARY_ALIASES = { media: "os", builds: "templates", guests: "signins", installers: "software" };
 const state = {
   csrf: "",
   username: "",
@@ -1244,9 +1245,22 @@ function renderLabHistory() {
   const recent = state.tasks.slice(0, 3);
   $("#labHistory").innerHTML = recent.length ? `<div class="sub-head"><h2>Recent activity</h2><button class="text-link" data-view="activity">View activity</button></div><div class="history-list">${recent.map((t) => `<div class="history-item">${ICON.activity}<strong>${esc(opTitle(t))}</strong><span>${esc(taskResult(t).friendly)}</span><time>${esc(ago(t.createdAt))}</time></div>`).join("")}</div>` : "";
 }
+// Attack tools (for example Caldera or Atomic Red Team) are services the server runs for the lab.
+// They live on the Lab page; the old Library "Lab services" address redirects here.
 function renderLabApps() {
-  const apps = (state.labResources?.resources || []).filter((r) => r.registered);
-  $("#labApps").innerHTML = apps.length ? `<div class="sub-head"><h2>Lab services</h2><p>Services registered with this lab’s resource provider</p></div><div class="list">${apps.map(appItem).join("")}</div>` : "";
+  const apps = state.labResources?.resources || [];
+  $("#labApps").hidden = !apps.length;
+  const serviceRows = apps.map((resource) => {
+    const running = resource.state === "running", stopped = resource.state === "stopped";
+    const detail = resource.error || (resource.registered && !state.labResources.actionsEnabled ? "Starting and stopping services is turned off on this server." : "");
+    return `<article class="library-row" id="target-card-${esc(resource.id)}">${libTile(resource.name, "tool")}
+      <div class="library-copy"><strong>${esc(resource.name)}</strong><small>${esc(resource.description)}</small>
+        ${resource.tags.length ? `<small>${resource.tags.map(esc).join(" · ")}</small>` : ""}
+        ${detail ? `<small>${esc(detail)}</small>` : ""}</div>
+      <div class="library-service-controls"><span class="library-state"><span class="dot ${running ? "running" : stopped ? "stopped" : ""}"></span><span class="target-state">${esc(resource.state)}</span></span>
+      ${resource.registered ? `<div class="library-actions">${appButtons(resource)}</div>` : ""}</div></article>`;
+  }).join("");
+  updateMarkup($("#labResourceTargets"), serviceRows);
 }
 function appItem(resource) {
   const running = resource.state === "running", stopped = resource.state === "stopped";
@@ -1256,17 +1270,34 @@ function appButtons(resource) {
   const running = resource.state === "running", stopped = resource.state === "stopped";
   return `<button class="btn small" data-resource-action="start" data-resource-id="${esc(resource.id)}" ${resource.actionsAvailable && stopped ? "" : "disabled"}>Start</button><button class="btn small" data-resource-action="stop" data-resource-id="${esc(resource.id)}" ${resource.actionsAvailable && running ? "" : "disabled"}>Stop</button>${resource.registered && resource.openUrl && running ? `<a class="btn small btn-primary" href="${esc(resource.openUrl)}" target="_blank" rel="noopener noreferrer">Open</a>` : ""}`;
 }
+/* ---------- Library: shared bits ---------- */
+// A small tile with the first letter of what a row is, tinted by family, so lists scan quickly.
+function libTile(name, family = "") {
+  const text = String(name || "?").trim();
+  const kind = family || (/windows|virtio/i.test(text) ? "win" : /ubuntu|debian|kali|linux|rocky|alma|fedora|centos/i.test(text) ? "lin" : "");
+  return `<span class="lib-tile ${kind}" aria-hidden="true">${esc((text.match(/[A-Za-z0-9]/) || ["?"])[0].toUpperCase())}</span>`;
+}
+const libPill = (tone, text) => `<span class="pill ${tone}">${esc(text)}</span>`;
+// The Library's first-run guide: what a template is and the three steps to the first one.
+function libraryGuide() {
+  const media = (state.storage?.images || []).some((i) => !i.unavailable && i.content === "iso");
+  const step = (n, title, text, action, next) => `<div class="lib-step${next ? " next" : ""}"><span class="lib-step-n">${n}</span><strong>${title}</strong><small>${text}</small>${next && action ? action : ""}</div>`;
+  if (!state.adapterActive) return `<div class="lib-empty" id="libraryGuide"><div><h3>Connect Proxmox to get started</h3><p>The Library lists what’s in your Proxmox storage. Connect it, then add your first operating system.</p></div><div class="actions"><button class="btn btn-primary" data-goto="settings">Connect Proxmox</button></div></div>`;
+  return `<div class="lib-empty" id="libraryGuide"><div><h3>Let’s get your first machine ready</h3><p>A template is a machine you set up once and copy as often as you like. It takes three steps, and you can leave and come back at any time.</p></div>
+    <div class="lib-steps">${step(1, "Get an operating system", "Pick Windows or Linux from the catalog. LabOps downloads it for you and checks it.", `<button class="btn btn-primary small" type="button" data-add-media ${gate()}>Add operating system</button>`, !media)}
+      ${step(2, "Make it a template", "LabOps creates a machine from it. You finish the install, then save it as a template.", `<button class="btn btn-primary small" type="button" data-new-build ${gate()}>Build a machine</button>`, media)}
+      ${step(3, "Deploy copies", "Deploy as many machines as you need from the template.", "", false)}</div>
+    <p class="footnote">Already have a template or disk image in Proxmox? <button class="text-link" type="button" data-media-existing>Use what’s already there</button></p></div>`;
+}
 function renderLibrary() {
   const data = state.library || { entries: [], instances: [] }, registered = registeredTemplateIds();
   const loose = state.templates.filter((t) => !registered.has(t.vmid));
   const media = state.storage?.images || [], apps = state.labResources?.resources || [];
-  $("#tabTemplates").textContent = data.entries.length + loose.length || "";
-  $("#createImageBtn").disabled = !canMutate();
-  $("#createImageBtn").title = canMutate() ? "" : READ_ONLY;
+  $("#tabTemplates").textContent = data.entries.filter((e) => !data.entries.some((o) => o.id !== e.id && (o.family || o.id) === (e.family || e.id) && o.createdAt > e.createdAt)).length + loose.length || "";
   $("#librarySection").value = state.libTab;
-  $("#tabBuilds").textContent = state.imageBuilds.length || "";
   $("#tabMedia").textContent = media.filter((i) => !i.unavailable).length || "";
-  $("#tabApps").textContent = apps.length || "";
+  $("#tabSoftware").textContent = 1 + (state.sophos?.connected ? 1 : 0) + (state.installers?.installers || []).filter((i) => i.configured).length;
+  $("#tabSignins").textContent = state.guestProfiles?.length || "";
   $$("[data-lib-tab]").forEach((b) => { const on = b.dataset.libTab === state.libTab; b.classList.toggle("active", on); b.setAttribute("aria-selected", String(on)); b.tabIndex = on ? 0 : -1; });
   $$("[data-lib-pane]").forEach((p) => p.classList.toggle("hidden", p.dataset.libPane !== state.libTab));
 
@@ -1279,9 +1310,10 @@ function renderLibrary() {
     const valid = entry.validation.state === "available", d = entry.defaults, made = instancesOf(entry.id);
     const dots = made.slice(0, 8).map((i) => { const vm = vmById(i.vmid); return `<span class="dot ${i.state === "deploying" ? "deploying" : i.state === "failed" ? "failed" : vm ? esc(vm.status) : ""}" title="${esc(i.name)}"></span>`; }).join("");
     const note = valid ? (entry.validation.changedSinceRegistration ? "The source template was renamed or moved since you saved this. Check it before deploying." : "") : "Source template is missing from Proxmox. This entry is kept but can’t be deployed.";
-    return [entry.id, `<article class="item library-row" data-template-vmid="${esc(entry.source.vmid)}" id="library-entry-${esc(entry.id)}">
-      <div class="library-copy"><button class="library-name" type="button" data-open-entry="${esc(entry.id)}">${esc(entry.name)}</button>
-        <small>Version ${esc(entry.version)}${(entry.history || []).length > 1 ? ` (${entry.history.length} versions)` : ""} · From ${esc(entry.validation.observedName || entry.source.registeredName)}</small>
+    const status = !valid ? libPill("bad", "Source missing") : entry.validation.changedSinceRegistration ? libPill("warn", "Check source") : libPill("ok", "Ready");
+    return [entry.id, `<article class="item library-row" data-template-vmid="${esc(entry.source.vmid)}" id="library-entry-${esc(entry.id)}">${libTile(entry.name + " " + (entry.validation.observedName || ""))}
+      <div class="library-copy"><span class="library-title"><button class="library-name" type="button" data-open-entry="${esc(entry.id)}">${esc(entry.name)}</button>${status}<span class="chip">Version ${esc(entry.version)}</span></span>
+        <small>${(entry.history || []).length > 1 ? `${entry.history.length} versions · ` : ""}From ${esc(entry.validation.observedName || entry.source.registeredName)}</small>
         <small>${d.cores} CPU, ${mib(d.memory)} memory · ${esc(d.storage)} · ${d.full ? "Full copy" : "Linked copy"}</small>
         ${note ? `<small class="source-note">${note}</small>` : ""}
         ${made.length ? `<small><span class="dots">${dots}</span> ${plural(made.length, "instance")}</small>` : ""}</div>
@@ -1289,15 +1321,17 @@ function renderLibrary() {
   });
   const templatesTab = $('[data-lib-tab="templates"]');
   const tab = templatesTab.getClientRects().length ? templatesTab : $("#librarySection");
-  const emptyEntries = !state.adapterActive ? empty("Nothing to show yet", "Connect LabOps to Proxmox to see its templates and media.", '<button class="btn btn-primary" data-goto="settings">Open connection settings</button>')
-    : loose.length ? ""
-    : empty("No templates yet", "Build a template from installer media.", '<button class="btn btn-primary" data-new-build>Build an image</button>');
+  // Nothing at all yet: the first-run guide replaces the empty list and the "Being built" group.
+  const firstRun = !loose.length && !state.imageBuilds.length;
+  const emptyEntries = !state.adapterActive || firstRun ? libraryGuide() : loose.length ? ""
+    : `<div class="lib-empty compact"><p>No templates are ready yet. Finish a machine that’s being built, or start a new one with <strong>New template</strong>.</p></div>`;
+  $("#readyTemplatesTitle").hidden = (!state.adapterActive || firstRun) && !data.entries.length;
 
   renderKeyedRows($("#libraryEntries"), saved, emptyEntries, tab);
-  const templates = loose.map((t) => [t.vmid, `<article class="item library-row" data-template-vmid="${esc(t.vmid)}">
-    <div class="library-copy"><strong>${esc(t.name)}</strong><small>Template ${t.vmid} on ${esc(t.node)} · ${esc(instanceSize(t, true))}</small></div>
-    <div class="library-actions"><button class="btn small btn-quiet" data-credential-kind="templates" data-credential-id="${t.vmid}" data-credential-label="${esc(t.name)}">Guest sign-in</button>
-      <button class="btn small btn-quiet" data-register="${t.vmid}" title="Save it with a name, a version and default sizing">Save defaults</button>
+  const templates = loose.map((t) => [t.vmid, `<article class="item library-row" data-template-vmid="${esc(t.vmid)}">${libTile(t.name)}
+    <div class="library-copy"><span class="library-title"><strong>${esc(t.name)}</strong>${libPill("warn", "Not saved in LabOps")}</span><small>Found in Proxmox (template ${t.vmid} on ${esc(t.node)}) · ${esc(instanceSize(t, true))}</small><small>Give it a name and default sizes so it’s easy to find and deploy.</small></div>
+    <div class="library-actions"><button class="btn small btn-quiet" data-credential-kind="templates" data-credential-id="${t.vmid}" data-credential-label="${esc(t.name)}">Sign-in</button>
+      <button class="btn small" data-register="${t.vmid}" title="Save it with a name, a version and default sizing">Set up</button>
       <button class="btn small" data-clone="${t.vmid}" ${gate()}>Deploy</button></div></article>`]);
   renderKeyedRows($("#templateList"), templates, "", tab);
   // Registration moves a template from the Proxmox list to the saved entries.
@@ -1308,17 +1342,7 @@ function renderLibrary() {
   renderImageBuilds();
   renderMedia();
   if (state.libTab === "software") renderSoftwareCatalog();
-  const serviceRows = apps.map((resource) => {
-    const running = resource.state === "running", stopped = resource.state === "stopped";
-    const detail = resource.error || (resource.registered && !state.labResources.actionsEnabled ? "Starting and stopping services is turned off on this server." : "");
-    return `<article class="library-row" id="target-card-${esc(resource.id)}">
-      <div class="library-copy"><strong>${esc(resource.name)}</strong><small>${esc(resource.description)}</small>
-        ${resource.tags.length ? `<small>${resource.tags.map(esc).join(" · ")}</small>` : ""}
-        ${detail ? `<small>${esc(detail)}</small>` : ""}</div>
-      <div class="library-service-controls"><span class="library-state"><span class="dot ${running ? "running" : stopped ? "stopped" : ""}"></span><span class="target-state">${esc(resource.state)}</span></span>
-      ${resource.registered ? `<div class="library-actions">${appButtons(resource)}</div>` : ""}</div></article>`;
-  }).join("");
-  updateMarkup($("#labResourceTargets"), serviceRows || empty("No lab services are defined", "Services appear here when they are listed by the server."));
+  renderLabApps();
 }
 /* The built-in package has a fixed source. Registering custom installers stays a separate workflow. */
 async function loadSoftwareCatalog() {
@@ -1351,7 +1375,7 @@ function renderSoftwareCatalog() {
   if (!state.config || !state.inventory || !state.software)
     return updateMarkup(root, '<p class="software-loading" role="status">Loading software and targets…</p>');
   if (!pkg) return updateMarkup(root, empty("Software catalog", catalogProblem(), state.software ? retry : ""));
-  const options = softwareTargetOptions(vms(), "vm", "Virtual machines") + softwareTargetOptions(state.imageBuilds, "image", "Image builds");
+  const options = softwareTargetOptions(vms(), "vm", "Virtual machines") + softwareTargetOptions(state.imageBuilds, "image", "Being built");
   const mode = state.config?.syntheticData ? "Demo inventory is available to explore. Software installation requires a live guest."
     : !state.adapterActive ? "Connect Proxmox to choose a machine or image build."
     : !canMutate() ? "This lab is read-only. Turn on management before installing software." : "";
@@ -1365,7 +1389,7 @@ function renderSoftwareCatalog() {
     <dl class="software-facts"><div><dt>Publisher</dt><dd>${esc(pkg.publisher)}</dd></div><div><dt>Platform</dt><dd>${esc(pkg.platform)}</dd></div>
     <div><dt>Package source</dt><dd>Google Enterprise MSI</dd></div></dl>
     <div class="software-destination">
-    ${mode ? `<p class="software-mode">${esc(mode)}</p>` : ""}${options ? select : !mode ? '<p class="software-mode">No VMs or image builds are available in this inventory.</p>' : ""}</div>
+    ${mode ? `<p class="software-mode">${esc(mode)}</p>` : ""}${options ? select : !mode ? '<p class="software-mode">No machines are available yet. Deploy or build one first.</p>' : ""}</div>
     </article>`);
   if (selected && Array.from($("#softwareTarget")?.options || []).some(o => o.value === selected)) $("#softwareTarget").value = selected;
 }
@@ -1548,20 +1572,23 @@ function buildSteps(v) {
 }
 function renderImageBuilds() {
   const root = $("#imageBuildList"), rows = state.imageBuilds;
-  if (!rows.length)
-    return updateMarkup(root, !state.adapterActive
-      ? empty("Connect Proxmox to build images", "Image builds run on your Proxmox server. Connect it first.", '<button class="btn btn-primary" data-goto="settings">Connect Proxmox</button>')
-      : empty("No images are being built", "Start a build with an operating system ISO to create a VM template."));
+  $("#buildsPanel").hidden = !rows.length;
+  if (!rows.length) return updateMarkup(root, "");
   updateMarkup(root, `<div class="library-list">${rows.map((v) => {
     const p = buildProgress(v);
-    let progress = "Install the operating system in the VM console.";
-    if (p.prepBusy) progress = "Preparing the image…";
+    let progress = "Install the operating system in the machine’s console.", stage = 2;
+    if (p.canFinalize) { progress = "Ready to make a template."; stage = 4; }
+    else if (p.prepBusy) { progress = "Preparing the machine for copying…"; stage = 3; }
     else if (p.prepStuck) progress = "Preparation needs a check.";
-    else if (p.prepReady) progress = p.canFinalize ? "Ready to make a template." : "Preparation complete.";
-    return `<article class="library-row" id="build-${v.vmid}"><div class="library-copy"><strong>${esc(v.name)}</strong>
-      <small>VM ${v.vmid} on ${esc(v.node)} · ${esc(v.status)} · ${esc(instanceSize(v, true))}</small><small>${progress}</small></div>
+    else if (p.prepReady) { progress = p.canFinalize ? "Ready to make a template." : "Preparation complete."; stage = 4; }
+    const steps = ["Create machine", "Install the operating system", "Prepare for copying", "Make template"].map((label, i) =>
+      `<span class="${i + 1 < stage ? "done" : i + 1 === stage ? "now" : ""}">${i + 1 < stage ? "✓" : i + 1 === stage ? "●" : "○"} ${label}</span>`).join("");
+    const pill = p.prepStuck ? libPill("warn", "Needs a check") : p.canFinalize ? libPill("ok", "Ready to finish") : libPill("busy", `Step ${stage} of 4`);
+    return `<article class="library-row" id="build-${v.vmid}">${libTile(v.name)}<div class="library-copy"><span class="library-title"><strong>${esc(v.name)}</strong>${pill}</span>
+      <small>Machine ${v.vmid} on ${esc(v.node)} · ${esc(v.status)} · ${esc(instanceSize(v, true))}</small><small>${progress}</small></div>
       <div class="library-actions"><button class="btn small" data-open-build="${v.vmid}">Prepare</button>
-      <button class="btn small" data-finalize="${v.vmid}" data-preparation-task="${p.prepReady ? p.prep.id : ""}" ${gate(p.canFinalize)}>Make template</button></div></article>`;
+      <button class="btn small" data-finalize="${v.vmid}" data-preparation-task="${p.prepReady ? p.prep.id : ""}" ${gate(p.canFinalize)}>Make template</button></div>
+      <div class="lib-progress"><div class="lib-steps-line">${steps}</div><div class="lib-bar"><i style="width:${Math.round((stage - .5) / 4 * 100)}%"></i></div></div></article>`;
   }).join("")}</div>`);
 }
 // Recognize specific filename conventions. An unrecognized ISO may still be a bootable image.
@@ -1605,22 +1632,41 @@ function renderMedia() {
     const { group, file, title, variant } = describeMedia(image);
     const location = [image.storage, image.node].filter(Boolean).map(esc).join(" · ");
     const build = group === "os" || group === "other", disk = group === "disks";
-    groups[group].push(`<article class="library-row media-row">
-      <div class="library-copy"><strong>${esc(title)}${variant ? ` <span class="media-variant">${esc(variant)}</span>` : ""}</strong>
+    groups[group].push(`<article class="library-row media-row">${libTile(title)}
+      <div class="library-copy"><span class="library-title"><strong>${esc(title)}${variant ? ` <span class="media-variant">${esc(variant)}</span>` : ""}</strong>${libPill("ok", "Ready")}</span>
         ${file === title ? "" : `<small class="media-filename">${esc(file).replaceAll("_", "_<wbr>")}</small>`}</div>
       <div class="media-location"><span>${bytes(image.size)}</span><small>${location}</small></div>
-      ${build ? `<div class="library-actions"><button class="btn small" data-new-build-iso="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Build an image</button></div>` : ""}
-      ${disk ? `<div class="library-actions"><button class="btn small" data-disk-build="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Make a build VM</button></div>` : ""}
+      ${build ? `<div class="library-actions"><button class="btn small" data-new-build-iso="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Build a machine</button></div>` : ""}
+      ${disk ? `<div class="library-actions"><button class="btn small" data-disk-build="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Build a machine</button></div>` : ""}
       </article>`);
   }
-  const titles = { os: "Operating system installers", support: "Drivers and setup files", other: "Other ISO files", disks: "Disk images for import", containers: "Container templates" };
+  const titles = { os: "Ready to use", support: "Drivers and setup files", other: "Other installer files", disks: "Ready-made disks", containers: "Container templates" };
   const sections = Object.entries(groups).filter(([, rows]) => rows.length).map(([group, rows]) =>
-    `<section><header class="library-heading"><h2>${titles[group]}</h2></header><div class="library-list">${rows.join("")}</div></section>`);
-  const addButton = state.adapterActive ? '<button class="btn btn-primary" type="button" data-add-media>Add media</button>' : "";
+    `<section class="lib-group"><h3>${titles[group]}</h3><div class="library-list">${rows.join("")}</div></section>`);
   updateMarkup($("#mediaHint"), mediaPermissionHint());
+  renderMediaDownloads();
   updateMarkup($("#imageList"), sections.join("") + errors.join("") ||
-    (!state.adapterActive ? empty("Connect Proxmox to see installer media", "ISOs and container templates are read from your Proxmox storage.", '<button class="btn btn-primary" data-goto="settings">Connect Proxmox</button>')
-      : empty("No installer media yet", "Download an installer from the catalog or an https address straight into Proxmox storage.", addButton)));
+    (!state.adapterActive ? `<div class="lib-empty"><div><h3>Connect Proxmox to see your operating systems</h3><p>Installer files are read from your Proxmox storage.</p></div><div class="actions"><button class="btn btn-primary" data-goto="settings">Connect Proxmox</button></div></div>`
+      : `<div class="lib-empty"><div><h3>No operating systems yet</h3><p>Every machine starts from one. Pick Windows or Linux from the catalog and LabOps downloads it into Proxmox and checks it.</p></div><div class="actions"><button class="btn btn-primary" type="button" data-add-media ${gate()}>Choose from the catalog</button><button class="btn" type="button" data-media-url>Use a web address</button></div></div>`));
+}
+// Downloads in progress (and recent failures) show in the list itself; Activity keeps the full log.
+// Proxmox reports no byte counts for these, so progress is the state plus a moving bar.
+const MEDIA_FAILURE_WINDOW_MS = 24 * 60 * 60 * 1000;
+function renderMediaDownloads() {
+  const now = Date.now();
+  const rows = (state.tasks || []).filter((t) => t.operation === "media-download" && (isActive(t)
+    || (["failed", "error", "rejected"].includes(t.state) && now - Date.parse(t.updatedAt || t.createdAt || 0) < MEDIA_FAILURE_WINDOW_MS)));
+  $("#mediaDownloads").hidden = !rows.length;
+  updateMarkup($("#mediaDownloadList"), rows.map((t) => {
+    const m = t.media || {}, name = m.name || m.filename || "Download", active = isActive(t);
+    const where = [m.storage, t.node].filter(Boolean).join(" on ");
+    const retry = m.entryId ? `data-media-retry="${esc(m.entryId)}"` : "data-media-url";
+    return `<article class="library-row media-download" data-download-task="${esc(t.id)}">${libTile(name)}
+      <div class="library-copy"><span class="library-title"><strong>${esc(name)}</strong>${active ? libPill("busy", t.state === "submitting" ? "Starting" : "Downloading") : libPill("bad", "Download failed")}</span>
+        <small>${active ? `To ${esc(where)} · then Proxmox checks the checksum` : esc(t.error || t.message || "The download didn’t finish. Nothing was added to Proxmox.")}</small></div>
+      <div class="library-actions">${active ? "" : `<button class="btn small btn-primary" type="button" ${retry} ${gate()}>Try again</button>`}<button class="btn small btn-quiet" type="button" data-open-task="${esc(t.id)}">Details</button></div>
+      ${active ? '<div class="lib-progress"><div class="lib-bar indeterminate" role="progressbar" aria-label="Downloading"><i></i></div></div>' : ""}</article>`;
+  }).join(""));
 }
 /* ---------- Library media: add from the catalog or a URL ---------- */
 const MEDIA_GROUPS = { windows: "Windows (Microsoft evaluations)", linux: "Linux", security: "Security", drivers: "Drivers" };
@@ -1753,13 +1799,14 @@ function renderInstallers() {
   if (!list) return updateMarkup(root, '<p class="muted">Installer sources are unavailable. Refresh to try again.</p>');
   updateMarkup(root, list.map((item) => {
     const name = INSTALLER_NAMES[item.kind], server = item.source === "server-configuration";
-    const detail = server ? (item.configured ? "Configured on the server." : "Incomplete or invalid server configuration.")
-      : item.configured ? "Source and checksum saved." : "Not added";
+    const detail = server ? (item.configured ? "Set up on the server." : "The server’s setup for this is incomplete.")
+      : item.configured ? "Web address and checksum saved." : "";
+    const pill = item.configured ? libPill("ok", "Added") : server ? libPill("warn", "Needs setup") : libPill("muted", "Not added");
     const actions = server ? "" : item.configured
       ? `<button class="btn small" type="button" data-installer="${item.kind}">Change</button><button class="btn small btn-quiet" type="button" data-installer-remove="${item.kind}">Remove</button>`
       : `<button class="btn small" type="button" data-installer="${item.kind}">Add</button>`;
-    return `<div class="library-row" data-installer-row="${item.kind}" data-configured="${item.configured}">
-      <div class="library-copy"><strong>${esc(name)}</strong><small>${detail}</small></div>
+    return `<div class="library-row" data-installer-row="${item.kind}" data-configured="${item.configured}">${libTile(name)}
+      <div class="library-copy"><span class="library-title"><strong>${esc(name)}</strong>${pill}</span><small>${esc(INSTALLER_PURPOSE[item.kind] || "")}</small>${detail ? `<small>${detail}</small>` : ""}</div>
       ${actions ? `<div class="library-actions">${actions}</div>` : ""}</div>`;
   }).join(""));
 }
@@ -3322,7 +3369,7 @@ function sophosCatalog() {
   const rows = offers.map(offer => `<li data-sophos-offer><span class="offer-icon">${offer.type === "computer" ? ICON.screen : ICON.host}</span>
     <div><strong>${esc(offer.label)}</strong><small>${esc(sophosProductNames(offer.supportedProducts) || "Components not listed")}</small></div></li>`).join("");
   return `<section class="sophos-catalog" aria-labelledby="sophosInstallersTitle">
-    <header class="library-heading"><h2 id="sophosInstallersTitle" tabindex="-1">Sophos installers</h2>
+    <header class="lib-group-head"><h3 id="sophosInstallersTitle" tabindex="-1">From Sophos</h3>
       <button type="button" class="btn small" data-sophos-installers-refresh aria-disabled="${!catalog}">Refresh</button></header>
     <div class="software-package"><div role="status">${message ? `<p class="sophos-catalog-message">${esc(message)}</p>` : `<ul class="sophos-offers">${rows}</ul>`}
     <div class="sophos-notes">${sophosLicenseLine(catalog)}
@@ -4141,6 +4188,13 @@ New-NetFirewallRule -DisplayName "WinRM HTTPS (LabOps)" -Direction Inbound -Prot
 const WINRM_FINGERPRINT = `Get-ChildItem Cert:\\LocalMachine\\My | ForEach-Object { $_.Subject; [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash($_.RawData)).Replace("-", ":") }`;
 const INSTALLER_FOR = { agent: "agent", "endpoint-provider": "endpoint", browser: "browser" };
 const INSTALLER_NAMES = { agent: "Security-test agent", endpoint: "Custom endpoint software", browser: "Custom browser" };
+// One plain line per installer so it's clear what each is for. The agent is the per-machine
+// piece of an attack tool (for example a Caldera agent); the tool itself is under Lab → Attack tools.
+const INSTALLER_PURPOSE = {
+  agent: "The agent an attack tool runs on target machines, such as a Caldera agent. Needs the tool’s server address.",
+  endpoint: "Your own endpoint protection installer, for when you don’t use Sophos.",
+  browser: "Your own browser installer, for when you need something other than Chrome.",
+};
 async function loadGuestSetup(id, passive = false) {
   const sheet = state.sheet;
   if (sheet?.type !== "instance" || sheet.id !== id) return;
@@ -4790,16 +4844,15 @@ SHEETS.deploy.bind = (sheet) => {
 SHEETS.addMedia = () => {
   const catalog = state.mediaCatalog || { entries: [] }, blocked = catalog.permissions?.state === "missing";
   const groups = Object.entries(MEDIA_GROUPS).map(([group, title]) => {
-    const rows = catalog.entries.filter((e) => e.group === group).map((e) => `<button type="button" class="choice" data-media-entry="${esc(e.id)}" ${blocked || !mediaTargets(e.content).length ? "disabled" : ""}>
-      <strong>${esc(e.name)}</strong><small>${esc([e.sizeHint, e.evaluation ? `${e.evaluation.days}-day evaluation` : "", e.checksum === "published" ? "Published checksum" : "Fingerprinted on first download"].filter(Boolean).join(" · "))}</small></button>`).join("");
+    const rows = catalog.entries.filter((e) => e.group === group).map((e) => `<button type="button" class="choice with-tile" data-media-entry="${esc(e.id)}" ${blocked || !mediaTargets(e.content).length ? "disabled" : ""}>
+      ${libTile(e.name, group === "windows" || group === "drivers" ? "win" : "lin")}<span><strong>${esc(e.name)}</strong><small>${esc([e.sizeHint, e.evaluation ? `${e.evaluation.days}-day evaluation` : "", e.checksum === "published" ? "Published checksum" : "Fingerprinted on first download"].filter(Boolean).join(" · "))}</small></span></button>`).join("");
     return rows ? `<section class="sheet-section"><h3>${esc(title)}</h3><div class="list">${rows}</div></section>` : "";
   }).join("");
   const noTarget = !mediaTargets("iso").length ? `<div class="locked"><div class="grow"><strong>No storage here holds ISO images</strong><small>Add “ISO image” to the content of an allowlisted storage in Proxmox (Datacenter → Storage), then refresh.</small></div></div>` : "";
-  return sheetHead("", "Add media", "Library") +
-    `<p class="lede">Proxmox downloads the file straight to its storage and checks it against a checksum. Follow the download in Activity.</p>
+  return sheetHead("", "Choose from the catalog", "Add operating system") +
+    `<p class="lede">Pick one and LabOps downloads it straight into your Proxmox storage and checks it. You can keep working while it downloads.</p>
     ${blocked ? mediaPermissionHint() : ""}${noTarget}${readOnlyHint()}${groups}
-    <section class="sheet-section"><h3>Anything else</h3><div class="list"><button type="button" class="choice" data-media-url ${blocked ? "disabled" : ""}><strong>Add from a URL</strong><small>An https address and the file’s checksum. ISO images, or disk images (qcow2, raw, vmdk, OVA) for import.</small></button></div></section>
-    <p class="footnote">You can also upload files under ISO Images in Proxmox storage, then refresh LabOps.</p>`;
+    <p class="footnote">Not listed? <button type="button" class="text-link" data-media-url ${blocked ? "disabled" : ""}>Use a web address</button> or <button type="button" class="text-link" data-media-existing>use a file already in Proxmox</button>.</p>`;
 };
 SHEETS.mediaReview = (sheet) => {
   const entry = (state.mediaCatalog?.entries || []).find((e) => e.id === sheet.entry);
@@ -4808,7 +4861,7 @@ SHEETS.mediaReview = (sheet) => {
     ? "The publisher’s checksum is looked up when you start, and Proxmox verifies the download against it."
     : entry.trusted ? `This source publishes no checksum. LabOps fingerprinted it on ${new Date(entry.trusted.recordedAt).toLocaleDateString()} and Proxmox checks the download against that fingerprint.`
     : "This source publishes no checksum. LabOps downloads it once to record a SHA-256 fingerprint (trust on first use), then Proxmox downloads it and checks it against that fingerprint. Later downloads of the same file reuse it.";
-  return sheetHead("", entry.name, "Add media") +
+  return sheetHead("", entry.name, "Add operating system") +
     `<p class="lede">${esc(entry.description)}</p>
     <form id="mediaReviewForm" class="form sheet-section">${readOnlyHint()}
       <dl class="facts"><div><dt>Size</dt><dd>${esc(entry.sizeHint || "Unknown")}</dd></div><div><dt>Checksum</dt><dd>${esc(checksum)}</dd></div><div><dt>Source</dt><dd><a href="${esc(entry.homepage)}" target="_blank" rel="noopener noreferrer">${esc(new URL(entry.homepage).hostname)}</a></dd></div></dl>
@@ -4854,19 +4907,29 @@ function mediaUrlFilename(url, content, compression) {
 }
 SHEETS.mediaUrl = () => {
   const c = state.mediaCatalog || {}, features = c.features || {};
-  return sheetHead("", "Add from a URL", "Add media") +
-    `<p class="lede">Proxmox downloads the file and checks it against the checksum you paste. LabOps only accepts https addresses.</p>
+  return sheetHead("", "Use a web address", "Add operating system") +
+    `<p class="lede">Paste an https link and the file’s SHA-256 checksum from the publisher’s page. Proxmox downloads it and won’t keep it unless the checksum matches.</p>
     <form id="mediaUrlForm" class="form sheet-section" autocomplete="off">${readOnlyHint()}
       <label>File address<input id="mediaUrl" type="url" required maxlength="2048" placeholder="https://example.org/images/installer.iso" spellcheck="false" data-autofocus></label>
-      <label>Kind<select id="mediaContent"><option value="iso">Installer media (ISO)</option><option value="import" ${features.importContent ? "" : "disabled"}>Disk image for import (qcow2, raw, vmdk, OVA)${features.importContent ? "" : " · needs Proxmox 8.4 or later"}</option></select></label>
+      <label>What is it?<select id="mediaContent"><option value="iso">Operating system installer (ISO)</option><option value="import" ${features.importContent ? "" : "disabled"}>Ready-made disk (qcow2, raw, vmdk, OVA)${features.importContent ? "" : " · needs Proxmox 8.4 or later"}</option></select></label>
       <div class="field-grid two"><label>Checksum type<select id="mediaAlgorithm">${(c.custom?.algorithms || ["sha256"]).map((a) => `<option ${a === "sha256" ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></label>
         <label id="mediaCompressionLabel">Compressed as<select id="mediaCompression"><option value="">Not compressed</option>${(c.custom?.compression || []).map((a) => `<option>${esc(a)}</option>`).join("")}</select></label></div>
-      <label>Checksum<input id="mediaChecksum" required spellcheck="false" placeholder="Paste the publisher’s checksum"><span class="field-help">Required. For a compressed file, the checksum of the download as published.</span></label>
+      <label>Checksum<input id="mediaChecksum" required spellcheck="false" placeholder="Paste the publisher’s SHA-256 checksum"><span class="field-help">Required. It’s usually listed next to the download link. For a compressed file, use the checksum of the download as published.</span></label>
       <label>Save as<input id="mediaFilename" required maxlength="160" spellcheck="false"><span class="field-help">Letters, numbers, dots, dashes and underscores.</span></label>
       <label>Save to<select id="mediaTarget" required></select></label>
       <p id="mediaError" class="form-error" role="alert"></p>
-      <div class="actions"><button id="mediaSubmit" class="btn btn-primary" ${gate()}>Download to Proxmox</button><button type="button" class="btn btn-quiet" data-add-media>Back</button></div>
+      <div class="actions"><button id="mediaSubmit" class="btn btn-primary" ${gate()}>Download to Proxmox</button><button type="button" class="btn btn-quiet" data-add-media>Back to the catalog</button></div>
     </form>`;
+};
+// A file someone already put in Proxmox needs no form: say where to upload it and offer a re-check.
+SHEETS.mediaExisting = () => {
+  const stores = [...new Set((state.storage?.storages || state.storage?.targets || []).filter((t) => String([].concat(t.content || []).join(",")).includes("iso")).map((t) => t.storage))];
+  return sheetHead("", "Use a file already in Proxmox", "Add operating system") +
+    `<p class="lede">Anything in your Proxmox storage shows up in the Library on its own. There’s nothing to import.</p>
+    <ol class="lib-howto sheet-section"><li><strong>Upload the file in Proxmox</strong><small>In Proxmox, open the storage${stores.length ? ` (${esc(stores.join(", "))})` : ""}, choose <em>ISO Images</em> and upload. Ready-made disks go under <em>Import</em>.</small></li>
+      <li><strong>Check storage</strong><small>LabOps lists it under Operating systems, ready to build a machine from.</small></li>
+      <li><strong>Already a template in Proxmox?</strong><small>It appears under Machine templates as <em>Not saved in LabOps</em>. Choose <em>Set up</em> to name it.</small></li></ol>
+    <div class="actions"><button type="button" class="btn btn-primary" data-media-recheck>Check storage now</button><button type="button" class="btn btn-quiet" data-add-media>Back to the catalog</button></div>`;
 };
 SHEETS.mediaUrl.bind = () => {
   let named = false;
@@ -4898,8 +4961,8 @@ SHEETS.diskBuild = (sheet) => {
   if (!image) return null;
   const file = String(image.volid).split("/").pop(), ova = /\.ova$/i.test(file);
   const stores = (state.storage.storages || []).filter((s) => s.node === image.node && String(s.content).includes("images"));
-  return sheetHead(hex("build"), "Make a build VM from a disk image", "New template, step 1 of 4") +
-    `<p class="lede">Proxmox copies <code>${esc(file)}</code> into a new VM’s disk; the file itself stays in storage. Check the build, then make it a template from Image builds.</p>
+  return sheetHead(hex("build"), "Start from a ready-made disk", "New template, step 1 of 4") +
+    `<p class="lede">Proxmox copies <code>${esc(file)}</code> into a new VM’s disk; the file itself stays in storage. Check the machine, then make it a template under Machine templates.</p>
     <form id="diskBuildForm" class="form sheet-section">${readOnlyHint()}
       <div class="field-grid two"><label>Name<input id="diskName" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,62}" value="${esc(file.replace(/\.[^.]+$/, "").replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 63))}" required data-autofocus></label><label>VM ID<input id="diskVmid" type="number" min="100" value="${suggestBuildVmid()}" required></label></div>
       <label>Hardware<select id="diskPreset"><option value="linux-standard">Linux (VirtIO SCSI disk)</option><option value="windows-uefi">Windows (UEFI, TPM 2.0, SATA disk)</option></select><span class="field-help">${ova ? "The appliance’s own OS type, firmware and disks are kept where Proxmox can read them." : "Windows disks boot from SATA so they work before VirtIO drivers are installed."}</span></label>
@@ -4924,7 +4987,7 @@ SHEETS.diskBuild.bind = (sheet) => {
       }) });
       closeSheet();
       go("library/builds");
-      notice(`Importing ${file} as build VM ${name}. Make it a template from Image builds when it’s ready.`);
+      notice(`Importing ${file} as ${name}. Make it a template under Machine templates when it’s ready.`);
       await loadAll();
     } catch (error) {
       $("#diskBuildError").textContent = error.message;
@@ -5034,10 +5097,12 @@ SHEETS.entryVersion.bind = (sheet) => {
     }
   };
 };
-SHEETS.add = () => sheetHead("", "Add template", "") +
-  `<div class="sheet-section list"><button id="addLibraryTemplateBtn" class="choice" data-register="" ${state.templates.length ? "" : "disabled"}><strong>Add an existing Proxmox template</strong><small>${state.templates.length ? "Save a version and default sizing." : "No templates are visible in Proxmox yet."}</small></button><button class="choice" data-new-build ${gate()}><strong>Build an image from installer media</strong><small>LabOps creates a VM with an ISO attached. You install the OS, then turn it into a template.</small></button></div>
-  <button class="choice" data-goto-media ${gate()}><strong>Make a template from a disk image</strong><small>Import a qcow2, raw, vmdk or OVA appliance from Installer media, then turn the build into a template.</small></button>
-  <p class="footnote">Add installer ISOs and disk images under Library → Installer media.</p>`;
+SHEETS.add = () => sheetHead("", "New template", "Machine templates") +
+  `<p class="lede">A template is a machine you set up once and deploy copies of.</p>
+  <div class="sheet-section list"><button class="choice" data-new-build ${gate()}><strong>Build from an operating system</strong><small>LabOps creates a machine from an installer. You finish the install, then save it as a template.</small></button>
+  <button class="choice" data-goto-media ${gate()}><strong>Start from a ready-made disk</strong><small>A qcow2, raw, vmdk or OVA disk you added under Operating systems. LabOps imports it, then you save it as a template.</small></button>
+  <button id="addLibraryTemplateBtn" class="choice" data-register="" ${state.templates.length ? "" : "disabled"}><strong>Use a template already in Proxmox</strong><small>${state.templates.length ? "Give it a name, a version and default sizes." : "No templates are visible in Proxmox yet."}</small></button></div>
+  <p class="footnote">Need an installer first? Add one under <button type="button" class="text-link" data-goto-media>Operating systems</button>.</p>`;
 
 SHEETS.register = (sheet) => {
   if (!state.templates.length) return null;
@@ -5078,15 +5143,15 @@ SHEETS.register.bind = () => {
 
 SHEETS.newBuild = () => {
   const nodes = state.inventory.nodes.map((n) => n.node);
-  return sheetHead(hex("build"), "Build an image", "New template, step 1 of 4") +
-    `<p class="lede">Install the OS in the VM console, then convert the finished build to a template.</p>
+  return sheetHead(hex("build"), "Build a machine", "New template, step 1 of 4") +
+    `<p class="lede">LabOps creates a machine with the installer attached. You finish the install in its console, then save it as a template.</p>
     <form id="buildForm" class="form sheet-section">${readOnlyHint()}
       <div class="field-grid two"><label>Name<input id="imageName" pattern="[A-Za-z0-9][A-Za-z0-9._\\-]{0,62}" placeholder="windows-2025-base" required data-autofocus></label><label>VM ID<input id="imageVmid" type="number" min="100" value="${suggestBuildVmid()}" required><span class="field-help">${(state.config?.templateIdRanges || []).length ? `Next free ID in the template range, ${state.config.templateIdRanges.map(([a, b]) => a === b ? a : `${a} to ${b}`).join(", ")}` : "Inside the template ID range this server allows"}</span></label></div>
       <label>Operating system<select id="imagePreset"><option value="windows-virtio">Windows (UEFI, TPM 2.0, VirtIO)</option><option value="linux-standard">Linux (standard SCSI)</option></select></label>
       <div class="field-grid two"><label>Installer ISO<select id="imageIso" required></select></label><label id="driverIsoLabel">VirtIO driver ISO<select id="imageDriverIso"></select></label></div>
       <details class="more"><summary>Hardware and placement</summary><div class="field-grid two"><label>Host<select id="imageNode">${nodes.map((n) => `<option>${esc(n)}</option>`).join("")}</select></label><label>Disk storage<select id="imageStorage"></select></label><label>Network bridge<select id="imageBridge">${state.config.allowedBridges.map((b) => `<option>${esc(b)}</option>`).join("")}</select></label><label>CPU cores<input id="imageCores" type="number" min="1" max="64" value="4" required></label><label>Memory (MiB)<input id="imageMemory" type="number" min="512" max="262144" value="8192" required></label><label>Disk (GiB)<input id="imageDisk" type="number" min="8" max="2048" value="80" required></label></div></details>
       <p id="buildError" class="form-error" role="alert"></p>
-      <div class="actions"><button id="buildSubmit" class="btn btn-primary" ${gate()}>Create build VM</button><button type="button" class="btn btn-quiet" data-close-sheet>Cancel</button></div>
+      <div class="actions"><button id="buildSubmit" class="btn btn-primary" ${gate()}>Create machine</button><button type="button" class="btn btn-quiet" data-close-sheet>Cancel</button></div>
     </form>`;
 };
 SHEETS.newBuild.bind = (sheet) => {
@@ -5145,7 +5210,7 @@ SHEETS.newBuild.bind = (sheet) => {
       }) });
       closeSheet();
       go("library/builds");
-      notice(`Creating build VM ${name}. Install the OS in its console next.`);
+      notice(`Creating ${name}. Install the operating system in its console next.`);
       await loadAll();
     } catch (error) {
       $("#buildError").textContent = error.message;
@@ -5271,11 +5336,11 @@ function labResourceModal(id, action) {
 }
 function paintGuestProfiles(profiles) {
   state.guestProfiles = profiles;
-  updateMarkup($("#guestProfileList"), profiles.length ? profiles.map(p => `<article class="library-row">
-    <div class="library-copy"><strong>${esc(p.label)}</strong><small>${esc(p.platform)}</small></div>
+  updateMarkup($("#guestProfileList"), profiles.length ? profiles.map(p => `<article class="library-row">${libTile(p.label, /win/i.test(p.platform) ? "win" : "lin")}
+    <div class="library-copy"><span class="library-title"><strong>${esc(p.label)}</strong><span class="chip">${esc(/win/i.test(p.platform) ? "Windows" : /linux/i.test(p.platform) ? "Linux" : p.platform)}</span></span><small>Saved encrypted on this server</small></div>
     <div class="library-actions"><button type="button" class="btn small" data-edit-profile="${esc(p.id)}">Replace</button>
     <button type="button" class="btn btn-quiet small" data-remove-profile="${esc(p.id)}">Remove</button></div></article>`).join("") :
-    empty("No saved guest sign-ins", "Add a Windows or Linux sign-in to reuse it across VMs and image builds."));
+    `<div class="lib-empty"><div><h3>No sign-ins saved yet</h3><p>Save the administrator account you use for Windows or Linux once, and LabOps can set up any machine with it.</p></div><div class="actions"><button type="button" class="btn btn-primary" data-new-signin>Add sign-in</button></div></div>`);
 }
 async function loadGuestProfiles() {
   const { profiles } = await api("/guest-sign-ins");
@@ -5285,7 +5350,7 @@ async function loadGuestProfiles() {
 function openGuestProfile(profile = null) {
   $("#profileForm").reset();
   state.editGuestProfile = profile;
-  $("#profileTitle").textContent = profile ? "Replace guest sign-in" : "Add guest sign-in";
+  $("#profileTitle").textContent = profile ? "Replace sign-in" : "Add sign-in";
   $("#profileLabel").value = profile?.label || "";
   $("#profilePlatform").value = profile?.platform || "Windows";
   $("#profileDomainField").hidden = $("#profilePlatform").value !== "Windows";
@@ -5310,7 +5375,7 @@ async function saveGuestProfile(event) {
     paintGuestProfiles(profiles);
     $("#profileDialog").close();
     if (state.sheet?.type === "build") loadImageAccountSetup(state.sheet);
-    notice("Guest sign-in saved in the Library.");
+    notice("Sign-in saved.");
   } catch (error) { $("#profileError").textContent = error.message; }
   finally { $("#saveGuestProfile").disabled = false; }
 }
@@ -5322,7 +5387,7 @@ function removeGuestProfile(id) {
     submit:async confirmation => {
       const { profiles } = await api("/guest-sign-ins/" + id, { method:"DELETE", body:JSON.stringify({ revision:profile.revision, confirmation }) });
       paintGuestProfiles(profiles);
-    }, successMessage:"Guest sign-in removed from the Library." });
+    }, successMessage:"Sign-in removed." });
 }
 function syncGuestCredentialSource() {
   const saved = Boolean($("#credentialSource").value);
@@ -5632,7 +5697,7 @@ function closeAccountMenu() {
   $("#navBtn").setAttribute("aria-expanded", "false");
 }
 function loadLibrarySignins() {
-  loadGuestProfiles().catch(error => { updateMarkup($("#guestProfileList"), empty("Couldn’t load guest sign-ins", error.message)); });
+  loadGuestProfiles().catch(error => { updateMarkup($("#guestProfileList"), empty("Couldn’t load sign-ins", error.message)); });
 }
 function instancePath(sheet) {
   return `lab/vm/${sheet.id}/${sheet.tab || "overview"}${sheet.fromSoftware ? "/software" : ""}`;
@@ -5706,6 +5771,11 @@ function go(route, push = true, keepScroll = false) {
   const taskRoute = /^activity\/task\/([^/]{1,400})$/.exec(route);
   let target = null;
   let [view, section] = route.split("/");
+  // Library addresses from before 0.9.0 keep working: old tab names land on their new section,
+  // and Lab services (now Attack tools) open on the Lab page.
+  let attackTools = false;
+  if (view === "library" && section === "apps") { view = "lab"; section = undefined; attackTools = true; }
+  if (view === "library" && LIBRARY_ALIASES[section]) section = LIBRARY_ALIASES[section];
   if (!VIEWS.includes(view) || (state.role === "operator" && !["lab","activity"].includes(view))) view = "lab";
   if (state.setupConnect) { view = "system"; section = "proxmox"; }
   if (state.setupSophos) { view = "system"; section = "sophos"; }
@@ -5750,6 +5820,7 @@ function go(route, push = true, keepScroll = false) {
     if (state.libTab === "signins" && state.csrf) loadLibrarySignins();
   }
   state.view = view;
+  if (attackTools) requestAnimationFrame(() => $("#labApps")?.scrollIntoView({ block: "start" }));
   if (view === "simulations" && state.csrf && state.role === "owner") simulationUI.open();
   if (view !== "simulations") simulationUI.leave();
   if (view === "activity" && state.csrf && state.role === "owner") loadConsoleCleanup();
@@ -5847,6 +5918,7 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-system-tab"))) return go("system/" + el.dataset.systemTab);
   if (hit("data-dismiss-checklist")) return saveOnboarding({ checklistDismissed: true });
   if ((el = hit("data-goto")) && el.dataset.goto === "activity") { closeSheet(); return go("activity"); }
+  if ((el = hit("data-goto")) && el.dataset.goto === "simulations") return go("simulations");
   if (hit("data-goto")) {
     closeSheet();
     go("system/proxmox");
@@ -5963,9 +6035,13 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-entry-remove"))) return openSheet({ type: "entryRemove", id: el.dataset.entryRemove });
   if ((el = hit("data-disk-build"))) return openSheet({ type: "diskBuild", volume: el.dataset.diskBuild, node: el.dataset.mediaNode });
   if ((el = hit("data-media-entry"))) return openSheet({ type: "mediaReview", entry: el.dataset.mediaEntry });
-  if ((el = hit("data-media-url"))) return openSheet({ type: "mediaUrl" });
-  if ((el = hit("data-add-media"))) return openAddMedia();
-  if (hit("data-goto-media")) { closeSheet(); return go("library/media"); }
+  if ((el = hit("data-media-url"))) { closeLibraryMenu(); return state.mediaCatalog ? openSheet({ type: "mediaUrl" }) : openAddMedia({ url: true }); }
+  if ((el = hit("data-media-retry"))) return openAddMedia({ entry: el.dataset.mediaRetry });
+  if (hit("data-media-existing")) { closeLibraryMenu(); return openSheet({ type: "mediaExisting" }); }
+  if (hit("data-media-recheck")) { closeSheet(); go("library/os"); notice("Checking Proxmox storage…"); return loadAll(); }
+  if (event.target.closest("#addMediaBtn")) return toggleLibraryMenu();
+  if ((el = hit("data-add-media"))) { closeLibraryMenu(); return openAddMedia(); }
+  if (hit("data-goto-media")) { closeSheet(); return go("library/os"); }
   if ((el = hit("data-new-build-iso"))) return openSheet({ type: "newBuild", iso: el.dataset.newBuildIso, node: el.dataset.mediaNode });
   if ((el = hit("data-new-build"))) return openSheet({ type: "newBuild" });
   if ((el = hit("data-open-instance"))) return go(instancePath({id:Number(el.dataset.openInstance)}));
@@ -6073,11 +6149,31 @@ $("#refreshBtn").onclick = () => { state.snapshots = {}; loadAll(); };
 $("#deployBtn").onclick = () => openSheet({ type: "deploy" });
 $("#softwareCatalog").onsubmit = openSoftwareTarget;
 for (const tab of $$("[data-lib-tab]")) {
-  const label = tab.firstChild.textContent.trim();
+  const label = tab.querySelector("strong").textContent.trim();
   $("#librarySection").add(new Option(label, tab.dataset.libTab));
 }
 $("#librarySection").onchange = (event) => go("library/" + event.target.value);
 $("#addLibraryBtn").onclick = () => openSheet({ type: "add" });
+// "Add operating system" opens a small menu of the three ways to add one.
+function toggleLibraryMenu(open) {
+  const menu = $("#addMediaMenu"), button = $("#addMediaBtn");
+  const show = open ?? menu.hidden;
+  menu.hidden = !show;
+  button.setAttribute("aria-expanded", String(show));
+  if (show) menu.querySelector("[role=menuitem]")?.focus();
+}
+function closeLibraryMenu(returnFocus = false) {
+  if ($("#addMediaMenu").hidden) return;
+  toggleLibraryMenu(false);
+  if (returnFocus) $("#addMediaBtn").focus();
+}
+document.addEventListener("pointerdown", (event) => { if (!event.target.closest(".lib-add")) closeLibraryMenu(); });
+$("#addMediaMenu").addEventListener("keydown", (event) => {
+  const items = $$("#addMediaMenu [role=menuitem]"), at = items.indexOf(document.activeElement);
+  if (event.key === "Escape") { event.preventDefault(); closeLibraryMenu(true); }
+  else if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length].focus(); }
+  else if (event.key === "Tab") closeLibraryMenu();
+});
 $("#labSearch").oninput = (event) => { state.labQuery = event.target.value; renderVms(); };
 $("#selectModeBtn").onclick = () => { state.selectMode = !state.selectMode; if (!state.selectMode) state.selected.clear(); renderVms(); };
 $("#bulkDeleteBtn").onclick = () => deleteModal([...state.selected]);
@@ -6119,6 +6215,7 @@ $("#pairingForm").onsubmit = pairBrowser;
 $("#setupForm").onsubmit = createAdministrator;
 $("#credentialForm").onsubmit = saveGuestCredential;
 $("#newGuestProfile").onclick = () => openGuestProfile();
+document.addEventListener("click", (event) => { if (event.target.closest("[data-new-signin]")) openGuestProfile(); });
 $("#profilePlatform").onchange = () => { $("#profileDomainField").hidden = $("#profilePlatform").value !== "Windows"; };
 $("#profileForm").onsubmit = saveGuestProfile;
 $("#profileDialog").addEventListener("close", () => { $("#profileForm").reset(); state.editGuestProfile = null; });

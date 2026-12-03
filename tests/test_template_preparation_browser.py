@@ -170,7 +170,7 @@ class TemplatePreparationBrowserTests(unittest.TestCase):
             page.locator("#password").fill(self.password)
             page.locator("#loginButton").click()
             page.locator('.nav-link[data-view="library"]').click()
-            page.locator('[data-lib-tab="builds"]').click()
+            page.locator('[data-lib-tab="templates"]').click()
             page.locator('[data-open-build="9002"]').click()
             page.locator("#sheet details.more").evaluate("el => el.open = true")
             page.locator('[data-template-option="unmanaged:rdp"]').check()

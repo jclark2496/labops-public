@@ -34,7 +34,7 @@ Four categories, shown as cards that double as the navigation and each say what 
 3. **Software.** Programs LabOps installs: Built in, From Sophos, Your own. One list, a source label, one action: "Install on a machine".
 4. **Sign-ins.** Saved accounts LabOps uses to set machines up.
 
-Lab services leave the Library (they already appear on Lab).
+Lab services leave the Library. They are attack-simulation tools (for example Caldera or Atomic Red Team), so they move to the Lab page as an **Attack tools** section with a one-line purpose; `#/library/apps` redirects there. The per-machine piece (the security-test agent an attack tool runs on targets) stays under Software.
 
 | Today | Proposed |
 | --- | --- |
@@ -42,7 +42,7 @@ Lab services leave the Library (they already appear on Lab).
 | Installer media | Operating systems |
 | Software (Built-in, Sophos, Custom installers) | Software (Built in, From Sophos, Your own) |
 | Guest sign-ins | Sign-ins |
-| Lab services | Moved to Lab |
+| Lab services | Lab page → Attack tools (old address redirects) |
 
 ### Key UX changes
 - Each section has a title, one sentence on what it is for, and "Used when you…" tags.
@@ -59,3 +59,11 @@ Lab services leave the Library (they already appear on Lab).
 ### Not in the mock (phase 2 if approved)
 Real wiring, routes (`#/library/os` etc. with redirects from the old tab names), the download progress bytes, narrow-screen layout,
 sign-ins and the Add sheets restyled to match, a keyboard test for the category tabs, and docs/screenshots.
+
+## Built in 0.9.0
+
+The structure above shipped as the 0.9.0 draft: real sections and routing (`#/library/os`, `templates`, `software`,
+`signins`, with old addresses `media`, `builds`, `guests`, `installers` and `apps` redirected), the Add operating system
+menu (catalog, web address with SHA-256, file already in Proxmox), New template, the first-run guide, status pills,
+in-list progress for downloads (state and bar, no byte counts) and builds (steps and bar), and Attack tools on the Lab
+page. The static mock in this folder is kept for reference only.
