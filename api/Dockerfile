@@ -30,6 +30,7 @@ COPY --chown=node:node api/sim/ ./sim/
 COPY --chown=node:node api/fusion-batch-evidence.js ./
 COPY --chown=node:node api/detect-pack-catalog.js api/detect-schedules.js api/container-log-variety.js api/sim-settings.js ./
 COPY --chown=node:node api/version.js api/updates.js api/preview-sophos.js ./
+COPY --chown=node:node api/media.js ./
 COPY --chown=node:node VERSION /app/VERSION
 COPY --chown=node:node detect-pack/manifest.json /detect-pack/manifest.json
 COPY --chown=node:node nginx/html/ai-event.js /nginx/html/

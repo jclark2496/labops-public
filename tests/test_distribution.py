@@ -278,7 +278,7 @@ class FakeProxmoxHandler(BaseHTTPRequestHandler):
         if path == '/nodes/lab-a/storage':
             return self._send(200, [
                 {'storage': 'fast-lvm', 'type': 'lvmthin', 'active': 1, 'content': 'images'},
-                {'storage': 'iso-library', 'type': 'dir', 'active': 1, 'content': 'iso'},
+                {'storage': 'iso-library', 'type': 'dir', 'active': 1, 'content': state.get('iso_library_content', 'iso')},
             ])
         if path == '/nodes/lab-a/storage/iso-library/content':
             if parsed.query == 'vmid=250':
@@ -291,7 +291,13 @@ class FakeProxmoxHandler(BaseHTTPRequestHandler):
                 {'volid': 'iso-library:iso/test-installer.iso', 'content': 'iso', 'size': 1024},
                 {'volid': 'iso-library:iso/virtio-drivers.iso', 'content': 'iso', 'size': 2048},
                 {'volid': 'iso-library:backup/ignored.vma.zst', 'content': 'backup', 'size': 4096},
+                *state.get('extra_volumes', []),
             ])
+        if path == '/nodes/lab-a/storage/iso-library/download-url' and self.command == 'POST':
+            if state.get('download_refusal'):
+                return self._send(*state['download_refusal'])
+            state.setdefault('downloads', []).append(fields)
+            return self._send(200, f"UPID:download:{len(state['downloads'])}")
         if path == '/nodes/lab-a/storage/fast-lvm/content' and parsed.query == 'vmid=250':
             if state['fail_reconciliation_volumes']:
                 return self._send(403, None, 'insufficient datastore audit privilege')
@@ -350,6 +356,8 @@ class FakeProxmoxHandler(BaseHTTPRequestHandler):
                 {'n': 2, 't': f"token={state['token_secret']} password=fixture-secret"},
                 {'n': 3, 't': 'operation complete'},
             ])
+        if path.endswith('/status') and '/tasks/' in path and 'UPID:download' in path and state.get('download_exitstatus'):
+            return self._send(200, {'status': 'stopped', 'exitstatus': state['download_exitstatus']})
         if path.endswith('/status') and '/tasks/' in path:
             if state['hold_tasks']:
                 return self._send(200, {'status': 'running'})

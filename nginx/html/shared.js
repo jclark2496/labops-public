@@ -708,6 +708,7 @@ const BUSY = {
   "image-local-user": "Creating a local user", "template-finalize": "Making the template", "image-vm-create": "Creating the build VM",
   "vm-account-create": "Creating a local user", "vm-account-disable": "Disabling a local user", "vm-account-reset": "Resetting a local password",
   "software-chrome": "Installing Google Chrome", "sophos-control": "Updating endpoint protection",
+  "media-download": "Downloading media",
 };
 function opTitle(t) {
   const name = nameOf(t.vmid);
@@ -732,6 +733,7 @@ function opTitle(t) {
     case "template-preparation": return `Prepare image ${name}`;
     case "template-finalize": return `Make a template from ${name}`;
     case "image-vm-create": return `Create build VM ${name}`;
+    case "media-download": return `Add ${t.media?.name || "media"} to ${t.media?.storage || "storage"}`;
     default: return `${t.operation} on ${name}`;
   }
 }
@@ -881,7 +883,7 @@ function renderAttention() {
   for (const e of (state.library.entries || []).filter((e) => e.validation.state !== "available"))
     items.push(`<div class="alert"><span class="dot attention"></span><div class="grow"><strong>${esc(e.name)} has lost its source template</strong><small>The library entry is kept, but it can’t be deployed until template ${e.source.vmid} is back in Proxmox.</small></div><button class="btn small" data-open-entry="${esc(e.id)}">Open</button></div>`);
   for (const t of state.tasks.filter((t) => t.outcome === "failed" && !needsAttention(t) && Date.now() - new Date(t.updatedAt).getTime() < 600000).slice(0, 2))
-    items.push(`<div class="alert bad"><span class="dot failed"></span><div class="grow"><strong>${esc(opTitle(t))} failed</strong><small>${esc(t.recoveryNote || t.progress?.error || "Open Activity for the details.")}</small></div><button class="btn small" data-open-task="${esc(t.id)}">Details</button></div>`);
+    items.push(`<div class="alert bad"><span class="dot failed"></span><div class="grow"><strong>${esc(opTitle(t))} failed</strong><small>${esc(t.error || t.recoveryNote || t.progress?.error || "Open Activity for the details.")}</small></div><button class="btn small" data-open-task="${esc(t.id)}">Details</button></div>`);
   for (const t of state.tasks.filter(isActive))
     items.push(`<div class="alert busy"><span class="dot busy"></span><div class="grow"><strong>${esc(BUSY[t.operation] || "Working on")} ${esc(nameOf(t.targetVmid || t.vmid))}…</strong><div class="indeterminate" role="progressbar" aria-label="In progress"></div></div><button class="btn small btn-quiet" data-open-task="${esc(t.id)}">Activity</button></div>`);
   updateMarkup($("#attention"), items.join(""));
@@ -1562,7 +1564,16 @@ function renderImageBuilds() {
 function describeMedia(image) {
   const file = String(image.volid).split("/").pop();
   const describe = (group, title, variant = "") => ({ group, title, variant, file });
+  if (image.content === "import") return describe("disks", file, (file.split(".").pop() || "").toUpperCase());
   if (image.content !== "iso") return describe("containers", file);
+  const ubuntu = /^ubuntu-(\d{2}\.\d{2}(?:\.\d+)*)-(live-server|desktop)-(amd64|arm64)\.iso$/i.exec(file);
+  if (ubuntu) return describe("os", `Ubuntu ${ubuntu[1]} ${ubuntu[2] === "desktop" ? "Desktop" : "Server"}`, ubuntu[3]);
+  // Microsoft evaluation media, as the evaluation center names it.
+  const evaluation = [[/SERVER_EVAL_x64FRE/i, /^17763\./, "Windows Server 2019"], [/SERVER_EVAL_x64FRE/i, null, "Windows Server 2022"],
+    [/^Windows_Server_2016_Datacenter_EVAL/i, null, "Windows Server 2016"], [/CLIENT_LTSC_EVAL/i, null, "Windows 11 Enterprise LTSC 2024"],
+    [/CLIENTENTERPRISEEVAL/i, /^19045\./, "Windows 10 Enterprise 22H2"], [/CLIENTENTERPRISEEVAL/i, null, "Windows 11 Enterprise"]]
+    .find(([pattern, build]) => pattern.test(file) && (!build || build.test(file)));
+  if (evaluation) return describe("os", evaluation[2], "Evaluation");
   const windows = /^([a-z]{2}-[a-z]{2})_windows_(10|11)_(business|consumer)_editions_version_(\d{2}h[12])_(x64|x86|arm64)_dvd_[a-f0-9]+\.iso$/i.exec(file);
   if (windows) {
     const [, language, release, edition, version, arch] = windows;
@@ -1581,7 +1592,7 @@ function describeMedia(image) {
 }
 function renderMedia() {
   const images = state.storage?.images || [];
-  const groups = { os: [], support: [], other: [], containers: [] }, errors = [];
+  const groups = { os: [], support: [], other: [], disks: [], containers: [] }, errors = [];
   for (const image of images) {
     if (image.unavailable) {
       errors.push(`<p class="error-text">${esc(image.storage)} content unavailable: ${esc(image.error)}</p>`);
@@ -1597,12 +1608,31 @@ function renderMedia() {
       ${build ? `<div class="library-actions"><button class="btn small" data-new-build-iso="${esc(image.volid)}" data-media-node="${esc(image.node || "")}" ${gate()}>Build an image</button></div>` : ""}
       </article>`);
   }
-  const titles = { os: "Operating system installers", support: "Drivers and setup files", other: "Other ISO files", containers: "Container templates" };
+  const titles = { os: "Operating system installers", support: "Drivers and setup files", other: "Other ISO files", disks: "Disk images for import", containers: "Container templates" };
   const sections = Object.entries(groups).filter(([, rows]) => rows.length).map(([group, rows]) =>
     `<section><header class="library-heading"><h2>${titles[group]}</h2></header><div class="library-list">${rows.join("")}</div></section>`);
+  const addButton = state.adapterActive ? '<button class="btn btn-primary" type="button" data-add-media>Add media</button>' : "";
+  updateMarkup($("#mediaHint"), mediaPermissionHint());
   updateMarkup($("#imageList"), sections.join("") + errors.join("") ||
     (!state.adapterActive ? empty("Connect Proxmox to see installer media", "ISOs and container templates are read from your Proxmox storage.", '<button class="btn btn-primary" data-goto="settings">Connect Proxmox</button>')
-      : empty("No installer media found", "No ISO or container template is visible on the configured storage.")));
+      : empty("No installer media yet", "Download an installer from the catalog or an https address straight into Proxmox storage.", addButton)));
+}
+/* ---------- Library media: add from the catalog or a URL ---------- */
+const MEDIA_GROUPS = { windows: "Windows (Microsoft evaluations)", linux: "Linux", security: "Security", drivers: "Drivers" };
+const MEDIA_PRIVILEGE_TEXT = { "Datastore.AllocateTemplate": "Datastore.AllocateTemplate on the storage", "Sys.AccessNetwork": "Sys.AccessNetwork on the node (or Sys.Audit with Sys.Modify on /)" };
+function mediaPermissionHint() {
+  const permissions = state.library?.mediaPermissions;
+  if (!state.adapterActive || permissions?.state !== "missing") return "";
+  return `<div class="locked" id="mediaPermissionHint"><div class="grow"><strong>LabOps can show media but can’t download it yet</strong><small>Its Proxmox token needs ${esc(permissions.missing.map((p) => MEDIA_PRIVILEGE_TEXT[p] || p).join(" and "))}. Media already on storage still works.</small></div><button class="btn btn-primary small" type="button" data-fix-permissions>Repair LabOps token permissions</button></div>`;
+}
+async function openAddMedia(extra = {}) {
+  try { state.mediaCatalog = await api("/media/catalog"); }
+  catch (error) { notice(error.message, "error"); return; }
+  openSheet({ type: extra.entry ? "mediaReview" : extra.url ? "mediaUrl" : "addMedia", ...extra });
+}
+const mediaTargets = (content) => (state.mediaCatalog?.targets || []).filter((t) => t.content.includes(content));
+function mediaTargetOptions(content) {
+  return mediaTargets(content).map((t) => `<option value="${esc(t.node)}|${esc(t.storage)}">${esc(t.storage)} · ${esc(t.node)}${Number.isFinite(t.avail) ? ` · ${bytes(t.avail)} free` : ""}</option>`).join("");
 }
 async function loadConsoleCleanup() {
   const root = $("#consoleCleanup"), request = Symbol(), csrf = state.csrf;
@@ -1666,7 +1696,7 @@ function renderActivity() {
     return updateMarkup(root, empty("No activity yet", state.role === "operator" ? "Your power actions will appear here." : "VM operations and their results appear here."));
   const card = (t) => {
     const { ambiguous, statusClass, statusLabel, friendly } = taskResult(t);
-    const guidance = t.pollUnavailable ? "Showing the last known status. Refresh to check Proxmox again." : t.recoveryNote || "";
+    const guidance = t.pollUnavailable ? "Showing the last known status. Refresh to check Proxmox again." : t.error || t.recoveryNote || "";
     const progress = t.progress || { status: "unknown", lines: [] };
     const check = conclusiveChromeCheck(t);
     const note = friendly === "Installer did not run"
@@ -4220,7 +4250,7 @@ function checkAccountTask(id) {
 function accountTaskResult(task) {
   if (!task) return "";
   const result = taskResult(task);
-  const lines = [...new Set([...(task.progress?.lines || []), task.recoveryNote].filter(Boolean))];
+  const lines = [...new Set([...(task.progress?.lines || []), task.error, task.recoveryNote].filter(Boolean))];
   return `<div class="vm-account-result" role="status"><strong>${esc(opTitle(task))}</strong>
     <small>${accountTime(task.updatedAt || task.createdAt)}</small>
     <span class="chip ${esc(result.statusClass)}">${esc(result.friendly)}</span>
@@ -4649,6 +4679,112 @@ SHEETS.deploy.bind = (sheet) => {
   };
 };
 
+SHEETS.addMedia = () => {
+  const catalog = state.mediaCatalog || { entries: [] }, blocked = catalog.permissions?.state === "missing";
+  const groups = Object.entries(MEDIA_GROUPS).map(([group, title]) => {
+    const rows = catalog.entries.filter((e) => e.group === group).map((e) => `<button type="button" class="choice" data-media-entry="${esc(e.id)}" ${blocked || !mediaTargets(e.content).length ? "disabled" : ""}>
+      <strong>${esc(e.name)}</strong><small>${esc([e.sizeHint, e.evaluation ? `${e.evaluation.days}-day evaluation` : "", e.checksum === "published" ? "Published checksum" : "Fingerprinted on first download"].filter(Boolean).join(" · "))}</small></button>`).join("");
+    return rows ? `<section class="sheet-section"><h3>${esc(title)}</h3><div class="list">${rows}</div></section>` : "";
+  }).join("");
+  const noTarget = !mediaTargets("iso").length ? `<div class="locked"><div class="grow"><strong>No storage here holds ISO images</strong><small>Add “ISO image” to the content of an allowlisted storage in Proxmox (Datacenter → Storage), then refresh.</small></div></div>` : "";
+  return sheetHead("", "Add media", "Library") +
+    `<p class="lede">Proxmox downloads the file straight to its storage and checks it against a checksum. Follow the download in Activity.</p>
+    ${blocked ? mediaPermissionHint() : ""}${noTarget}${readOnlyHint()}${groups}
+    <section class="sheet-section"><h3>Anything else</h3><div class="list"><button type="button" class="choice" data-media-url ${blocked ? "disabled" : ""}><strong>Add from a URL</strong><small>An https address and the file’s checksum. ISO images, or disk images (qcow2, raw, vmdk, OVA) for import.</small></button></div></section>
+    <p class="footnote">You can also upload files under ISO Images in Proxmox storage, then refresh LabOps.</p>`;
+};
+SHEETS.mediaReview = (sheet) => {
+  const entry = (state.mediaCatalog?.entries || []).find((e) => e.id === sheet.entry);
+  if (!entry) return null;
+  const checksum = entry.checksum === "published"
+    ? "The publisher’s checksum is looked up when you start, and Proxmox verifies the download against it."
+    : entry.trusted ? `This source publishes no checksum. LabOps fingerprinted it on ${new Date(entry.trusted.recordedAt).toLocaleDateString()} and Proxmox checks the download against that fingerprint.`
+    : "This source publishes no checksum. LabOps downloads it once to record a SHA-256 fingerprint (trust on first use), then Proxmox downloads it and checks it against that fingerprint. Later downloads of the same file reuse it.";
+  return sheetHead("", entry.name, "Add media") +
+    `<p class="lede">${esc(entry.description)}</p>
+    <form id="mediaReviewForm" class="form sheet-section">${readOnlyHint()}
+      <dl class="facts"><div><dt>Size</dt><dd>${esc(entry.sizeHint || "Unknown")}</dd></div><div><dt>Checksum</dt><dd>${esc(checksum)}</dd></div><div><dt>Source</dt><dd><a href="${esc(entry.homepage)}" target="_blank" rel="noopener noreferrer">${esc(new URL(entry.homepage).hostname)}</a></dd></div></dl>
+      ${entry.caveat ? `<p class="hint">${esc(entry.caveat)}</p>` : ""}
+      ${entry.evaluation ? `<div class="locked" id="mediaEvaluation"><div class="grow"><strong>Expires ${esc(entry.evaluation.days)} days after installation</strong><small>${esc(entry.evaluation.note)}</small></div></div>
+        <label class="check-line"><input type="checkbox" id="mediaAcceptTerms" required> I accept Microsoft’s <a href="${esc(entry.evaluation.termsUrl)}" target="_blank" rel="noopener noreferrer">evaluation terms</a> for ${esc(entry.name)}</label>` : ""}
+      ${entry.checksum !== "published" && entry.trusted ? `<label class="check-line"><input type="checkbox" id="mediaFingerprintAgain"> Fingerprint it again (choose this if the publisher replaced the file)</label>` : ""}
+      <label>Save to<select id="mediaTarget" required>${mediaTargetOptions(entry.content)}</select></label>
+      <p id="mediaError" class="form-error" role="alert"></p>
+      <div class="actions"><button id="mediaSubmit" class="btn btn-primary" ${gate()}>Download to Proxmox</button><button type="button" class="btn btn-quiet" data-add-media>Back</button></div>
+    </form>`;
+};
+async function submitMedia(source, label, extra, button) {
+  const [node, storage] = $("#mediaTarget").value.split("|");
+  $("#mediaError").textContent = "";
+  button.disabled = true;
+  try {
+    const { task } = await api("/media/downloads", { method: "POST", body: JSON.stringify({ source, node, storage, ...extra, confirmation: `ADD MEDIA ${label} TO ${storage}` }) });
+    closeSheet();
+    notice(`${task.media?.name || label} is downloading to ${storage}. Follow it in Activity.`);
+    await loadAll();
+  } catch (error) {
+    $("#mediaError").textContent = error.message;
+    button.disabled = false;
+  }
+}
+SHEETS.mediaReview.bind = (sheet) => {
+  $("#mediaReviewForm").onsubmit = (event) => {
+    event.preventDefault();
+    const extra = {};
+    if ($("#mediaAcceptTerms")) extra.acceptEvaluationTerms = $("#mediaAcceptTerms").checked;
+    if ($("#mediaFingerprintAgain")?.checked) extra.fingerprintAgain = true;
+    submitMedia({ catalog: sheet.entry }, sheet.entry, extra, $("#mediaSubmit"));
+  };
+};
+const MEDIA_CHECKSUM_LENGTH = { md5: 32, sha1: 40, sha224: 56, sha256: 64, sha384: 96, sha512: 128 };
+function mediaUrlFilename(url, content, compression) {
+  let name = "";
+  try { name = decodeURIComponent(new URL(url).pathname.split("/").pop() || ""); } catch { return ""; }
+  if (compression) name = name.replace(new RegExp(`\\.${compression}$`), "");
+  name = name.replace(/[^A-Za-z0-9._-]+/g, "_").replace(/^[._-]+/, "").slice(0, 160);
+  return content === "iso" ? name.replace(/\.(iso|img)$/i, (ext) => ext.toLowerCase()) : name;
+}
+SHEETS.mediaUrl = () => {
+  const c = state.mediaCatalog || {}, features = c.features || {};
+  return sheetHead("", "Add from a URL", "Add media") +
+    `<p class="lede">Proxmox downloads the file and checks it against the checksum you paste. LabOps only accepts https addresses.</p>
+    <form id="mediaUrlForm" class="form sheet-section" autocomplete="off">${readOnlyHint()}
+      <label>File address<input id="mediaUrl" type="url" required maxlength="2048" placeholder="https://example.org/images/installer.iso" spellcheck="false" data-autofocus></label>
+      <label>Kind<select id="mediaContent"><option value="iso">Installer media (ISO)</option><option value="import" ${features.importContent ? "" : "disabled"}>Disk image for import (qcow2, raw, vmdk, OVA)${features.importContent ? "" : " · needs Proxmox 8.4 or later"}</option></select></label>
+      <div class="field-grid two"><label>Checksum type<select id="mediaAlgorithm">${(c.custom?.algorithms || ["sha256"]).map((a) => `<option ${a === "sha256" ? "selected" : ""}>${esc(a)}</option>`).join("")}</select></label>
+        <label id="mediaCompressionLabel">Compressed as<select id="mediaCompression"><option value="">Not compressed</option>${(c.custom?.compression || []).map((a) => `<option>${esc(a)}</option>`).join("")}</select></label></div>
+      <label>Checksum<input id="mediaChecksum" required spellcheck="false" placeholder="Paste the publisher’s checksum"><span class="field-help">Required. For a compressed file, the checksum of the download as published.</span></label>
+      <label>Save as<input id="mediaFilename" required maxlength="160" spellcheck="false"><span class="field-help">Letters, numbers, dots, dashes and underscores.</span></label>
+      <label>Save to<select id="mediaTarget" required></select></label>
+      <p id="mediaError" class="form-error" role="alert"></p>
+      <div class="actions"><button id="mediaSubmit" class="btn btn-primary" ${gate()}>Download to Proxmox</button><button type="button" class="btn btn-quiet" data-add-media>Back</button></div>
+    </form>`;
+};
+SHEETS.mediaUrl.bind = () => {
+  let named = false;
+  const sync = () => {
+    const content = $("#mediaContent").value;
+    $("#mediaCompressionLabel").hidden = content !== "iso";
+    if (content !== "iso") $("#mediaCompression").value = "";
+    if (!named) $("#mediaFilename").value = mediaUrlFilename($("#mediaUrl").value, content, $("#mediaCompression").value);
+    const current = $("#mediaTarget").value;
+    $("#mediaTarget").innerHTML = mediaTargetOptions(content) || '<option value="" disabled selected>No allowlisted storage holds this kind of file</option>';
+    if ([...$("#mediaTarget").options].some((o) => o.value === current)) $("#mediaTarget").value = current;
+  };
+  $("#mediaFilename").oninput = () => { named = true; };
+  ["#mediaUrl", "#mediaContent", "#mediaCompression"].forEach((id) => { $(id).oninput = sync; $(id).onchange = sync; });
+  sync();
+  $("#mediaUrlForm").onsubmit = (event) => {
+    event.preventDefault();
+    const algorithm = $("#mediaAlgorithm").value, checksum = $("#mediaChecksum").value.trim().toLowerCase();
+    if (!new RegExp(`^[0-9a-f]{${MEDIA_CHECKSUM_LENGTH[algorithm]}}$`).test(checksum)) {
+      $("#mediaError").textContent = `A ${algorithm} checksum is ${MEDIA_CHECKSUM_LENGTH[algorithm]} hexadecimal characters.`;
+      return;
+    }
+    const filename = $("#mediaFilename").value.trim(), compression = $("#mediaCompression").value;
+    submitMedia({ url: $("#mediaUrl").value.trim(), filename, content: $("#mediaContent").value, checksum, algorithm, ...(compression ? { compression } : {}) }, filename, {}, $("#mediaSubmit"));
+  };
+};
 SHEETS.add = () => sheetHead("", "Add template", "") +
   `<div class="sheet-section list"><button id="addLibraryTemplateBtn" class="choice" data-register="" ${state.templates.length ? "" : "disabled"}><strong>Add an existing Proxmox template</strong><small>${state.templates.length ? "Save a version and default sizing." : "No templates are visible in Proxmox yet."}</small></button><button class="choice" data-new-build ${gate()}><strong>Build an image from installer media</strong><small>LabOps creates a VM with an ISO attached. You install the OS, then turn it into a template.</small></button></div>
   <p class="footnote">Add ISO and disk files in Proxmox storage.</p>`;
@@ -5223,8 +5359,11 @@ function startPolling() {
       if (taskChanged || templatesDue) {
         // A task may have started and finished between ticks.
         lastTemplateAttempt = Date.now();
-        const [builds, templates] = await Promise.allSettled([taskChanged && api("/image-builds"), api("/templates"), taskChanged && !due && readInventory()]);
+        // Media downloads change what's on storage, so the Installer media list follows them.
+        const mediaChanged = taskChanged && state.tasks.some((t) => ["media-download", "disk-image-import"].includes(t.operation));
+        const [builds, templates, , media] = await Promise.allSettled([taskChanged && api("/image-builds"), api("/templates"), taskChanged && !due && readInventory(), mediaChanged && api("/storage")]);
         if (generation !== state.workspaceLoad) return;
+        if (mediaChanged && media.status === "fulfilled" && media.value) state.storage = media.value;
         if (taskChanged && builds.status === "fulfilled") state.imageBuilds = builds.value.builds || [];
         if (templates.status === "fulfilled") state.templates = templates.value.templates || [];
         if (taskChanged && !running) state.snapshots = {};
@@ -5564,6 +5703,9 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-pick-source"))) { const [kind, id] = el.dataset.pickSource.split(":"); return openSheet({ type: "deploy", kind, id: kind === "template" ? Number(id) : id }); }
   if ((el = hit("data-deploy-change")) || (el = hit("data-deploy-open"))) return openSheet({ type: "deploy" });
   if ((el = hit("data-register"))) return openSheet({ type: "register", vmid: Number(el.dataset.register) || null });
+  if ((el = hit("data-media-entry"))) return openSheet({ type: "mediaReview", entry: el.dataset.mediaEntry });
+  if ((el = hit("data-media-url"))) return openSheet({ type: "mediaUrl" });
+  if ((el = hit("data-add-media"))) return openAddMedia();
   if ((el = hit("data-new-build-iso"))) return openSheet({ type: "newBuild", iso: el.dataset.newBuildIso, node: el.dataset.mediaNode });
   if ((el = hit("data-new-build"))) return openSheet({ type: "newBuild" });
   if ((el = hit("data-open-instance"))) return go(instancePath({id:Number(el.dataset.openInstance)}));

@@ -1074,6 +1074,7 @@ function validateState(value) {
     if (t.instanceId !== undefined && !/^[0-9a-f-]{36}$/.test(t.instanceId))
       throw new Error("Durable task instance linkage is invalid");
   }
+  if (!validMediaTrust(value.mediaTrust)) throw new Error("Durable media fingerprints are invalid");
   if (value.desktopObservations !== undefined && (!value.desktopObservations || typeof value.desktopObservations !== "object" ||
       Array.isArray(value.desktopObservations) || Object.entries(value.desktopObservations).some(([id, observation]) =>
       !/^\d+$/.test(id) || !/^[a-f0-9]{64}$/.test(observation?.revision || "") || !validTime(observation?.issuedAt))))
@@ -2188,7 +2189,7 @@ class Demo {
         storage: "iso-library",
         type: "dir",
         status: "available",
-        content: "iso,vztmpl",
+        content: "iso,vztmpl,import",
         total: 536870912000,
         used: 128849018880,
         avail: 408021893120,
@@ -2311,7 +2312,9 @@ function config() {
       delete: DELETE_IDS.length > 0,
       bulkTeardown: DELETE_IDS.length > 0,
       arbitraryCommands: false,
-      externalDownloads: false,
+      // Library media: LabOps looks up catalog versions and checksums over https; Proxmox downloads the file.
+      externalDownloads: true,
+      libraryMediaDownload: true,
       library: true,
       libraryTemplateRegistration: true,
       libraryTemplateDeploy: true,
@@ -2659,14 +2662,14 @@ async function storage() {
           used: measurement(s.used),
           avail: measurement(s.avail),
         });
-        if (/\b(iso|vztmpl)\b/.test(s.content || ""))
+        if (/\b(iso|vztmpl|import)\b/.test(s.content || ""))
           try {
             let c = await client.request(
               "GET",
               `/nodes/${encodeURIComponent(node)}/storage/${encodeURIComponent(s.storage)}/content`,
             );
             images.push(
-              ...c.filter((x) => x.content === "iso" || x.content === "vztmpl").map((x) => ({
+              ...c.filter((x) => ["iso", "vztmpl", "import"].includes(x.content)).map((x) => ({
                 node,
                 storage: s.storage,
                 volid: x.volid,
@@ -2769,6 +2772,10 @@ function taskView(t) {
     profile: t.profile || null,
     libraryEntryId: t.libraryEntryId || null,
     instanceId: t.instanceId || null,
+    ...(MEDIA_OPERATIONS.includes(t.operation) ? { media: t.media ? { entryId: t.media.entryId, name: t.media.name, version: t.media.version || null,
+      filename: t.media.filename, storage: t.media.storage, content: t.media.content, phase: t.media.phase || null,
+      checksumSource: t.media.checksumSource || null, sourceHost: t.media.url ? new URL(t.media.url).hostname : null } : null,
+      error: t.error || null } : {}),
     reconciliation: t.reconciliation || null,
     ...(t.accountProof ? { canCheckAccount: t.state === "manual-reconciliation" } : {}),
     canReconcileAbsentClone: t.operation === "clone" && t.state === "manual-reconciliation" && !t.upid,
@@ -3618,6 +3625,8 @@ async function chromeRequest(req, kind, raw, data, inspect) {
 
 /* ---------- Sophos: glue between Proxmox, the guest runner and the Sophos module ---------- */
 const VM_ACCOUNT_OPERATIONS = ["vm-account-create", "vm-account-disable", "vm-account-reset"];
+// Library media tasks keep Proxmox's failure reason, worded for people, so Activity can say what went wrong.
+const MEDIA_OPERATIONS = ["media-download", "disk-image-import"];
 const GUEST_OPERATIONS = ["lab-bench-configure", "template-preparation", "sophos-install", "image-local-user", "software-chrome"];
 
 // Detection Pack catalog + the guest dispatcher the simulations pilot uses to run labops-detect on VM 200.
@@ -4432,7 +4441,8 @@ async function taskProgress(t) {
   try {
     const rows = await client.request(
       "GET",
-      `/nodes/${encodeURIComponent(t.node)}/tasks/${encodeURIComponent(t.upid)}/log?start=0&limit=50`,
+      // A long download logs a progress line per chunk, so read far enough to show the latest ones.
+      `/nodes/${encodeURIComponent(t.node)}/tasks/${encodeURIComponent(t.upid)}/log?start=0&limit=${MEDIA_OPERATIONS.includes(t.operation) ? 5000 : 50}`,
     );
     t.progress = {
       source: "proxmox-task-log", status: "available",
@@ -4531,6 +4541,7 @@ async function refreshOnce(t) {
   if (s.exitstatus !== "OK") {
     t.state = "complete";
     t.outcome = "failed";
+    if (MEDIA_OPERATIONS.includes(t.operation)) t.error = mediaTaskError(s.exitstatus);
     t.updatedAt = new Date().toISOString();
     persistTasks();
     return t;
@@ -4761,6 +4772,205 @@ function libraryEntryView(entry, observed = null) {
     } : { detail: "The allowlisted Proxmox template was not found. The catalog entry was retained." }) },
     storage: { state: "catalog-metadata-only", detail: "LabOps stores this catalog record; Proxmox retains the source template and disks." },
   };
+}
+/* ---------- Library media: download installer ISOs and disk images into Proxmox storage ----------
+   Proxmox fetches the file itself (download-url) and verifies the checksum LabOps passes. LabOps
+   only looks up the version, the exact URL and the checksum, or, for a source that publishes none,
+   fingerprints the file once and remembers that fingerprint for the next download of the same URL.
+   Every download is a durable task in Activity. */
+const media = require("./media.js");
+const MEDIA_TASK_MS = 6 * 3600 * 1000;
+function mediaFetcher() {
+  // Tests answer lookups from a fixture file instead of the internet. Never read outside tests.
+  if (!TEST || !env.LABOPS_TEST_MEDIA_FIXTURES) return undefined;
+  const fixtures = JSON.parse(fs.readFileSync(env.LABOPS_TEST_MEDIA_FIXTURES, "utf8"));
+  return async (url, { method = "GET", onData } = {}) => {
+    const row = fixtures[url];
+    if (!row) return { status: 404, headers: {}, body: "" };
+    const body = Buffer.from(row.body || "", "utf8");
+    if (onData && method !== "HEAD" && (row.status || 200) === 200) { onData(body); return { status: 200, headers: row.headers || {}, body: "", bytes: body.length }; }
+    return { status: row.status || 200, headers: row.headers || {}, body: method === "HEAD" ? "" : body.toString("utf8") };
+  };
+}
+const mediaTrustKey = (url) => sha256(`media-trust:${url}`);
+function mediaTrust(url) {
+  return durableState.mediaTrust?.[mediaTrustKey(url)] || null;
+}
+function validMediaTrust(value) {
+  // Runs while durable state loads, before the shared helpers further down are defined.
+  const plainObject = (item) => Boolean(item && typeof item === "object" && !Array.isArray(item));
+  return value === undefined || plainObject(value) && Object.entries(value).every(([key, row]) => /^[a-f0-9]{64}$/.test(key) &&
+    plainObject(row) && typeof row.url === "string" && row.url.startsWith("https://") && /^[a-f0-9]{64}$/.test(row.sha256 || "") &&
+    Number.isInteger(row.bytes) && row.bytes > 0 && validTime(row.recordedAt) && typeof row.entryId === "string");
+}
+let pveFeatureCache = null;
+async function pveFeatures() {
+  if (DEMO) return { version: "9.0 (synthetic)", importContent: true, ova: true, diskImport: true };
+  if (pveFeatureCache && pveFeatureCache.client === client && Date.now() - pveFeatureCache.at < 300000) return pveFeatureCache.value;
+  const pve = client, raw = await pve.request("GET", "/version").catch(() => null);
+  const [major, minor] = String(raw?.version || "").split(".").map((part) => Number.parseInt(part, 10) || 0);
+  const atLeast = (a, b) => major > a || major === a && minor >= b;
+  // 8.3 imports OVAs from storage with "import" content; 8.4 also downloads disk images into it.
+  const value = { version: raw?.version || null, importContent: atLeast(8, 4), ova: atLeast(8, 3), diskImport: atLeast(8, 4) };
+  if (pve === client && raw) pveFeatureCache = { client: pve, at: Date.now(), value };
+  return value;
+}
+async function mediaTargets() {
+  const { storages, images } = await storage();
+  const targets = storages.filter((s) => s.status === "available").map((s) => ({
+    node: s.node, storage: s.storage, content: ["iso", "import"].filter((kind) => s.content.split(",").includes(kind)), avail: s.avail,
+  })).filter((t) => t.content.length);
+  return { targets, images };
+}
+function mediaPermissionError(permissions) {
+  const help = { "Datastore.AllocateTemplate": "Datastore.AllocateTemplate on the storage", "Sys.AccessNetwork": "Sys.AccessNetwork on the node (or Sys.Audit with Sys.Modify on /)" };
+  return media.mediaError(`LabOps's Proxmox token can't add media yet. It needs ${permissions.missing.map((p) => help[p] || p).join(" and ")}. Open Settings → Management and choose Repair LabOps token permissions.`, 403);
+}
+function mediaTaskError(exitstatus) {
+  const text = String(exitstatus || "").slice(0, 300);
+  if (/checksum mismatch/i.test(text)) return "The downloaded file didn't match its checksum, so Proxmox discarded it. If the publisher replaced the file, add it again; for a trust-on-first-use entry choose Fingerprint again.";
+  if (/refusing to override|already exists/i.test(text)) return "A file with this name is already on that storage.";
+  if (/permission|not allowed|403/i.test(text)) return "Proxmox refused the download: the LabOps token is missing a permission. Open Settings → Management.";
+  if (/no space|disk full|quota/i.test(text)) return "The storage ran out of space during the download.";
+  return `Proxmox couldn't finish the download: ${clean({ message: text }) || "unknown error"}`;
+}
+async function mediaCatalog() {
+  const [permissions, features, { targets, images }] = await Promise.all([
+    mediaPermissions().catch(() => ({ state: "unknown", missing: [] })),
+    pveFeatures(),
+    mediaTargets().catch(() => ({ targets: [], images: [] })),
+  ]);
+  return {
+    entries: media.CATALOG.map((entry) => ({ ...media.catalogView(entry),
+      trusted: Object.values(durableState.mediaTrust || {}).filter((row) => row.entryId === entry.id)
+        .sort((a, b) => b.recordedAt.localeCompare(a.recordedAt)).slice(0, 1).map((row) => ({ sha256: row.sha256, recordedAt: row.recordedAt, bytes: row.bytes }))[0] || null })),
+    custom: { algorithms: Object.keys(media.ALGORITHMS), compression: media.ISO_COMPRESSION, importExtensions: media.IMPORT_EXTENSIONS, httpsOnly: true },
+    targets, features, permissions,
+    onStorage: images.filter((image) => ["iso", "import"].includes(image.content)).length,
+  };
+}
+function demoMediaFilename(entry) {
+  return entry.id === "kali-installer" ? "kali-linux-2026.3-installer-amd64.iso" : `${entry.id}.iso`;
+}
+async function submitMediaDownload(t) {
+  const m = t.media;
+  t.media.phase = "submitting";
+  t.updatedAt = new Date().toISOString();
+  persistTasks();
+  const fields = { url: m.url, filename: m.filename, content: m.content, checksum: m.checksum.value, "checksum-algorithm": m.checksum.algorithm,
+    ...(m.compression ? { compression: m.compression } : {}) };
+  let upid;
+  try {
+    upid = await client.request("POST", `/nodes/${encodeURIComponent(t.node)}/storage/${encodeURIComponent(m.storage)}/download-url`, fields);
+  } catch (error) {
+    if (error.upstreamStatus === 403) throw mediaPermissionError({ missing: ["Datastore.AllocateTemplate", "Sys.AccessNetwork"] });
+    if (error.upstreamStatus >= 400 && error.upstreamStatus < 500) throw media.mediaError(`Proxmox refused the download: ${clean(error).replace(/^Proxmox request failed \(\d+\): /, "")}`, 400);
+    throw error;
+  }
+  t.media.phase = "downloading";
+  return upid;
+}
+async function fingerprintThenDownload(t, hosts) {
+  try {
+    t.progress = { source: "labops-fingerprint", status: "available", lines: [`Fingerprinting ${t.media.filename} before Proxmox downloads it (this source publishes no checksum).`] };
+    persistTasks();
+    const print = await media.fingerprint(t.media.url, { hosts, fetcher: mediaFetcher(), onProgress: (bytes) => {
+      t.progress.lines.push(`Fingerprinted ${(bytes / 1024 ** 3).toFixed(1)} GB`);
+      t.progress.lines = t.progress.lines.slice(-40);
+      t.updatedAt = new Date().toISOString();
+    } });
+    durableState.mediaTrust = { ...(durableState.mediaTrust || {}), [mediaTrustKey(t.media.url)]: {
+      entryId: t.media.entryId || "custom", url: t.media.url, sha256: print.sha256, bytes: print.bytes, recordedAt: new Date().toISOString() } };
+    persistState();
+    t.media.checksum = { algorithm: "sha256", value: print.sha256, source: "trust-on-first-use" };
+    t.progress.lines.push(`Recorded SHA-256 ${print.sha256} (${print.bytes} bytes). Proxmox will verify the download against it.`);
+    audit("media.fingerprint.recorded", { taskId: t.id, entryId: t.media.entryId, sha256: print.sha256, bytes: print.bytes });
+  } catch (error) {
+    t.state = "complete"; t.outcome = "failed"; t.updatedAt = new Date().toISOString();
+    t.error = error.publicMessage || "LabOps couldn't fingerprint the file. Nothing was sent to Proxmox.";
+    t.progress.lines.push(t.error);
+    persistTasks();
+    return;
+  }
+  try {
+    acceptSubmission(t, await submitMediaDownload(t));
+  } catch (error) {
+    const definite = Boolean(error.publicMessage);
+    t.state = definite ? "complete" : "manual-reconciliation";
+    t.outcome = definite ? "failed" : "ambiguous";
+    t.error = definite ? error.publicMessage : null;
+    t.recoveryNote = definite ? null : "LabOps lost contact with Proxmox while starting the download. Check the storage and Proxmox's task list before trying again.";
+    t.updatedAt = new Date().toISOString();
+    persistTasks();
+  }
+}
+async function startMediaDownload(b) {
+  mutation();
+  if (!b || typeof b !== "object" || Object.keys(b).some((key) => !["source", "node", "storage", "acceptEvaluationTerms", "fingerprintAgain", "confirmation"].includes(key)))
+    throw err(400, "A media download accepts source, node, storage, acceptEvaluationTerms, fingerprintAgain and confirmation");
+  const n = node(b.node), s = store(b.storage);
+  let entry = null, custom = null;
+  if (b.source && typeof b.source === "object" && b.source.catalog !== undefined) {
+    if (Object.keys(b.source).length !== 1) throw err(400, "A catalog download names only the catalog entry");
+    entry = media.catalogEntry(b.source.catalog);
+    if (!entry) throw err(404, "That catalog entry doesn't exist");
+    if (entry.evaluation && b.acceptEvaluationTerms !== true)
+      throw err(400, `Accept Microsoft's evaluation terms for ${entry.name} first. Evaluation media expires ${entry.evaluation.days} days after installation.`);
+  } else custom = media.validateCustom(b.source);
+  if (b.fingerprintAgain !== undefined && typeof b.fingerprintAgain !== "boolean") throw err(400, "fingerprintAgain must be true or false");
+  const label = entry ? entry.id : custom.filename;
+  confirm(b.confirmation, `ADD MEDIA ${label} TO ${s}`);
+  const content = entry ? entry.content : custom.content;
+  const [permissions, features, { targets, images }] = await Promise.all([mediaPermissions(), pveFeatures(), mediaTargets()]);
+  if (permissions.state === "missing") throw mediaPermissionError(permissions);
+  const target = targets.find((row) => row.node === n && row.storage === s);
+  if (!target || !target.content.includes(content))
+    throw err(409, content === "iso" ? `Storage ${s} on ${n} doesn't hold ISO images. Choose another, or add "ISO image" to its content in Proxmox.`
+      : `Storage ${s} on ${n} doesn't hold disk images for import. Add "Import" to its content in Proxmox (Datacenter → Storage).`);
+  if (content === "import" && !features.importContent) throw err(409, `Downloading disk images needs Proxmox 8.4 or later (this server reports ${features.version || "an unknown version"}).`);
+  audit("media.download.requested", { node: n, storage: s, entryId: entry?.id || null, custom: Boolean(custom) });
+  if (DEMO) {
+    const filename = entry ? demoMediaFilename(entry) : custom.filename;
+    const volid = `${s}:${content}/${filename}`;
+    if (images.some((image) => image.volid === volid)) throw err(409, `${filename} is already on ${s}`);
+    return demoTask({ node: n, operation: "media-download", media: { entryId: entry?.id || null, name: entry?.name || filename, filename, storage: s, content, checksumSource: entry ? media.catalogView(entry).checksum : "pasted" }, deadline: Date.now() + MEDIA_TASK_MS },
+      () => client.images.push({ node: n, storage: s, volid, content, size: entry?.id === "virtio-win" ? 876609536 : 4294967296 }));
+  }
+  let resolved;
+  try { resolved = entry ? await media.resolveEntry(entry, { fetcher: mediaFetcher() }) : custom; }
+  catch (error) { throw error.publicMessage ? error : media.mediaError(`LabOps couldn't look up ${entry?.name || "the file"}`); }
+  const volid = `${s}:${content}/${resolved.filename}`;
+  if (images.some((image) => image.node === n && image.volid === volid)) throw err(409, `${resolved.filename} is already on ${s}. Remove it in Proxmox first if you want to download it again.`);
+  if ([...tasks.values()].some((t) => t.operation === "media-download" && t.node === n && t.media?.storage === s && t.media?.filename === resolved.filename && ["submitting", "running"].includes(t.state)))
+    throw err(409, `${resolved.filename} is already downloading to ${s}`);
+  const base = { node: n, operation: "media-download", deadline: Date.now() + MEDIA_TASK_MS,
+    media: { entryId: entry?.id || null, name: entry?.name || resolved.filename, version: resolved.version || null, url: resolved.url, filename: resolved.filename,
+      storage: s, content, compression: resolved.compression || null, checksum: resolved.checksum, checksumSource: resolved.checksum?.source || "trust-on-first-use", phase: "resolved" } };
+  if (!resolved.checksum) {
+    const trusted = b.fingerprintAgain ? null : mediaTrust(resolved.url);
+    if (trusted) base.media.checksum = { algorithm: "sha256", value: trusted.sha256, source: "trusted" };
+  }
+  if (base.media.checksum) {
+    base.media.checksumSource = base.media.checksum.source;
+    const t = beginSubmission(base);
+    try { return acceptSubmission(t, await submitMediaDownload(t)); }
+    catch (error) {
+      if (!error.publicMessage) {
+        t.state = "manual-reconciliation"; t.outcome = "ambiguous"; t.updatedAt = new Date().toISOString();
+        t.recoveryNote = "LabOps lost contact with Proxmox while starting the download. Check the storage and Proxmox's task list before trying again.";
+        persistTasks();
+        throw error;
+      }
+      tasks.delete(t.id); persistTasks();
+      throw error;
+    }
+  }
+  base.media.phase = "fingerprinting";
+  base.media.checksumSource = "trust-on-first-use";
+  const t = beginSubmission(base);
+  const hosts = entry?.resolve.version.hosts || null;
+  fingerprintThenDownload(t, entry?.id === "virtio-win" ? ["fedorapeople.org"] : hosts);
+  return taskView(t);
 }
 /* What the Library's media actions can do with the current token. Cached briefly because the Library
    page is refreshed often; a repair clears it. */
@@ -6437,6 +6647,12 @@ async function handleRequest(req, res) {
     }
     if (path === "/storage" && req.method === "GET")
       return send(res, 200, await storage());
+    if (path === "/media/catalog" && req.method === "GET")
+      return send(res, 200, await mediaCatalog());
+    if (path === "/media/downloads" && req.method === "POST") {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      return send(res, 202, { task: await startMediaDownload(await body(req)) });
+    }
     const cleanupInspection = path.match(/^\/console-cleanup\/([0-9a-f-]{36})\/inspect$/);
     if (path === "/console-cleanup" || cleanupInspection) {
       if (auth.type !== "session") throw err(403, "Owner access required");
@@ -6512,7 +6728,7 @@ async function handleRequest(req, res) {
       audit("request.failed", { path, status, error: clean(e) });
     if (e instanceof ConsoleGrantError) return send(res, status, { error: e.userMessage });
     return send(res, status, {
-      error: status >= 500 ? "Upstream operation failed" : clean(e),
+      error: e.publicMessage ? clean({ message: e.publicMessage }) : status >= 500 ? "Upstream operation failed" : clean(e),
       ...(diagnosticMessage(e.accountDiagnostic) ? {diagnostic:e.accountDiagnostic} : {}),
     });
   }
@@ -6555,6 +6771,16 @@ async function reconcileStartup() {
       task.recoveryNote = task.operation === "template-preparation"
         ? "LabOps restarted during template preparation. Inspect the exact guest; finalization is blocked and the action was not repeated."
         : "LabOps restarted during a guest job. Inspect the exact guest; the allowlisted action was not repeated."; persistTasks(); continue;
+    }
+    if (task.operation === "media-download" && task.state === "submitting") {
+      const fingerprinting = task.media?.phase === "fingerprinting";
+      task.state = fingerprinting ? "complete" : "manual-reconciliation";
+      task.outcome = fingerprinting ? "failed" : "ambiguous";
+      task.updatedAt = new Date().toISOString();
+      if (fingerprinting) task.error = "LabOps restarted while fingerprinting the file. Nothing was sent to Proxmox; add it again.";
+      else task.recoveryNote = "LabOps restarted while asking Proxmox to start the download. Check the storage and Proxmox's task list before trying again.";
+      persistTasks();
+      continue;
     }
     if (task.state === "submitting") {
       task.state = "manual-reconciliation";
