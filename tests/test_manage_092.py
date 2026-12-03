@@ -164,16 +164,22 @@ class Manage092Tests(MediaBrowserTests):
     def test_wrong_os_override_sets_the_other_system(self):
         with sync_playwright() as playwright:
             browser, page = self.open(playwright)
+            seen = []
+            page.on('request', lambda request: seen.append((request.method, request.url.split('/api')[-1])))
             button = page.locator('#guestSetupSteps .status-line button[data-guest-os]')
-            button.wait_for(state='attached')
-            # Playwright's own click can wait forever for a "stable" element while the sheet re-renders in the
-            # background; a DOM click reaches the same delegated handler.
-            button.evaluate('el => el.click()')
+            self.assertEqual(button.count(), 1)
+            self.assertEqual(button.get_attribute('data-guest-os'), 'linux')
+            button.dispatch_event('click')
             for _ in range(50):
-                if self.calls:
+                if any(method == 'PUT' and url.endswith('/guest-setup/os') for method, url in seen):
                     break
                 page.wait_for_timeout(100)
+            self.assertTrue(any(method == 'PUT' and url.endswith('/guest-setup/os') for method, url in seen), seen)
             self.assertTrue(any(method == 'PUT' and url.endswith('/guest-setup/os') and json.loads(body) == {'os': 'linux'} for method, url, body in self.calls), self.calls)
+            # The card now says Linux and offers the way back.
+            page.wait_for_function("document.querySelector('#guestSetupSteps .status-line')?.textContent.includes('Linux')")
+            self.assertIn('Wrong OS? Use Windows', page.locator('#guestSetupSteps .status-line').inner_text())
+            self.assertEqual(self.errors, [])
             browser.close()
 
     def test_a_stopped_machine_locks_settings_with_one_banner_and_the_next_action(self):
