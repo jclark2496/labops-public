@@ -76,7 +76,15 @@ Build a new template without leaving LabOps. The **Image builds** tab walks thro
 
 ![Installer media: the ISO files and container templates already on the server's storage](docs/screenshots/installer-media.png)
 
-**Installer media** lists the ISO files and container templates already on your allowlisted storage. Upload them in Proxmox, then refresh. LabOps never downloads or uploads images itself.
+**Installer media** lists the ISO files, container templates and disk images on your allowlisted storage. **Add media** has Proxmox download a file straight into that storage (Proxmox's `download-url`), and each download is a task in **Activity** with a clear error if it fails:
+
+- **Built-in catalog.** Kali installer; Windows Server 2022, 2019 and 2016, Windows 11 Enterprise, Windows 11 LTSC 2024 and Windows 10 Enterprise 22H2 (Microsoft evaluation media); VirtIO drivers for Windows; and Ubuntu 24.04 and 26.04, server and desktop. LabOps works out the current file and its address when you choose it, over https only. Ubuntu and Kali are checked against their published SHA-256. Windows evaluation media asks you to accept Microsoft's evaluation terms and says when it expires (180 days for Server, 90 for client editions). Windows and VirtIO publish no checksum LabOps can read, so LabOps fingerprints the file once (trust on first use) and Proxmox checks later downloads of the same address against that SHA-256. VirtIO is pinned to its versioned archive address.
+- **Your own address.** Any https address, with the SHA-256 you paste. LabOps won't download a custom file without one.
+- **Disk images.** A `.qcow2`, `.raw` or `.vmdk` disk (Proxmox 8.4 or later) or an `.ova` appliance (Proxmox 8.3 or later) can be downloaded as import content. **Make a build VM** imports it with `import-from` into a new VM in the template ID range, with a Linux or Windows (UEFI, TPM) preset; an OVA uses the settings in its manifest. Then finish it as a template like any other build. LabOps checks the Proxmox version first and says what is needed when it is too old.
+
+Uploading a file from your computer still happens in Proxmox (**Storage > ISO Images > Upload**). Without the two Library media privileges the Library still lists what is on storage and shows what to grant.
+
+**Library entries** can be edited (name, version, notes, clone defaults) and removed; removing forgets the LabOps record and leaves the Proxmox template alone. **Save a VM as a new version** makes a full copy of a stopped VM, turns the copy into a template and adds it as the next version with a changelog; the entry lists its version history.
 
 ### Run each machine
 
@@ -573,7 +581,7 @@ LabOps follows [semantic versioning](https://semver.org). The running version is
 Software updates**, and returned by `GET /api/version`:
 
 ```json
-{ "name": "LabOps", "version": "0.7.1", "packVersion": "0.6.1",
+{ "name": "LabOps", "version": "0.8.0", "packVersion": "0.6.1",
   "channel": "stable", "image": "ghcr.io/jclark2496/labops", "repo": "jclark2496/labops-public" }
 ```
 
@@ -588,7 +596,7 @@ to `main` publishes a `:beta` image for the beta channel. The workflow uses only
 Cut a release by bumping `VERSION`, committing, then:
 
 ```bash
-git tag v0.7.1 && git push origin v0.7.1   # tag must match the VERSION file
+git tag v0.8.0 && git push origin v0.8.0   # tag must match the VERSION file
 ```
 
 ### Run a Fusion validation from the terminal
@@ -611,7 +619,7 @@ Each invocation prompts for the LabOps owner username and password with input hi
 
 - [docs/INTERFACE_GUIDE.md](docs/INTERFACE_GUIDE.md): the interface, first-run setup and guest setup
 - [docs/OPERATOR_MANAGEMENT.md](docs/OPERATOR_MANAGEMENT.md): management workflows
-- [docs/LIBRARY_WORKFLOW.md](docs/LIBRARY_WORKFLOW.md): the template-backed Library workflow
+- [docs/LIBRARY_WORKFLOW.md](docs/LIBRARY_WORKFLOW.md): the Library: templates, versions, media and disk images
 - [docs/TRUSTED_LAN_HTTPS.md](docs/TRUSTED_LAN_HTTPS.md): the Caddy LAN HTTPS overlay and certificate trust
 - [docs/LAB_BENCH_KEEP_AWAKE_JOB.md](docs/LAB_BENCH_KEEP_AWAKE_JOB.md): the fixed guest job
 - [docs/LAB_RESOURCES_RESTORATION.md](docs/LAB_RESOURCES_RESTORATION.md): Lab services
