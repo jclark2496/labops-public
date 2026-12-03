@@ -753,12 +753,21 @@ function guestAddressChoices(reported) {
   }
   return [...ipv4, ...ipv6];
 }
+function copyAddressButton(ip) {
+  return `<button type="button" class="btn small btn-quiet" data-copy-text="${esc(ip)}" aria-label="Copy ${esc(ip)}">Copy</button>`;
+}
 function addressLabel(v) {
   if (v.ipAddresses?.length) {
     const all = v.ipAddresses;
     const primary = guestAddressChoices(all)[0] || all[0];
     const extra = all.filter((a) => a !== primary);
-    return `<span class="network-address">${esc(primary)}</span>${extra.length ? `<details id="extraAddresses" class="explain"><summary>${extra.length} more ${extra.length === 1 ? "address" : "addresses"}</summary><ul>${extra.map((a) => `<li class="network-address">${esc(a)}</li>`).join("")}</ul></details>` : ""}<small class="address-note">Reported by QEMU guest agent; reachability not tested</small>`;
+    const more = extra.length ? `<details class="address-more">
+      <summary aria-label="${extra.length} more ${extra.length === 1 ? "address" : "addresses"}">+${extra.length}</summary>
+      <div class="address-popover" role="dialog" aria-label="Other addresses">
+        <ul>${extra.map((a) => `<li><span class="network-address">${esc(a)}</span>${copyAddressButton(a)}</li>`).join("")}</ul>
+      </div>
+    </details>` : "";
+    return `<span class="address-line"><span class="network-address">${esc(primary)}</span>${copyAddressButton(primary)}${more}</span>`;
   }
   const labels = {
     "not-running": "Guest is not running",
@@ -1076,14 +1085,69 @@ const labopsTip = (() => {
       if (pinned && panel && !panel.hidden && !panel.contains(event.target)) hide();
     }, true);
     document.addEventListener("keydown", (event) => {
-      if (event.key === "Escape" && active) { event.preventDefault(); hide(); }
-    });
+      if (event.key === "Escape" && active) { event.preventDefault(); event.stopPropagation(); hide(); }
+    }, true);
     window.addEventListener("scroll", onScrollOrResize, true);
     window.addEventListener("resize", onScrollOrResize);
   }
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
   else bind();
   return { show, hide, place, bind };
+})();
+
+const addressMore = (() => {
+  function closeAll(except) {
+    for (const open of document.querySelectorAll("details.address-more[open]")) {
+      if (open !== except) open.removeAttribute("open");
+    }
+  }
+  function place(open) {
+    const pop = open?.querySelector(".address-popover"), summary = open?.querySelector("summary");
+    if (!pop || !summary) return;
+    const r = summary.getBoundingClientRect(), gap = 6, pad = 8;
+    pop.style.position = "fixed";
+    pop.style.visibility = "hidden";
+    pop.style.display = "block";
+    const tw = pop.offsetWidth || 288, th = pop.offsetHeight || 160;
+    let top = r.bottom + gap, left = r.left;
+    if (top + th > window.innerHeight - pad && r.top - gap - th >= pad) top = r.top - gap - th;
+    left = Math.min(Math.max(pad, left), window.innerWidth - pad - tw);
+    pop.style.top = Math.round(top) + "px";
+    pop.style.left = Math.round(left) + "px";
+    pop.style.visibility = "";
+    pop.style.display = "";
+  }
+  function bind() {
+    if (bind.ready) return; bind.ready = true;
+    document.addEventListener("toggle", (event) => {
+      const open = event.target.closest?.("details.address-more");
+      if (open?.open) { closeAll(open); place(open); }
+    }, true);
+    window.addEventListener("scroll", () => {
+      const open = document.querySelector("details.address-more[open]");
+      if (open) place(open);
+    }, true);
+    window.addEventListener("resize", () => {
+      const open = document.querySelector("details.address-more[open]");
+      if (open) place(open);
+    });
+    document.addEventListener("pointerdown", (event) => {
+      const open = document.querySelector("details.address-more[open]");
+      if (open && !open.contains(event.target)) open.removeAttribute("open");
+    });
+    document.addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      const open = document.querySelector("details.address-more[open]");
+      if (!open) return;
+      event.preventDefault();
+      event.stopPropagation();
+      open.removeAttribute("open");
+      open.querySelector("summary")?.focus();
+    }, true);
+  }
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", bind);
+  else bind();
+  return { bind };
 })();
 
 function updateMarkup(root, html) {
@@ -3343,15 +3407,31 @@ function noBrokerMessage() {
   if (state.config?.mode === "demo") return "The synthetic demo has no live desktops. Install LabOps and connect Proxmox to open a machine's console.";
   return "Desktop broker unavailable. Use an RDP or VNC client, or ask the server operator to configure Guacamole.";
 }
+function consoleDestination(target) {
+  if (!target?.protocol) return "Saved";
+  const host = String(target.hostname || ""), port = target.port;
+  const dest = host.includes(":") ? `[${host}]:${port}` : `${host}:${port}`;
+  return `${target.protocol.toUpperCase()} · ${dest}`;
+}
+function consoleDetails(target) {
+  const signIn = { "saved-windows-sign-in": "Uses the saved Windows sign-in.", own: "Uses its own sign-in.", password: "Uses a password." }[target.signIn];
+  const cert = target.protocol === "rdp" ? (target.acceptSelfSignedCertificate ? "Certificate is not checked." : "Certificate is checked.") : "";
+  const issued = target.lastIssuedAt
+    ? `Temporary desktop access issued ${new Date(target.lastIssuedAt).toLocaleString()}. ${target.protocol === "rdp" ? "Windows connection" : "Desktop connection"} unconfirmed.`
+    : "";
+  const source = target.source === "server-file" ? "Configured in the server file." : "";
+  return [signIn, cert, issued, source, target.reason].filter(Boolean).join(" ");
+}
 function consoleCell(v) {
   const c = state.consoles, target = c?.targets[v.vmid];
   if (!c) return "Desktop settings could not be loaded. Refresh to try again.";
   if (target) {
-    const signIn = { "saved-windows-sign-in": "the saved Windows sign-in", own: "its own sign-in", password: "a password" }[target.signIn];
-    const summary = target.protocol ? `${esc(target.protocol.toUpperCase())} to ${esc(target.hostname)}, port ${esc(target.port)}, with ${signIn}${target.acceptSelfSignedCertificate ? ", certificate not checked" : ""}` : "";
-    const evidence = target.lastIssuedAt ? `<p>Temporary desktop access issued ${esc(new Date(target.lastIssuedAt).toLocaleString())}. ${target.protocol === "rdp" ? "Windows connection" : "Desktop connection"} unconfirmed.</p>` : "";
-    if (target.source === "server-file") return `${summary} · Configured in the server file. ${esc(target.reason || "")}${evidence}`;
-    return `${summary} ${esc(target.reason || "")} <button class="btn small btn-quiet" type="button" data-console-setup="${v.vmid}">Change</button><button class="btn small btn-quiet" type="button" data-console-remove="${v.vmid}">Remove</button>${evidence}`;
+    const unconfirmed = Boolean(target.lastIssuedAt) || Boolean(target.reason);
+    const tip = consoleDetails(target);
+    const actions = target.source === "server-file"
+      ? ""
+      : `<button class="btn small btn-quiet" type="button" data-console-setup="${v.vmid}">Change</button><button class="btn small btn-quiet" type="button" data-console-remove="${v.vmid}">Remove</button>`;
+    return `<span class="access-line"><span class="dot ${unconfirmed ? "attention" : "ok"}" aria-hidden="true"></span><span class="access-dest">${esc(consoleDestination(target))}</span>${tip ? helpButton("console-access-" + v.vmid, "Remote console details", tip) : ""}${actions}</span>`;
   }
   if (c.fileUnavailable) return "The server console file could not be read. Ask the server operator to check it.";
   if (c.broker) return `Not set up <button class="btn small btn-quiet" type="button" data-console-setup="${v.vmid}">Set up</button>`;
@@ -3555,7 +3635,7 @@ SHEETS.instance = (sheet) => {
       <div><dt>Address</dt><dd>${addressLabel(v)}</dd></div>
     </dl></section><section class="detail-block"><h3>${ICON.screen} Access</h3><dl class="facts">
       <div><dt>Remote console</dt><dd>${consoleCell(v)}</dd></div>
-      ${state.sophos?.connected ? `<div><dt>Protection</dt><dd>${esc(protectionSummary(v.vmid)[1])} <button class="btn small btn-quiet" type="button" data-sheet-tab="protection">Open</button></dd></div>` : ""}
+      ${state.sophos?.connected ? `<div><dt>Protection</dt><dd>${protectionOverview(v.vmid)}</dd></div>` : ""}
       ${c.syntheticData ? "" : managementOverview(v)}
       ${credentialRow("vms", v.vmid, v.name)}
       ${c.syntheticData ? "" : `<div><dt>Proxmox permissions</dt><dd><button class="btn small btn-quiet" type="button" data-vm-permissions="${v.vmid}">View permissions</button></dd></div>`}
@@ -3690,6 +3770,23 @@ function endpointConnectivity(endpoint) {
   return { state, lastSeenAt: Number.isFinite(age) ? lastSeenAt : null };
 }
 /* [kind, sentence] for one instance: kind drives the indicator, the sentence says what is known. */
+function protectionOverview(vmid) {
+  const [kind, text] = protectionSummary(vmid);
+  const short = kind === "ok" ? "Online · Healthy"
+    : kind === "attention" ? (text.startsWith("Online") ? "Online · Needs attention" : (text.split(" · ")[0] || text))
+    : kind === "enrolled" ? (text.split(" · ")[0] || text)
+    : kind === "off" ? (text.includes("No longer") ? "No longer enrolled" : "Not enrolled")
+    : kind === "none" ? "Sophos isn’t connected"
+    : text.startsWith("Checking") ? "Checking…"
+    : text === "Not checked yet" ? "Not checked yet"
+    : text.startsWith("Device match") ? "Needs review"
+    : text.startsWith("Proxmox returned") ? "No address to match"
+    : text.includes(" · ") ? text.split(" · ")[0]
+    : text;
+  const tip = text && text !== short ? text : "";
+  const dot = { ok: "ok", attention: "attention", enrolled: "offline", off: "offline", unknown: "", none: "" }[kind] || "";
+  return `<span class="access-line">${dot ? `<span class="dot ${dot}" aria-hidden="true"></span>` : ""}<span class="access-dest">${esc(short)}</span>${tip ? helpButton("protection-access-" + vmid, "Protection details", text) : ""}<button class="btn small btn-quiet" type="button" data-sheet-tab="protection">Open</button></span>`;
+}
 function protectionSummary(vmid) {
   const p = state.protection, item = p?.instances?.[vmid];
   if (!state.sophos?.connected) return ["none", "Sophos isn’t connected"];
@@ -6581,7 +6678,7 @@ document.addEventListener("keydown", (event) => {
     tabs[next].focus();
     return tabs[next].click();
   }
-  if (event.key === "Escape" && state.sheet && !document.querySelector("dialog[open]")) dismissSheet();
+  if (event.key === "Escape" && state.sheet && !document.querySelector("dialog[open], details.address-more[open], #labops-tip:not([hidden])")) dismissSheet();
 });
 function dismissSheet() {
   if (state.sheet?.fromSoftware) {

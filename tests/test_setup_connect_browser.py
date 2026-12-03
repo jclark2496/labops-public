@@ -342,7 +342,8 @@ class SetupConnectBrowserTests(unittest.TestCase):
             page.locator('#saveConsoleBtn').click()
             page.locator('#consoleDialog').wait_for(state='hidden')
             page.locator('#sheet [data-console="201"]').wait_for()
-            self.assertIn('RDP to 192.0.2.44, port 3389, with the saved Windows sign-in', page.locator('#sheet').inner_text())
+            self.assertIn('RDP · 192.0.2.44:3389', page.locator('#sheet').inner_text())
+            self.assertNotIn('with the saved Windows sign-in', page.locator('#sheet').inner_text())
             page.locator('#notice').evaluate("element => element.classList.add('hidden')")
             page.wait_for_timeout(300)
             page.screenshot(path=str(SHOTS / '26-instance-console-ready.png'))
@@ -364,7 +365,7 @@ class SetupConnectBrowserTests(unittest.TestCase):
             page.locator('#consoleAcceptCert').check()
             page.locator('#saveConsoleBtn').click()
             page.locator('#consoleDialog').wait_for(state='hidden')
-            page.wait_for_function("document.querySelector('#sheet').textContent.includes('certificate not checked')")
+            page.wait_for_function("document.querySelector('#sheet [data-tip-id=\'console-access-201\']')?.getAttribute('data-tip')?.includes('Certificate is not checked')")
 
             page.locator('#sheet [data-console-remove="201"]').click()
             page.locator('#sheet [data-console-remove="201"]').wait_for(state='detached')

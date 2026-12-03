@@ -986,7 +986,9 @@ class RealAdapterTests(unittest.TestCase):
 
     def test_01c_ip_ui_is_display_only_and_does_not_fill_connection_targets(self):
         source = (ROOT / 'nginx/html/shared.js').read_text()
-        self.assertIn('Reported by QEMU guest agent; reachability not tested', source)
+        self.assertNotIn('Reported by QEMU guest agent; reachability not tested', source)
+        self.assertIn('address-more', source)
+        self.assertIn('copyAddressButton', source)
         self.assertIn('Guest agent unavailable', source)
         self.assertNotIn('ipAddresses[0]', source)
 

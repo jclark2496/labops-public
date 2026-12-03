@@ -5,6 +5,11 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 
 ## 0.9.5
 
+### A tidier machine page
+- **One address, the rest on request.** The Overview shows the primary IPv4. Extra addresses, including IPv6, sit behind a small **+n** chip. Open it to copy any of them. The QEMU and reachability note is gone.
+- **Access in one line.** Remote console reads **RDP · 192.0.2.10:3389**, with a small status dot, **Change** and **Remove**. Sign-in, certificate checking and temporary access details are in an info tip.
+- **Protection matches.** The same row now says **Online · Healthy** (or the one thing that needs attention), with last-seen and health detail in an info tip, and **Open**.
+
 ### Lab overview, menus and Simulations search
 - **Delete lives on the machine.** The **Select for deletion** button under Instances on the Lab overview is gone. Each machine's **Danger zone**, at the bottom of its Overview and Manage tabs, has **Delete this instance**. It still only works when the machine is stopped and inside the deletion range, and it still asks you to confirm.
 - **No more partial edge highlights.** The light-blue bar on the left of the active menu button is gone, along with the coloured top stripe on cards, the coloured left stripes on hints and activity rows, and the underline on the active tab. The active or selected item now uses a background fill.
