@@ -2018,3 +2018,103 @@ select::-ms-expand{display:none}
 .release-notes li::marker{color:var(--faint)}
 .release-notes strong{color:var(--text);font-weight:600}
 .whats-new-modal .actions{margin-top:1rem;padding-top:1rem;border-top:1px solid var(--line)}
+
+/* ---------- Library (0.9.0): four sections, each saying what it is for ---------- */
+#library { max-width:68rem; }
+.lib-lede { margin:.25rem 0 0; color:var(--dim); max-width:46rem; }
+.lib-cats { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:1rem; margin:1.25rem 0 1.75rem; }
+.lib-cat { display:flex; flex-direction:column; gap:.375rem; text-align:left; padding:1rem 1.125rem; min-width:0; position:relative;
+  border:1px solid var(--line); border-radius:var(--r-m); background:var(--s1); color:var(--text); font:inherit; cursor:pointer; }
+.lib-cat:hover { border-color:var(--line-strong); }
+.lib-cat:focus { outline:none; }
+.lib-cat:focus-visible { outline:2px solid var(--cyan); outline-offset:2px; }
+.lib-cat[aria-selected="true"] { border-color:var(--cobalt); background:color-mix(in srgb,var(--cobalt) 6%,var(--s1)); box-shadow:0 0 0 1px var(--cobalt) inset; }
+.lib-cat-icon { width:2.25rem; height:2.25rem; border-radius:.625rem; display:grid; place-items:center; background:var(--s2); color:var(--dim); }
+.lib-cat[aria-selected="true"] .lib-cat-icon { background:color-mix(in srgb,var(--cobalt) 14%,transparent); color:var(--cobalt); }
+.lib-cat svg { width:1.25rem; height:1.25rem; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.lib-cat strong { font:600 1rem/1.3 var(--ui); }
+.lib-cat small { color:var(--dim); font-size:.8125rem; line-height:1.4; }
+.lib-cat-count { position:absolute; top:.875rem; right:1rem; font:500 .8125rem/1 var(--mono); color:var(--faint); font-style:normal; }
+/* Panels are never outlined, even when focused programmatically. */
+.lib-pane:focus,.lib-pane:focus-visible,#library [role="tabpanel"]:focus { outline:none; }
+.lib-section-head { display:flex; align-items:flex-start; justify-content:space-between; gap:1rem; margin-bottom:1rem; }
+.lib-section-head > div:first-child { flex:1; min-width:0; }
+.lib-section-head h2 { font:600 1.25rem/1.3 var(--ui); margin:0; letter-spacing:-.015em; }
+.lib-section-head p { margin:.25rem 0 0; color:var(--dim); max-width:36rem; }
+.lib-used { display:flex; flex-wrap:wrap; gap:.375rem; align-items:center; font-size:.8125rem; color:var(--faint) !important; margin-top:.5rem !important; }
+.lib-used span { padding:.125rem .5rem; border-radius:999px; background:var(--s2); color:var(--dim); }
+.lib-group { margin-top:1.5rem; }
+.lib-group[hidden] { display:none; }
+.lib-group > h3,.lib-group-head h3 { font:600 .8125rem/1.3 var(--ui); letter-spacing:.04em; text-transform:uppercase; color:var(--faint); margin:0 0 .5rem; }
+.lib-group-head { display:flex; align-items:center; justify-content:space-between; gap:.75rem; margin-bottom:.5rem; }
+.lib-group-head h3 { margin:0; }
+#readyTemplatesTitle[hidden] { display:none; }
+/* Rows: a tile, the name with its status pill, then the actions. */
+.library-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) auto; column-gap:.875rem; }
+.library-title { display:flex; flex-wrap:wrap; align-items:center; gap:.375rem .5rem; }
+.library-title strong { font:600 1rem/1.35 var(--ui); }
+.lib-tile { width:2.5rem; height:2.5rem; border-radius:.625rem; display:grid; place-items:center; flex:none;
+  background:var(--s2); color:var(--dim); font:600 .9375rem/1 var(--ui); }
+.lib-tile.win { background:color-mix(in srgb,var(--cobalt) 13%,transparent); color:var(--cobalt); }
+.lib-tile.lin { background:color-mix(in srgb,var(--warn) 14%,transparent); color:var(--warn); }
+.lib-tile.tool { background:color-mix(in srgb,var(--bad) 12%,transparent); color:var(--bad); }
+.pill.muted { background:var(--s2); color:var(--faint); }
+/* In-list progress: the state, a step line where there are steps, and a bar. */
+.lib-progress { grid-column:2 / -1; display:grid; gap:.375rem; }
+.lib-bar { height:.375rem; border-radius:999px; background:var(--s3); overflow:hidden; position:relative; }
+.lib-bar i { display:block; height:100%; background:var(--cobalt); border-radius:inherit; transition:width .3s ease; }
+.lib-bar.indeterminate i { position:absolute; width:35%; animation:lib-bar 1.6s ease-in-out infinite; }
+@keyframes lib-bar { 0% { left:-35%; } 100% { left:100%; } }
+@media (prefers-reduced-motion:reduce) { .lib-bar.indeterminate i { animation:none; left:0; width:100%; opacity:.45; } }
+.lib-steps-line { display:flex; gap:.25rem .875rem; flex-wrap:wrap; font-size:.8125rem; color:var(--faint); }
+.lib-steps-line .done { color:var(--ok); }
+.lib-steps-line .now { color:var(--cobalt); font-weight:600; }
+/* Add menu: one button, one clear choice per way of adding. */
+.lib-add { position:relative; flex:none; }
+.lib-menu { position:absolute; right:0; top:calc(100% + .375rem); width:23rem; max-width:calc(100vw - 2rem); padding:.375rem; z-index:5;
+  border:1px solid var(--line-strong); border-radius:var(--r-m); background:var(--base); box-shadow:var(--shadow); display:grid; gap:.125rem; }
+.lib-menu[hidden] { display:none; }
+.lib-menu button { display:grid; gap:.125rem; text-align:left; padding:.625rem .75rem; border:0; border-radius:var(--r-s); background:none; color:var(--text); font:inherit; cursor:pointer; }
+.lib-menu button:hover { background:var(--s2); }
+.lib-menu button:focus { outline:none; }
+.lib-menu button:focus-visible { outline:2px solid var(--cyan); outline-offset:-2px; }
+.lib-menu strong { font-weight:600; }
+.lib-menu small { color:var(--dim); font-size:.8125rem; line-height:1.4; }
+/* Empty states and the first-run guide. */
+.lib-empty { display:grid; gap:1.25rem; padding:2rem; border:1px dashed var(--line-strong); border-radius:var(--r-m); background:var(--s1); }
+.lib-empty.compact { padding:1rem 1.25rem; }
+.lib-empty h3 { margin:0; font:600 1.125rem/1.3 var(--ui); }
+.lib-empty p { margin:.25rem 0 0; color:var(--dim); max-width:40rem; }
+.lib-empty .actions { display:flex; gap:.5rem; flex-wrap:wrap; margin:0; }
+.lib-empty .footnote { margin:0; font-size:.875rem; color:var(--faint); }
+.lib-steps { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:1rem; }
+.lib-step { display:grid; gap:.5rem; align-content:start; padding:1rem; border:1px solid var(--line); border-radius:var(--r-m); background:var(--base); }
+.lib-step-n { width:1.625rem; height:1.625rem; border-radius:50%; display:grid; place-items:center; background:var(--s3); font:500 .8125rem/1 var(--mono); }
+.lib-step.next { border-color:var(--cobalt); }
+.lib-step.next .lib-step-n { background:var(--cobalt); color:var(--on-primary); }
+.lib-step strong { font:600 1rem/1.3 var(--ui); }
+.lib-step small { color:var(--dim); font-size:.875rem; line-height:1.45; }
+.lib-step .btn { justify-self:start; margin-top:.25rem; }
+/* Sheets: catalog choices carry the same tile; the "already in Proxmox" steps read as a short list. */
+.choice.with-tile { display:grid; grid-template-columns:auto minmax(0,1fr); align-items:center; gap:.75rem; }
+.choice.with-tile .lib-tile { width:2.25rem; height:2.25rem; }
+.choice.with-tile > span:last-child { display:grid; gap:.125rem; }
+.lib-howto { display:grid; gap:.75rem; padding-left:1.25rem; margin:0 0 1rem; }
+.lib-howto li { display:grid; gap:.125rem; }
+.lib-howto small { color:var(--dim); font-size:.875rem; line-height:1.45; }
+/* Attack tools on the Lab page */
+.lab-attack-tools { margin-top:2rem; }
+.lab-attack-tools[hidden] { display:none; }
+@media (max-width:900px) { .lib-cats { grid-template-columns:repeat(2,minmax(0,1fr)); } .lib-steps { grid-template-columns:1fr; } }
+@media (max-width:640px) { .lib-cats { display:none; } .lib-section-head { flex-direction:column; } .lib-menu { left:0; right:auto; } }
+@container (max-width:32rem) { .library-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr); } .library-row:has(> .lib-tile) > .library-actions { grid-column:2; } }
+/* Installer rows keep their size and storage columns, after the tile. */
+.media-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) 10rem 9rem; }
+.media-row .media-location small { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.media-row:has(> .lib-tile) .library-actions { justify-content:flex-end; }
+.media-row:has(> .lib-tile):not(:has(> .library-actions)) .media-location { grid-column:3 / -1; justify-self:end; text-align:right; }
+@container (max-width:32rem) {
+  .media-row:has(> .lib-tile) { grid-template-columns:auto minmax(0,1fr) auto; }
+  .media-row:has(> .lib-tile) .library-copy { grid-column:2 / -1; }
+  .media-row:has(> .lib-tile) .media-location { grid-column:2; }
+}

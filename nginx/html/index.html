@@ -97,56 +97,63 @@
           <div id="labListHome"><div id="machineList"><div id="vms" class="inst-list"></div>
           </div></div>
           <div id="bulkBar" class="bulk-bar hidden"><span id="bulkCount" role="status">0 selected</span><button id="bulkDeleteBtn" class="btn btn-danger" type="button" disabled>Delete selected</button></div>
-          <div id="labApps"></div>
+          <section id="labApps" class="lab-attack-tools" aria-labelledby="attackToolsTitle" hidden>
+            <header class="lib-section-head"><div><h2 id="attackToolsTitle">Attack tools</h2><p>Attack-simulation tools this server runs for your lab, such as Caldera or Atomic Red Team. Start one when you need it.</p></div><button type="button" class="btn small btn-quiet" data-goto="simulations">Open scenarios</button></header>
+            <div id="labResourceTargets" class="library-list"></div>
+          </section>
           <div id="labHistory"></div>
           <div id="assignedWorkspace"><header class="view-head"><h1 id="assignedTitle" tabindex="-1">Assigned machines</h1></header><div id="assignedList" class="people-list"></div></div>
         </section>
 
         <section id="library" class="view" aria-labelledby="libraryTitle">
-          <header class="view-head"><h1 id="libraryTitle">Library</h1></header>
+          <header class="view-head"><div><h1 id="libraryTitle">Library</h1><p class="lede lib-lede">Everything you build and deploy machines from. Start with an operating system, make it a template, then deploy copies.</p></div></header>
           <label class="library-picker">Library section<select id="librarySection"></select></label>
-          <div class="tabs" role="tablist" aria-label="Library sections">
-            <button type="button" id="templatesTab" role="tab" aria-controls="templatesPanel" class="tab active" data-lib-tab="templates">Templates <i id="tabTemplates"></i></button>
-            <button type="button" id="softwareTab" role="tab" aria-controls="softwareCatalog" class="tab" data-lib-tab="software">Software</button>
-            <button type="button" id="signinsTab" role="tab" aria-controls="signinsPanel" class="tab" data-lib-tab="signins">Guest sign-ins</button>
-            <button type="button" id="buildsTab" role="tab" aria-controls="buildsPanel" class="tab" data-lib-tab="builds">Image builds <i id="tabBuilds"></i></button>
-            <button type="button" id="mediaTab" role="tab" aria-controls="mediaPanel" class="tab" data-lib-tab="media">Installer media <i id="tabMedia"></i></button>
-            <button type="button" id="appsTab" role="tab" aria-controls="appsPanel" class="tab" data-lib-tab="apps">Lab services <i id="tabApps"></i></button>
+          <div class="lib-cats" role="tablist" aria-label="Library sections">
+            <button type="button" id="mediaTab" role="tab" aria-controls="mediaPanel" aria-selected="false" class="lib-cat" data-lib-tab="os"><span class="lib-cat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="2.5"/></svg></span><strong>Operating systems</strong><small>Installer files for Windows, Linux and drivers. Where every machine starts.</small><i id="tabMedia" class="lib-cat-count"></i></button>
+            <button type="button" id="templatesTab" role="tab" aria-controls="templatesPanel" aria-selected="true" class="lib-cat active" data-lib-tab="templates"><span class="lib-cat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3 3.5 7.5 12 12l8.5-4.5L12 3Z"/><path d="M3.5 7.5v9L12 21l8.5-4.5v-9"/><path d="M12 12v9"/></svg></span><strong>Machine templates</strong><small>Ready-made machines you deploy copies of. Build one, then reuse it.</small><i id="tabTemplates" class="lib-cat-count"></i></button>
+            <button type="button" id="softwareTab" role="tab" aria-controls="softwareCatalog" aria-selected="false" class="lib-cat" data-lib-tab="software"><span class="lib-cat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="7" height="7" rx="1.5"/><rect x="13" y="4" width="7" height="7" rx="1.5"/><rect x="4" y="13" width="7" height="7" rx="1.5"/><path d="M16.5 13v7M13 16.5h7"/></svg></span><strong>Software</strong><small>Programs LabOps can install on your machines.</small><i id="tabSoftware" class="lib-cat-count"></i></button>
+            <button type="button" id="signinsTab" role="tab" aria-controls="signinsPanel" aria-selected="false" class="lib-cat" data-lib-tab="signins"><span class="lib-cat-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h8.5M17 12v3M20.5 12v2"/></svg></span><strong>Sign-ins</strong><small>Usernames and passwords LabOps uses to set machines up.</small><i id="tabSignins" class="lib-cat-count"></i></button>
+          </div>
+          <div class="lib-pane hidden" id="mediaPanel" role="tabpanel" aria-labelledby="mediaTab" data-lib-pane="os">
+            <header class="lib-section-head"><div><h2>Operating systems</h2><p>Installer files for Windows and Linux, plus the drivers they need. LabOps downloads them straight into your Proxmox storage and checks them.</p>
+              <p class="lib-used">Used when you <span>build a new machine</span></p></div>
+              <div class="lib-add"><button id="addMediaBtn" class="btn btn-primary" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="addMediaMenu">Add operating system <span aria-hidden="true">▾</span></button>
+                <div id="addMediaMenu" class="lib-menu" role="menu" hidden>
+                  <button type="button" role="menuitem" data-add-media><strong>Choose from the catalog</strong><small>Windows evaluations, Ubuntu, Kali and drivers. LabOps downloads and checks them for you.</small></button>
+                  <button type="button" role="menuitem" data-media-url><strong>Use a web address</strong><small>Paste an https link and its SHA-256 checksum. Disk images (qcow2, raw, vmdk, OVA) work too.</small></button>
+                  <button type="button" role="menuitem" data-media-existing><strong>Use a file already in Proxmox</strong><small>Upload it in Proxmox under ISO Images, then check storage. It appears here.</small></button>
+                </div></div></header>
+            <div id="mediaHint"></div>
+            <section id="mediaDownloads" class="lib-group" aria-labelledby="mediaDownloadsTitle" hidden><h3 id="mediaDownloadsTitle">Downloads</h3><div id="mediaDownloadList" class="library-list"></div></section>
+            <div id="imageList"></div>
           </div>
           <div class="lib-pane" id="templatesPanel" role="tabpanel" aria-labelledby="templatesTab" data-lib-pane="templates">
-            <header class="library-heading"><h2>VM templates</h2><button id="addLibraryBtn" class="btn small" type="button">Add template</button></header>
-            <div class="library-list library-templates">
-              <div id="libraryEntries"></div>
-              <div id="templateList"></div>
-            </div>
-            <p id="librarySourcePolicy" class="footnote">Proxmox keeps each template and its disks. LabOps never deletes them automatically.</p>
-          </div>
-          <div class="lib-pane hidden" id="buildsPanel" role="tabpanel" aria-labelledby="buildsTab" data-lib-pane="builds">
-            <header class="library-heading"><h2>Image builds</h2><button id="createImageBtn" class="btn small" type="button" data-new-build>Build an image</button></header>
-            <div id="imageBuildList"></div>
+            <header class="lib-section-head"><div><h2>Machine templates</h2><p>Ready-made machines. Deploying one makes a fresh copy, so the template itself never changes.</p>
+              <p class="lib-used">Used when you <span>deploy a machine</span></p></div>
+              <div class="lib-add"><button id="addLibraryBtn" class="btn btn-primary" type="button">New template</button></div></header>
+            <section id="buildsPanel" class="lib-group" aria-labelledby="buildsTitle"><h3 id="buildsTitle">Being built</h3><div id="imageBuildList"></div></section>
+            <section class="lib-group" aria-labelledby="readyTemplatesTitle"><h3 id="readyTemplatesTitle">Ready to deploy</h3>
+              <div class="library-list library-templates">
+                <div id="libraryEntries"></div>
+                <div id="templateList"></div>
+              </div></section>
+            <p id="librarySourcePolicy" class="footnote">Templates and their disks stay in Proxmox. LabOps never deletes them automatically.</p>
           </div>
           <div id="softwareCatalog" class="lib-pane hidden" role="tabpanel" aria-labelledby="softwareTab" data-lib-pane="software">
-            <header class="library-heading"><h2>Built-in software</h2></header>
-            <div id="chromeCatalog"></div>
-            <section id="librarySophos" hidden></section>
-            <section id="installersCard" aria-labelledby="customInstallersTitle">
-              <header class="library-heading"><h2 id="customInstallersTitle" tabindex="-1">Custom installers</h2></header>
+            <header class="lib-section-head"><div><h2>Software</h2><p>Programs LabOps installs on a running machine or one you’re building. Pick a program, then choose the machine.</p>
+              <p class="lib-used">Used when you <span>set up a machine</span> <span>prepare a template</span></p></div></header>
+            <section class="lib-group" aria-labelledby="builtInTitle"><h3 id="builtInTitle">Built in</h3><div id="chromeCatalog"></div></section>
+            <section id="librarySophos" class="lib-group" hidden></section>
+            <section id="installersCard" class="lib-group" aria-labelledby="customInstallersTitle">
+              <h3 id="customInstallersTitle" tabindex="-1">Your own</h3>
               <div id="installerList" class="library-list"></div>
             </section>
           </div>
-          <div class="lib-pane hidden" id="mediaPanel" role="tabpanel" aria-labelledby="mediaTab" data-lib-pane="media">
-            <header class="library-heading"><h2>Installer media and disk images</h2><button id="addMediaBtn" class="btn small" type="button" data-add-media>Add media</button></header>
-            <div id="mediaHint"></div>
-            <div id="imageList"></div>
-            <p class="footnote">Add media downloads from the built-in catalog or an https address straight into Proxmox storage. You can still upload files under ISO Images in Proxmox and refresh LabOps.</p>
-          </div>
           <div class="lib-pane hidden" id="signinsPanel" role="tabpanel" aria-labelledby="signinsTab" data-lib-pane="signins">
-            <header class="library-heading"><h2>Saved guest sign-ins</h2><button id="newGuestProfile" type="button" class="btn small">Add guest sign-in</button></header>
+            <header class="lib-section-head"><div><h2>Sign-ins</h2><p>Saved Windows and Linux accounts. LabOps uses them to set up, prepare and install software on your machines, and stores them encrypted.</p>
+              <p class="lib-used">Used when you <span>build a new machine</span> <span>set up a machine</span></p></div>
+              <div class="lib-add"><button id="newGuestProfile" type="button" class="btn btn-primary">Add sign-in</button></div></header>
             <div id="guestProfileList" class="library-list" aria-live="polite"></div>
-          </div>
-          <div class="lib-pane hidden" id="appsPanel" role="tabpanel" aria-labelledby="appsTab" data-lib-pane="apps">
-            <header class="library-heading"><h2>Lab services</h2></header>
-            <div id="labResourceTargets" class="library-list"></div>
           </div>
         </section>
 
@@ -364,7 +371,7 @@ pveum user token add labops@pve labops --privsep 0</pre>
   <dialog id="profileDialog" class="modal" aria-labelledby="profileTitle">
     <form method="dialog" id="profileForm">
       <button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button>
-      <h2 id="profileTitle">Add guest sign-in</h2>
+      <h2 id="profileTitle">Add sign-in</h2>
       <label>Name<input id="profileLabel" maxlength="80" placeholder="Windows demo user" required></label>
       <label>Guest platform<select id="profilePlatform"><option>Windows</option><option>Linux</option><option>Other</option></select></label>
       <label>Guest username<input id="profileUsername" maxlength="128" autocomplete="off" required></label>

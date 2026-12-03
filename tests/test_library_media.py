@@ -265,7 +265,7 @@ class DiskImageImportTests(unittest.TestCase):
 
 
 class MediaBrowserTests(unittest.TestCase):
-    """The preview (demo) server: the Library's Installer media tab is never a dead end."""
+    """The preview (demo) server: the Library's Operating systems section is never a dead end."""
 
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix='labops-media-browser-')
@@ -327,11 +327,13 @@ class MediaBrowserTests(unittest.TestCase):
             page.locator('#password').fill(self.password)
             page.locator('#loginButton').click()
             page.locator('.nav-link[data-view="library"]').click()
-            page.locator('[data-lib-tab="media"]').click()
+            page.locator('[data-lib-tab="os"]').click()
             page.locator('#imageList .media-row').first.wait_for()
             self.assertNotIn('upload the file under ISO Images', page.locator('#mediaPanel').inner_text())
             page.screenshot(path=str(folder / 'library-media.png'))
             page.locator('#addMediaBtn').click()
+            self.assertEqual(page.locator('#addMediaBtn').get_attribute('aria-expanded'), 'true')
+            page.locator('#addMediaMenu [data-add-media]').click()
             page.locator('[data-media-entry="kali-installer"]').wait_for()
             page.wait_for_timeout(600)
             names = page.locator('[data-media-entry]').all_inner_texts()
@@ -350,7 +352,7 @@ class MediaBrowserTests(unittest.TestCase):
             page.locator('#mediaSubmit').click()
             page.wait_for_function("document.querySelector('#imageList')?.textContent.includes('windows-server-2022.iso')", timeout=8000)
             page.locator('#addMediaBtn').click()
-            page.locator('[data-media-url]').click()
+            page.locator('#addMediaMenu [data-media-url]').click()
             page.locator('#mediaUrl').fill('https://images.example.org/lab-router.qcow2')
             page.locator('#mediaContent').select_option('import')
             self.assertEqual(page.locator('#mediaFilename').input_value(), 'lab-router.qcow2')
@@ -361,7 +363,7 @@ class MediaBrowserTests(unittest.TestCase):
             page.screenshot(path=str(folder / 'library-add-media-url.png'))
             page.locator('#mediaSubmit').click()
             page.wait_for_function("document.querySelector('#imageList')?.textContent.includes('lab-router.qcow2')", timeout=8000)
-            self.assertIn('Disk images for import', page.locator('#imageList').inner_text())
+            self.assertIn('Ready-made disks', page.locator('#imageList').text_content())
             page.locator('[data-disk-build="iso-library:import/lab-router.qcow2"]').click()
             page.locator('#diskName').fill('lab-router')
             page.screenshot(path=str(folder / 'library-disk-image-build.png'))
@@ -376,3 +378,55 @@ class MediaBrowserTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LibraryLayoutBrowserTests(MediaBrowserTests):
+    """0.9.0 Library: four plain sections, old addresses still work, a clear add menu, no stray outlines."""
+
+    def test_add_media_from_the_catalog_and_a_url_in_preview(self):
+        pass  # Covered by MediaBrowserTests; this class checks the layout only.
+
+    def test_sections_redirects_menu_and_focus(self):
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={'width': 1440, 'height': 1000})
+            errors = []
+            page.on('pageerror', lambda error: errors.append(str(error)))
+            page.goto(self.origin)
+            page.locator('#username').fill(self.username)
+            page.locator('#password').fill(self.password)
+            page.locator('#loginButton').click()
+            page.locator('.nav-link[data-view="library"]').click()
+            names = [n.strip() for n in page.locator('[data-lib-tab] strong').all_inner_texts()]
+            self.assertEqual(names, ['Operating systems', 'Machine templates', 'Software', 'Sign-ins'])
+            body = page.locator('#library').inner_text()
+            for jargon in ('Installer media', 'Image builds', 'Lab services', 'Guest sign-ins', 'python3', 'install.py'):
+                self.assertNotIn(jargon, body)
+            # Addresses from before 0.9.0 land on their new section.
+            for old, new in (('media', 'os'), ('builds', 'templates'), ('guests', 'signins'), ('installers', 'software')):
+                page.goto(f'{self.origin}/#/library/{old}')
+                page.wait_for_function(f"document.querySelector('[data-lib-tab=\"{new}\"]').getAttribute('aria-selected') === 'true'")
+            page.goto(f'{self.origin}/#/library/apps')
+            page.wait_for_function("location.hash === '#/lab'")
+            # The add menu opens, moves with arrow keys and closes with Escape, returning focus.
+            page.goto(f'{self.origin}/#/library/os')
+            page.locator('#imageList .media-row').first.wait_for()
+            self.assertGreater(page.locator('#imageList .media-row .pill.ok').count(), 0)
+            page.locator('#addMediaBtn').focus()
+            page.keyboard.press('Enter')
+            self.assertFalse(page.locator('#addMediaMenu').is_hidden())
+            page.keyboard.press('ArrowDown')
+            self.assertEqual(page.evaluate("document.activeElement.hasAttribute('data-media-url')"), True)
+            page.keyboard.press('Escape')
+            self.assertTrue(page.locator('#addMediaMenu').is_hidden())
+            self.assertEqual(page.evaluate('document.activeElement.id'), 'addMediaBtn')
+            # Panels are never outlined; section cards show a ring for keyboard focus only.
+            outline = page.evaluate("""() => { const p = document.querySelector('#mediaPanel'); p.tabIndex = -1; p.focus();
+              return getComputedStyle(p).outlineStyle; }""")
+            self.assertEqual(outline, 'none')
+            page.locator('[data-lib-tab="templates"]').click()
+            self.assertEqual(page.evaluate("getComputedStyle(document.activeElement).outlineStyle"), 'none')
+            page.keyboard.press('Shift+Tab'); page.keyboard.press('Tab')
+            self.assertEqual(page.evaluate("getComputedStyle(document.activeElement).outlineStyle"), 'solid')
+            self.assertEqual(errors, [])
+            browser.close()

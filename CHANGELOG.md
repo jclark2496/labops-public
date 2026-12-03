@@ -3,6 +3,20 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 0.9.0
+
+### A clearer Library
+- **Four sections that say what they're for:** Operating systems, Machine templates, Software and Sign-ins. Each one explains itself in a line and shows where it's used.
+- **One obvious way to add things.** Add operating system offers the catalog, a web address with its SHA-256 checksum, or a file that's already in Proxmox. New template walks you from an installer to a finished template.
+- **Progress where you're looking.** Downloads and machines being built show their state and a progress bar right in the list, and every item has a status pill.
+- **A guide for your first machine.** A new install shows the three steps from an operating system to deployed copies.
+
+### Attack tools on the Lab page
+- Attack-simulation tools such as Caldera or Atomic Red Team now sit on the Lab page under **Attack tools**, next to your machines. Old Library links still take you there.
+
+### Polish
+- Plainer words throughout the Library, consistent drop-downs, and focus rings only when you use the keyboard, in light and dark mode.
+
 ## 0.8.2
 
 ### Updates from inside LabOps

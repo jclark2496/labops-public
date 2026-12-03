@@ -205,9 +205,12 @@ class LabResourceWorkflowTests(unittest.TestCase):
             page.locator("#username").fill(self.username)
             page.locator("#password").fill(self.password)
             page.locator("#loginButton").click()
-            page.locator('.nav-link[data-view="library"]').click()
-            page.locator('[data-lib-tab="apps"]').click()
+            # Lab services moved to the Lab page as Attack tools; the old Library address redirects there.
+            page.goto(self.origin + "/#/library/apps")
             page.locator("#target-card-dvwa").wait_for()
+            self.assertTrue(page.url.endswith("#/lab"))
+            self.assertEqual(page.locator("#attackToolsTitle").inner_text(), "Attack tools")
+            self.assertEqual(page.locator('[data-lib-tab="apps"]').count(), 0)
             self.assertIn("stopped", page.locator("#target-card-dvwa .target-state").inner_text().lower())
             self.assertIn("unconfigured", page.locator("#target-card-juice-shop .target-state").inner_text().lower())
             # An app with no provider registration offers no controls at all, rather than disabled ones.

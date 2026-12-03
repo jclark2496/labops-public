@@ -170,7 +170,9 @@ class LibraryBrowserFixtureTests(unittest.TestCase):
             # Proxmox templates are sources straight away: no empty state, one list, Deploy on each row.
             page.locator('#templateList [data-clone]').first.wait_for()
             self.assertNotIn('empty', page.locator('[data-lib-pane="templates"]').inner_text().lower())
-            self.assertEqual(page.locator('[data-lib-pane="templates"] .btn-primary').count(), 0)
+            # One primary action per section (New template); rows stay quiet.
+            self.assertEqual(page.locator('[data-lib-pane="templates"] .btn-primary').count(), 1)
+            self.assertEqual(page.locator('#templateList .btn-primary').count(), 0)
             page.locator('#addLibraryBtn').click()
             page.locator('#addLibraryTemplateBtn').click()
             page.locator('#libraryName').fill('Ubuntu Lab Base')
