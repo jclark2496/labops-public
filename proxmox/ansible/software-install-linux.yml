@@ -1,0 +1,21 @@
+- name: Download, verify and run an installer on the selected Linux VM
+  hosts: labops-target
+  gather_facts: false
+  tasks:
+    - name: Download over https, check the SHA-256, run the installer and report its exit code
+      no_log: true
+      ansible.builtin.shell: "{{ lookup('ansible.builtin.file', playbook_dir + '/files/software_install.sh') }}"
+      args:
+        executable: /bin/sh
+      environment:
+        LABOPS_URL: "{{ install_url }}"
+        LABOPS_SHA256: "{{ install_sha256 }}"
+        LABOPS_KIND: "{{ install_kind }}"
+        LABOPS_ARGS: "{{ install_args }}"
+      become: true
+      register: install_report
+      changed_when: false
+
+    - name: Report the installer's result
+      ansible.builtin.debug:
+        msg: "{{ install_report.stdout_lines | select('match', '^LABOPS_SOFTWARE_INSTALL_') | list | last }}"

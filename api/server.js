@@ -2487,7 +2487,7 @@ const INSTALLER_SLOT_NAMES = { agent: "Security-test agent", endpoint: "Endpoint
 function validInstallerItem(item) {
   return item && typeof item === "object" && !Array.isArray(item) && /^[0-9a-f-]{36}$/.test(item.id) && typeof item.name === "string" && item.name.length >= 1 && item.name.length <= 60 &&
     INSTALLER_OS.includes(item.os) && validHttpsBinding(item.artifactUrl) && /^[0-9a-f]{64}$/.test(item.sha256 || "") && validTime(item.addedAt) &&
-    (item.useAs === "" || INSTALLER_KINDS.includes(item.useAs)) && (item.serverUrl === undefined || item.serverUrl === "" || validHttpsBinding(item.serverUrl));
+    (item.useAs === "" || INSTALLER_KINDS.includes(item.useAs)) && (item.args === undefined || installArgsOk(item.args)) && (item.serverUrl === undefined || item.serverUrl === "" || validHttpsBinding(item.serverUrl));
 }
 function syncInstallerItems() {
   let changed = false;
@@ -2501,8 +2501,22 @@ function syncInstallerItems() {
   }
   return changed;
 }
+/* Any "Your own" installer can be run on a machine. The type comes from the file name in the web address;
+   the arguments are what the installer itself needs to run quietly. */
+const INSTALL_KINDS = { windows: ["msi", "exe", "ps1"], linux: ["deb", "rpm", "sh"] };
+const installKindOf = (url) => { try { const m = /\.(msi|exe|ps1|deb|rpm|sh)$/i.exec(new URL(url).pathname); return m ? m[1].toLowerCase() : null; } catch { return null; } };
+const installOsOf = (kind) => Object.keys(INSTALL_KINDS).find((os) => INSTALL_KINDS[os].includes(kind)) || null;
+// Printable ASCII only, and nothing Ansible would read as a template.
+const installArgsOk = (value) => typeof value === "string" && value.length <= 400 && /^[\u0020-\u007e]*$/.test(value) && !/\{[{%#]/.test(value);
+function installArgs(value) {
+  if (value === undefined || value === null) return "";
+  const text = typeof value === "string" ? value.trim() : null;
+  if (text === null || !installArgsOk(text)) throw err(400, "Installer arguments can be up to 400 plain characters, with no {{ }} in them");
+  return text;
+}
 function installerItemView(item) {
-  return { id: item.id, name: item.name, os: item.os, artifactUrl: item.artifactUrl, sha256: item.sha256, serverUrl: item.serverUrl || null, useAs: item.useAs, addedAt: item.addedAt, source: "browser" };
+  return { id: item.id, name: item.name, os: item.os, artifactUrl: item.artifactUrl, sha256: item.sha256, serverUrl: item.serverUrl || null, useAs: item.useAs, addedAt: item.addedAt, source: "browser",
+    args: item.args || "", installKind: installKindOf(item.artifactUrl) };
 }
 function installerItems() {
   const fromServer = INSTALLER_KINDS.filter((kind) => installer(kind).source === "server-configuration")
@@ -2536,7 +2550,7 @@ function saveInstaller(kind, payload, auth, address) {
   return installersStatus();
 }
 function installerItemFields(payload, auth, address, { partial = false } = {}) {
-  const allowed = partial ? ["useAs", "serverUrl", "password"] : ["name", "os", "artifactUrl", "sha256", "serverUrl", "useAs", "password"];
+  const allowed = partial ? ["useAs", "serverUrl", "password"] : ["name", "os", "artifactUrl", "sha256", "serverUrl", "useAs", "args", "password"];
   if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).some((key) => !allowed.includes(key)))
     throw err(400, "Installer settings contain unsupported fields");
   const text = (value) => typeof value === "string" ? value.trim() : "";
@@ -2567,7 +2581,8 @@ function addInstallerItem(payload, auth, address) {
   claimInstallerSlot(useAs);
   // An installer runs with administrator rights inside guests, so adding one asks for the password again.
   checkAdministratorPassword(auth.username, payload.password, address);
-  const item = { id: crypto.randomUUID(), name, os, ...record, useAs, addedAt: new Date().toISOString() };
+  const args = installArgs(payload.args);
+  const item = { id: crypto.randomUUID(), name, os, ...record, ...(args ? { args } : {}), useAs, addedAt: new Date().toISOString() };
   guestSetupState.customInstallers.push(item);
   fillInstallerSlot(item);
   persistGuestSetup();
@@ -2864,7 +2879,9 @@ function taskView(t) {
   return {
     id: t.id,
     operation: t.operation,
-    ...(["software-chrome", "sophos-install", "sophos-control"].includes(t.operation) ? { targetType: t.targetType, targetName: t.targetName, targetNode: t.node } : {}),
+    ...(["software-chrome", "software-install", "sophos-install", "sophos-control"].includes(t.operation) ? { targetType: t.targetType, targetName: t.targetName, targetNode: t.node } : {}),
+    ...(t.operation === "software-install" && t.install ? { install: { installerId: t.install.installerId, name: t.install.name, kind: t.install.kind, os: t.install.os, host: t.install.host,
+      exitCode: t.install.exitCode ?? null, reason: t.install.reason || null, rebootRequired: t.install.rebootRequired === true } } : {}),
     ...(t.operation === "sophos-control" ? { controlAction: t.controlAction, tenantId: t.tenantId, endpointId: t.endpointId, controlSubject: t.controlSubject || null } : {}),
     ...(t.operation === "sophos-install" ? { tenantId: t.tenantId, groupName: t.groupName, platform: t.platform, reviewedTaskId: t.reviewedTaskId } : {}),
     ...(t.operation === "software-chrome" ? {
@@ -3496,12 +3513,13 @@ function runGuestRunnerOnce(payload, phase, timeoutMs, progressTask) {
         detectReport = row.status; return;
       }
       if (Object.hasOwn(guestProgress, row.phase)) {
-        const allowed = ["sign-in", "image-user", "installer", "runner-complete"].includes(phase) &&
+        const allowed = ["sign-in", "image-user", "installer", "runner-complete", "software-install"].includes(phase) &&
           (row.phase !== "verifying" || payload.jobType === "template-preparation");
         if (!allowed || Object.keys(row).length !== 2 || !guestProgress[row.phase].includes(row.status)) return stop("result-invalid");
         if (progressTask) {
           progressTask.progress.phase = row.phase;
-          progressTask.progress.lines = [`${row.phase}: ${row.status}`];
+          progressTask.progress.lines = [phase === "software-install" ? ({ "preflight:started": "Connecting to the machine…", "preflight:complete": "Connected. Starting the install…",
+            "preparing:started": "Downloading, checking and running the installer…", "preparing:complete": "Finishing…" })[`${row.phase}:${row.status}`] || "Working…" : `${row.phase}: ${row.status}`];
           progressTask.updatedAt = new Date().toISOString();
           persistTasks();
         }
@@ -3562,6 +3580,7 @@ function runGuestRunnerOnce(payload, phase, timeoutMs, progressTask) {
       if (phase === "installer") return finish(failure("result-invalid"));
       if (phase === "image-user" && (Object.keys(event).length !== 2 || !["created", "exists", "unverified"].includes(event.status)))
         return finish(failure("result-invalid"));
+      if (phase === "software-install" && !validInstallEvidence({ status: event.status, exitCode: event.exitCode, reason: event.reason })) return finish(failure("result-invalid"));
       if (phase === "software-chrome" || phase === "software-chrome-inspect") {
         const { phase: resultPhase, ...result } = event;
         if (!validChromeEvidence(resultPhase, result)) return finish(failure("result-invalid"));
@@ -3594,8 +3613,8 @@ function softwareScope(kind, id, inspect = false) {
 }
 const sophosInstallChecks = new Set();
 function assertSoftwareIdle(id) {
-  if (chromeChecks.has(id) || sophosInstallChecks.has(id) || [...tasks.values()].some(t => t.vmid === id &&
-      ["software-chrome", "sophos-install"].includes(t.operation) && ["submitting", "running"].includes(t.state)))
+  if (chromeChecks.has(id) || sophosInstallChecks.has(id) || installChecks.has(id) || [...tasks.values()].some(t => t.vmid === id &&
+      ["software-chrome", "sophos-install", "software-install"].includes(t.operation) && ["submitting", "running"].includes(t.state)))
     throw err(409, "A software installation is in progress on this guest. Wait for its result.");
 }
 function finishChrome(task, event) {
@@ -3739,11 +3758,143 @@ async function chromeRequest(req, kind, raw, data, inspect) {
   } finally { chromeChecks.delete(id); }
 }
 
+/* ---------- Run any "Your own" installer on a running machine ----------
+   One bounded guest job: the machine downloads the file over https, checks its SHA-256, runs it and reports the
+   exit code. Windows goes through the existing WinRM runner and Linux through its SSH path. 0 is success and 3010
+   is success with a restart needed; LabOps never restarts the machine. */
+const INSTALL_FAILURES = {
+  download: "The machine couldn’t download the installer. Check the web address, and that the machine can reach it over https.",
+  checksum: "The downloaded file’s SHA-256 didn’t match the checksum you saved, so nothing was run.",
+  start: "The machine couldn’t start the installer.",
+  tool: "The machine is missing a tool the installer needs, such as curl or its package manager.",
+  unsupported: "This installer type can’t run on this machine’s operating system.",
+};
+const INSTALL_REASONS = [...Object.keys(INSTALL_FAILURES), "exit-code"];
+const installChecks = new Set();
+function validInstallEvidence(result) {
+  if (!result || typeof result !== "object" || Array.isArray(result)) return false;
+  const { status, exitCode, reason } = result, keys = Object.keys(result);
+  if (keys.some((key) => !["status", "exitCode", "reason"].includes(key))) return false;
+  const code = Number.isInteger(exitCode) && Math.abs(exitCode) <= 4294967295;
+  if (status === "installed") return exitCode === 0 && reason === undefined;
+  if (status === "reboot-required") return exitCode === 3010 && reason === undefined;
+  if (status !== "failed" || !INSTALL_REASONS.includes(reason)) return false;
+  if (reason === "exit-code") return code && exitCode !== 0 && exitCode !== 3010;
+  return exitCode === undefined || exitCode === null;
+}
+function finishInstall(task, event) {
+  const install = task.install, name = install.name;
+  let outcome = "ambiguous", line = `LabOps lost the result of installing ${name}. Check the machine before trying again.`;
+  if (diagnosticMessage(event?.diagnostic)) {
+    outcome = beforeDispatch.has(event.diagnostic) ? "failed" : "unverified";
+    line = diagnosticMessage(event.diagnostic);
+    if (outcome === "failed") line += ` ${name} was not installed.`;
+  } else if (event?.phase === "software-install" && validInstallEvidence({ status: event.status, exitCode: event.exitCode, reason: event.reason })) {
+    if (event.status === "installed") { outcome = "installed"; install.exitCode = 0; line = `Installed ${name}. The installer exited with code 0.`; }
+    else if (event.status === "reboot-required") {
+      outcome = "installed"; install.exitCode = 3010; install.rebootRequired = true;
+      line = `Installed ${name}. The installer exited with code 3010, so the machine needs a restart. LabOps did not restart it.`;
+    } else {
+      outcome = "failed"; install.reason = event.reason;
+      if (event.reason === "exit-code") { install.exitCode = event.exitCode; line = `${name} did not install. The installer exited with code ${event.exitCode}, which isn’t a success code (0 or 3010).`; }
+      else line = `${name} did not install. ${INSTALL_FAILURES[event.reason]}`;
+    }
+  }
+  const uncertain = outcome === "unverified" || outcome === "ambiguous";
+  task.state = uncertain ? "manual-reconciliation" : "complete";
+  task.outcome = outcome;
+  task.progress = { ...task.progress, phase: "software-install", status: outcome, lines: [line] };
+  if (uncertain) task.recoveryNote = line;
+  task.updatedAt = new Date().toISOString();
+  persistTasks();
+  audit("software.install_finished", { vmid: task.vmid, taskId: task.id, installerId: install.installerId, kind: install.kind, outcome, exitCode: install.exitCode ?? null });
+}
+// Preview only: the synthetic machines have no guest, so say plainly that nothing ran. The checksum picks the result
+// ("ee…" restarts, "ff…" fails, "dd…" fails the checksum) so each state can be seen.
+function demoInstall(item, vm, install, username) {
+  const task = beginSubmission({ operation: "software-install", state: "running", vmid: vm.vmid, targetType: "vm", targetName: vm.name, node: vm.node, requestedBy: username,
+    install, progress: { source: "synthetic-task", phase: "software-install", status: "running", lines: ["Connecting to the machine…"] } });
+  const step = (line, ms) => setTimeout(() => { if (task.state === "running") { task.progress.lines = [line]; task.updatedAt = new Date().toISOString(); persistTasks(); } }, ms);
+  step("Downloading and checking the installer…", 500); step("Running the installer…", 1400);
+  setTimeout(() => {
+    const code = item.sha256.slice(0, 2);
+    finishInstall(task, code === "dd" ? { phase: "software-install", status: "failed", reason: "checksum" }
+      : code === "ff" ? { phase: "software-install", status: "failed", reason: "exit-code", exitCode: 1603 }
+      : code === "ee" ? { phase: "software-install", status: "reboot-required", exitCode: 3010 } : { phase: "software-install", status: "installed", exitCode: 0 });
+    task.progress.lines.push("Preview: this machine is synthetic, so nothing was installed.");
+    persistTasks();
+  }, 2400);
+  return taskView(task);
+}
+async function installRequest(req, rawId, data) {
+  const id = vmid(rawId);
+  mutation();
+  if (!recordMap(data) || Object.keys(data).some((key) => !["installerId", "kind", "args", "confirmation"].includes(key)) || typeof data.installerId !== "string")
+    throw err(400, "An installation takes the installer, its type, its arguments and the confirmation");
+  const item = guestSetupState.customInstallers.find((entry) => entry.id === data.installerId);
+  if (!item) throw err(404, "That installer isn’t in the Library any more");
+  confirm(data.confirmation, `INSTALL ${item.id} ON VM ${id}`);
+  const kind = typeof data.kind === "string" ? data.kind : installKindOf(item.artifactUrl), os = installOsOf(kind);
+  if (!os) throw err(400, "Choose the installer type: .msi, .exe or .ps1 for Windows, .deb, .rpm or .sh for Linux");
+  if (item.os !== "any" && item.os !== os) throw err(400, `${item.name} is a ${item.os === "windows" ? "Windows" : "Linux"} installer, so it can’t run as a .${kind}`);
+  const args = installArgs(data.args);
+  if (args && !["exe", "ps1", "sh"].includes(kind)) throw err(400, `A .${kind} is installed with fixed options, so it takes no arguments`);
+  const url = new URL(item.artifactUrl).href;
+  if (/\{[{%#]|['"`\\\s]/.test(url)) throw err(400, "This installer’s web address has characters LabOps won’t pass to a machine. Add it again with a plain address.");
+  const install = { installerId: item.id, name: item.name, kind, os, host: new URL(url).hostname };
+  if (DEMO) {
+    const vm = (await inventory()).vms.find((entry) => entry.vmid === id && !entry.template);
+    if (!vm) throw err(404, "That machine isn’t in the lab");
+    if (vm.status !== "running") throw err(409, "Start the machine before installing software on it");
+    return demoInstall(item, vm, install, requestActor.getStore()?.username || null);
+  }
+  if (!softwareScope("vm", id)) throw err(403, "Guest management must cover this exact VM");
+  assertSoftwareIdle(id);
+  installChecks.add(id);
+  try {
+    const pve = activeConnection, binding = credentialBinding("vm", id);
+    const context = { id, pve, binding, record: guestCredentialState.records[binding], setup: guestSetupState.targets[binding], console: guestCredentialState.records[consoleBinding(id)] };
+    const { vm } = await guestTarget("vm", id);
+    if (vm.status !== "running") throw err(409, "Start the machine before installing software on it");
+    const machine = await machineKey(vm, pve);
+    if (!machine) throw err(409, "Proxmox could not confirm the selected guest’s identity");
+    const guest = await guestOs("vm", vm, true);
+    if (guest.source === "default") throw err(409, "Choose this machine’s operating system in Guest setup before installing software");
+    if (guest.value !== os) throw err(409, `This machine is set up as ${guest.value === "windows" ? "Windows" : "Linux"}, so a .${kind} can’t run on it`);
+    const connection = await guestJobConnection("vm", vm, "Choose a reachable address in Guest setup before installing software");
+    const trustModes = os === "windows" ? ["certificate-authority", "confirmed-certificate"] : ["ssh-host-key"];
+    const validateTarget = async () => {
+      const { vm: current } = await guestTarget("vm", id);
+      if (current.status !== "running" || current.node !== vm.node || await machineKey(current, pve) !== machine) throw err(409, "The selected guest changed. Refresh and review it again.");
+      const address = await guestAddressState("vm", current), owner = ownerSession(req);
+      mutation();
+      if (!softwareScope("vm", id)) throw err(403, "Guest management is no longer authorized for this target");
+      const trust = guestTrust("vm", id, os);
+      if (!guestConnectionCurrent(context) || connection.os !== os || address.state !== "resolved" || address.value !== connection.address ||
+          !trustModes.includes(trust.mode) || JSON.stringify(runnerTrust(trust)) !== JSON.stringify(connection.trust))
+        throw err(409, "The guest connection changed. Refresh Guest setup and review the target again.");
+      return { current, owner };
+    };
+    const { current, owner } = await validateTarget();
+    const conflicts = [...tasks.values()].some((t) => (t.vmid === id || t.targetVmid === id) &&
+      (["submitting", "running"].includes(t.state) || t.state === "manual-reconciliation" && ["template-preparation", "template-finalize", "delete", "clone"].includes(t.operation)));
+    if (conflicts || vmAccountChecks.has(id) || winrmSetups.has(binding)) throw err(409, "Another operation on this guest is running or needs review");
+    const task = beginSubmission({ operation: "software-install", state: "running", vmid: id, targetType: "vm", machineKey: machine,
+      targetName: safeCatalogText(current.name, 128) ? current.name : `vm-${id}`, node: current.node, requestedBy: owner.username, install,
+      progress: { source: TEST_GUEST_FIXTURE_URL ? "fixture-https" : os === "windows" ? "winrm-https" : "ssh", phase: "software-install", status: "running", lines: ["Connecting to the machine…"] } });
+    audit("software.install_requested", { vmid: id, taskId: task.id, installerId: item.id, kind, requestedBy: owner.username, host: install.host });
+    runGuestRunnerOnce({ jobType: "software-install", vmid: id, options: [], ...connection, providers: {}, install: { name: item.name, kind, url, sha256: item.sha256, args },
+      fixtureUrl: TEST_GUEST_FIXTURE_URL || undefined }, "software-install", 13 * 60 * 1000, task)
+      .then((event) => finishInstall(task, event), () => finishInstall(task, null));
+    return taskView(task);
+  } finally { installChecks.delete(id); }
+}
+
 /* ---------- Sophos: glue between Proxmox, the guest runner and the Sophos module ---------- */
 const VM_ACCOUNT_OPERATIONS = ["vm-account-create", "vm-account-disable", "vm-account-reset"];
 // Library media tasks keep Proxmox's failure reason, worded for people, so Activity can say what went wrong.
 const MEDIA_OPERATIONS = ["media-download", "disk-image-import", "media-delete"];
-const GUEST_OPERATIONS = ["lab-bench-configure", "template-preparation", "sophos-install", "image-local-user", "software-chrome"];
+const GUEST_OPERATIONS = ["lab-bench-configure", "template-preparation", "sophos-install", "image-local-user", "software-chrome", "software-install"];
 
 // Detection Pack catalog + the guest dispatcher the simulations pilot uses to run labops-detect on VM 200.
 // The pack is the single source of truth: the UI catalog and the run allowlist both come from its manifest.
@@ -6997,6 +7148,11 @@ async function handleRequest(req, res) {
       ownerSession(req);
       return send(res, 200, { packages: SOFTWARE_PACKAGES });
     }
+    const installMatch = path.match(/^\/vms\/(\d+)\/software\/install$/);
+    if (installMatch && req.method === "POST") {
+      ownerSession(req);
+      return send(res, 202, { task: await installRequest(req, installMatch[1], await body(req)) });
+    }
     const softwareMatch = path.match(/^\/(vms|image-builds)\/(\d+)\/software\/google-chrome(\/inspect)?$/);
     if (softwareMatch && req.method === "POST") {
       ownerSession(req);
@@ -7237,6 +7393,10 @@ async function reconcileStartup() {
     if ((GUEST_OPERATIONS.includes(task.operation) || VM_ACCOUNT_OPERATIONS.includes(task.operation)) && ["submitting", "running"].includes(task.state)) {
       if (task.operation === "software-chrome") {
         finishChrome(task, null);
+        continue;
+      }
+      if (task.operation === "software-install" && task.install) {
+        finishInstall(task, null);
         continue;
       }
       if (task.operation === "sophos-install" && task.progress) {

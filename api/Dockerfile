@@ -55,6 +55,9 @@ COPY --chown=node:node proxmox/ansible/vm-accounts-*.yml /proxmox/ansible/
 COPY --chown=node:node proxmox/ansible/files/vm_accounts.py proxmox/ansible/files/vm_accounts.ps1 /proxmox/ansible/files/
 COPY --chown=node:node proxmox/ansible/software-chrome-windows.yml proxmox/ansible/software-chrome-inspect-windows.yml /proxmox/ansible/
 COPY --chown=node:node proxmox/ansible/files/software_chrome.ps1 /proxmox/ansible/files/
+# Generic installer job: the playbooks and the guest scripts that download, verify and run any saved installer.
+COPY --chown=node:node proxmox/ansible/software-install-windows.yml proxmox/ansible/software-install-linux.yml /proxmox/ansible/
+COPY --chown=node:node proxmox/ansible/files/software_install.sh proxmox/ansible/files/software_install.ps1 /proxmox/ansible/files/
 # Detection Pack (LabOpsDetect) hookup: the shared catalog module beside the guest runner, the two new
 # playbooks + their helper, and the pack payload the software-labops-detect role deploys to the VM.
 COPY --chown=node:node api/detect-pack-catalog.js /scripts/detect-pack-catalog.js
