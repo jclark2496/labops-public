@@ -164,14 +164,15 @@ class Manage092Tests(MediaBrowserTests):
     def test_wrong_os_override_sets_the_other_system(self):
         with sync_playwright() as playwright:
             browser, page = self.open(playwright)
-            for _ in range(5):  # a render in flight can swallow a click on a slow machine
-                page.locator('#guestSetupSteps .status-line').get_by_role('button', name='Wrong OS? Use Linux').click()
-                for _ in range(30):
-                    if self.calls:
-                        break
-                    page.wait_for_timeout(100)
+            button = page.locator('#guestSetupSteps .status-line button[data-guest-os]')
+            button.wait_for(state='attached')
+            # Playwright's own click can wait forever for a "stable" element while the sheet re-renders in the
+            # background; a DOM click reaches the same delegated handler.
+            button.evaluate('el => el.click()')
+            for _ in range(50):
                 if self.calls:
                     break
+                page.wait_for_timeout(100)
             self.assertTrue(any(method == 'PUT' and url.endswith('/guest-setup/os') and json.loads(body) == {'os': 'linux'} for method, url, body in self.calls), self.calls)
             browser.close()
 
