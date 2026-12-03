@@ -1513,7 +1513,10 @@ const LABOPS_ROLE = "LabOps", LABOPS_USER = "labops@pve";
 // Everything a LabOps feature asks Proxmox for. Names Proxmox doesn't have in its version are left out.
 const LABOPS_PRIVILEGES = ["Sys.Audit", "VM.Audit", "Datastore.Audit", "VM.PowerMgmt", "VM.Snapshot", "VM.Snapshot.Rollback",
   "VM.Clone", "VM.Allocate", "Datastore.AllocateSpace", "VM.Config.CPU", "VM.Config.Memory", "VM.Config.CDROM", "VM.Config.Disk",
-  "VM.Config.Network", "VM.Config.Options", "VM.Config.HWType", "SDN.Use", "VM.Monitor", "VM.GuestAgent.Audit", "VM.GuestAgent.Unrestricted"];
+  "VM.Config.Network", "VM.Config.Options", "VM.Config.HWType", "SDN.Use", "VM.Monitor", "VM.GuestAgent.Audit", "VM.GuestAgent.Unrestricted",
+  // Installer media and disk images: Proxmox's download-url needs both. Where a Proxmox version has no
+  // Sys.AccessNetwork, it accepts Sys.Audit with Sys.Modify on / instead (see the Library permission hint).
+  "Datastore.AllocateTemplate", "Sys.AccessNetwork"];
 /* The administrator sign-in can be kept, sealed with the server's own key like the guest sign-ins,
    so permissions can be fixed later without asking again. It is kept only when the person says
    so, belongs to the one Proxmox address it was given for, is used for nothing but the fixed
@@ -1750,7 +1753,23 @@ const MANAGEMENT_ACTIONS = [
   // Turning WinRM on from LabOps goes through the QEMU guest agent. Proxmox renamed the privilege
   // for that in version 9, so the name is filled in once the version is known.
   { id: "guestAgent", privileges: [], guestAgent: true },
+  // Library media: storing an ISO or disk image needs Datastore.AllocateTemplate on the storage, and
+  // letting Proxmox fetch it from a URL needs Sys.AccessNetwork on the node (or Sys.Audit with
+  // Sys.Modify on /, which Proxmox accepts instead).
+  { id: "media", privileges: ["Datastore.AllocateTemplate", "Sys.AccessNetwork"], media: true },
 ];
+const MEDIA_NETWORK_FALLBACK = ["Sys.Audit", "Sys.Modify"];
+/* Reads which media privileges are missing from grants on storage paths, node paths and /. Returns
+   null entries as unknown. Shared by the Fix permissions check and the Library. */
+function mediaPermissionState(grants, storagePaths, nodePaths) {
+  const missing = [], root = grants.get("/");
+  let unknown = !storagePaths.length || !nodePaths.length;
+  if (storagePaths.some(path => !grants.get(path)) || nodePaths.some(path => !grants.get(path))) unknown = true;
+  if (storagePaths.some(path => grants.get(path) && !grants.get(path).has("Datastore.AllocateTemplate"))) missing.push("Datastore.AllocateTemplate");
+  const fallback = Boolean(root && MEDIA_NETWORK_FALLBACK.every(priv => root.has(priv)));
+  if (!fallback && nodePaths.some(path => grants.get(path) && !grants.get(path).has("Sys.AccessNetwork"))) missing.push("Sys.AccessNetwork");
+  return { missing, unknown, networkVia: fallback && !nodePaths.every(path => grants.get(path)?.has("Sys.AccessNetwork")) ? "sys-modify-fallback" : "sys-access-network" };
+}
 const proxmoxMajor = (version) => Number.parseInt(String(version?.version || ""), 10) || 0;
 function browserManagedActive() {
   if (DEMO || !activeSettingsFingerprint) return false;
@@ -1830,7 +1849,8 @@ async function checkManagementPermissions(status, settings) {
     suggested ? [[suggested.first, suggested.last]] : [];
   const target = freePermissionTarget(ranges, taken);
   const vmPath = id => "/vms/" + id, storagePaths = [...STORES].map(name => "/storage/" + name);
-  const paths = [...new Set([...machines.map(m => vmPath(m.vmid)), ...(target ? [vmPath(target)] : []), ...storagePaths])];
+  const nodePaths = [...NODES].map(name => "/nodes/" + name);
+  const paths = [...new Set([...machines.map(m => vmPath(m.vmid)), ...(target ? [vmPath(target)] : []), ...storagePaths, ...nodePaths, "/"])];
   const grants = new Map();
   for (let i = 0; i < paths.length; i += 8) {
     await Promise.all(paths.slice(i, i + 8).map(async path => grants.set(path, await effectiveGrants(pve, path))));
@@ -1851,6 +1871,11 @@ async function checkManagementPermissions(status, settings) {
   const destinations = target ? [vmPath(target)] : [];
   const deletable = machines.filter(m => m.kind === "instance" && m.deleteInScope).map(m => m.path);
   status.privileges = { state: "known", actions: MANAGEMENT_ACTIONS.map(action => {
+    if (action.media) {
+      const media = mediaPermissionState(grants, storagePaths, nodePaths);
+      return { id:action.id, required:action.privileges, missing:media.missing, networkVia:media.networkVia,
+        fallback:{ privileges:MEDIA_NETWORK_FALLBACK, path:"/" }, ...(media.unknown ? { unknown:true } : {}) };
+    }
     const required = action.guestAgent ? (major ? [major >= 9 ? "VM.GuestAgent.Unrestricted" : "VM.Monitor"] : []) : action.privileges;
     const missing = [];
     let unknown = Boolean(action.guestAgent && !major);
@@ -4737,11 +4762,27 @@ function libraryEntryView(entry, observed = null) {
     storage: { state: "catalog-metadata-only", detail: "LabOps stores this catalog record; Proxmox retains the source template and disks." },
   };
 }
+/* What the Library's media actions can do with the current token. Cached briefly because the Library
+   page is refreshed often; a repair clears it. */
+let mediaPermissionCache = null;
+async function mediaPermissions(fresh = false) {
+  if (DEMO) return { state: "granted", missing: [], networkVia: "sys-access-network" };
+  if (!activeConnection) return { state: "unknown", missing: [], reason: "not-connected" };
+  if (!fresh && mediaPermissionCache && mediaPermissionCache.client === client && Date.now() - mediaPermissionCache.at < 60000) return mediaPermissionCache.value;
+  const pve = client, storagePaths = [...STORES].map(name => "/storage/" + name), nodePaths = [...NODES].map(name => "/nodes/" + name);
+  const grants = new Map();
+  await Promise.all([...storagePaths, ...nodePaths, "/"].map(async path => grants.set(path, await effectiveGrants(pve, path))));
+  const result = mediaPermissionState(grants, storagePaths, nodePaths);
+  const value = { state: result.missing.length ? "missing" : result.unknown ? "unknown" : "granted", missing: result.missing,
+    networkVia: result.networkVia, fallback: { privileges: MEDIA_NETWORK_FALLBACK, path: "/" } };
+  if (pve === client) mediaPermissionCache = { client: pve, at: Date.now(), value };
+  return value;
+}
 async function listLibrary() {
   const entries = await Promise.all(durableState.library.map(async entry =>
     libraryEntryView(entry, await findVm(entry.source.vmid, true))));
   const instances = durableState.instances.slice().reverse().map(instance => ({ ...instance }));
-  return { entries, instances, mediaUploadAvailable: false,
+  return { entries, instances, mediaUploadAvailable: false, mediaPermissions: await mediaPermissions().catch(() => ({ state: "unknown", missing: [] })),
     sourcePolicy: "Registered templates remain on their existing allowlisted Proxmox node/storage. LabOps never deletes them automatically." };
 }
 async function registerLibraryTemplate(b) {

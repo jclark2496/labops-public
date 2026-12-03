@@ -2631,6 +2631,13 @@ const ACTION_LABELS = {
   delete: ["Delete instances", "only ones made in LabOps’s own ID range"],
   guest: ["Change settings inside Windows guests", "over WinRM, on instances LabOps can see, once each is reachable"],
   guestAgent: ["Turn on WinRM inside Windows guests for you", "through the QEMU guest agent, with one fixed setup"],
+  media: ["Add installer media and disk images to the Library", "Proxmox downloads them straight to configured storage"],
+};
+/* Proxmox's download-url needs Datastore.AllocateTemplate on the storage and Sys.AccessNetwork on the
+   node. Versions without Sys.AccessNetwork accept Sys.Audit with Sys.Modify on / instead. */
+const MEDIA_PRIVILEGE_HELP = {
+  "Datastore.AllocateTemplate": "store ISOs and disk images on the configured storage",
+  "Sys.AccessNetwork": "let Proxmox download from a URL (or Sys.Audit with Sys.Modify on /)",
 };
 function tokenUser() {
   return String(state.onboarding?.tokenId || "labops@pve!labops").split("!")[0];
@@ -2642,7 +2649,7 @@ function privilegeList(m) {
     const [label, scope] = ACTION_LABELS[a.id] || [a.id, ""];
     const checked = known && (!a.unknown || a.missing.length > 0);
     const ok = checked && !a.missing.length;
-    return `<div class="row" data-privilege="${esc(a.id)}" data-allowed="${checked ? ok : "unknown"}"><span class="mark ${ok ? "yes" : "no"}" aria-hidden="true">${ok ? "✓" : checked ? "!" : "?"}</span><div class="grow"><strong>${esc(label)}</strong><small>${checked ? (ok ? esc(scope) : `Missing in the checked scope · ${esc(a.missing.join(", "))}`) : "The required scope or permission check is unavailable"}</small></div></div>`;
+    return `<div class="row" data-privilege="${esc(a.id)}" data-allowed="${checked ? ok : "unknown"}"><span class="mark ${ok ? "yes" : "no"}" aria-hidden="true">${ok ? "✓" : checked ? "!" : "?"}</span><div class="grow"><strong>${esc(label)}</strong><small>${checked ? (ok ? esc(scope) : `Missing in the checked scope · ${esc(a.missing.map((p) => a.id === "media" && MEDIA_PRIVILEGE_HELP[p] ? `${p} (${MEDIA_PRIVILEGE_HELP[p]})` : p).join(", "))}`) : "The required scope or permission check is unavailable"}</small></div></div>`;
   }).join("");
   const missing = known ? [...new Set(applicable.flatMap((a) => a.missing))] : [];
   const all = [...new Set(actions.flatMap((a) => a.required))].join(" ");
