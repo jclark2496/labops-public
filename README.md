@@ -474,7 +474,7 @@ No container, image, VM, or host is changed by `make validate` or `make prefligh
 
 ### Least-privilege Proxmox token
 
-The quickest path is **Set up Proxmox for me** in the connect step: sign in once as a Proxmox administrator and LabOps creates its own `LabOps` role, `labops@pve` user and token, then drops the password. That role is granted on `/` and includes everything in the table below plus the guest agent privilege used to turn WinRM on in a guest (`VM.Monitor` on Proxmox 8, `VM.GuestAgent.Unrestricted` on Proxmox 9). It is meant for test labs. For a tighter setup, create the token by hand as described here.
+The quickest path is **Set up Proxmox for me** in the connect step: sign in once as a Proxmox administrator and LabOps creates its own `LabOps` role, `labops@pve` user and token, then drops the password. That role is granted on `/` and includes everything in the table below (including the two Library media privileges, `Datastore.AllocateTemplate` and `Sys.AccessNetwork`) plus the guest agent privilege used to turn WinRM on in a guest (`VM.Monitor` on Proxmox 8, `VM.GuestAgent.Unrestricted` on Proxmox 9). It is meant for test labs. For a tighter setup, create the token by hand as described here.
 
 Create a dedicated API token, keep privilege separation enabled, grant the role directly to that token, and scope access to a dedicated pool plus named storage rather than `/`. Start with a read-only role and add only the privileges needed for enabled mutations.
 
@@ -490,8 +490,10 @@ Create a dedicated API token, keep privilege separation enabled, grant the role 
 | Delete stopped disposable VMs | `VM.Allocate` on only the dedicated disposable VM scope |
 | Create image VM from existing ISO | `VM.Allocate`, `VM.Config.CDROM`, `VM.Config.Disk`, `VM.Config.Network`, `Datastore.AllocateSpace` |
 | Convert stopped VM to template | `VM.Allocate` plus the Proxmox template-conversion privilege for the scoped VM |
+| Library media: store installer ISOs and disk images | `Datastore.AllocateTemplate` on the allowlisted storage |
+| Library media: let Proxmox download them from a URL | `Sys.AccessNetwork` on the node, or (on a Proxmox without it) `Sys.Audit` plus `Sys.Modify` on `/` |
 
-Exact ACL paths vary by pool and storage layout. Validate with a non-production token against disposable resources before setting `LABOPS_MUTATIONS_ENABLED=true`. Do not grant console, host shell, network reconfiguration, or datastore upload permissions to this service. Grant guest-agent command execution only if you want LabOps to turn WinRM on inside guests for you. Grant deletion only when the separate deletion allowlist is configured and only on the dedicated disposable VM scope. Inventory uses only the read-only `agent/network-get-interfaces` endpoint for running, allowlisted QEMU VMs.
+Exact ACL paths vary by pool and storage layout. Validate with a non-production token against disposable resources before setting `LABOPS_MUTATIONS_ENABLED=true`. Do not grant console, host shell or network reconfiguration permissions to this service. Grant the two Library media privileges only if you want LabOps to download installer media and disk images into storage; without them the Library still lists what is already on storage and explains what to add. Grant guest-agent command execution only if you want LabOps to turn WinRM on inside guests for you. Grant deletion only when the separate deletion allowlist is configured and only on the dedicated disposable VM scope. Inventory uses only the read-only `agent/network-get-interfaces` endpoint for running, allowlisted QEMU VMs.
 
 ### Security controls
 

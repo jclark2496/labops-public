@@ -90,6 +90,9 @@ class AdminSetupConnectTests(Harness):
         self.assertNotIn('VM.GuestAgent.Unrestricted', role)
         self.assertNotIn('Permissions.Modify', role)
         self.assertNotIn('Sys.Modify', role)
+        # Library media: Proxmox's download-url needs both of these.
+        self.assertIn('Datastore.AllocateTemplate', role)
+        self.assertIn('Sys.AccessNetwork', role)
         self.assertIn('labops@pve', self.access['users'])
         self.assertEqual(self.access['acl'], [{'path': '/', 'roles': 'LabOps', 'users': 'labops@pve'}])
         secret = self.access['tokens']['labops@pve']['labops']['value']
@@ -193,6 +196,32 @@ class AdminSetupRepairTests(Harness):
         finally:
             self.access['acl'][:] = [entry for entry in self.access['acl'] if entry['path'] == '/' and entry['roles'] == 'LabOps']
             del self.access['roles']['LabOpsManage']
+
+    def media(self, management):
+        return next(action for action in management['privileges']['actions'] if action['id'] == 'media')
+
+    def test_02c_media_permissions_are_detected_explained_and_accept_the_sys_modify_fallback(self):
+        role = self.access['roles']['LabOps']
+        saved = list(role)
+        role[:] = [name for name in role if name not in ('Datastore.AllocateTemplate', 'Sys.AccessNetwork', 'Sys.Modify')]
+        try:
+            media = self.media(self.call('/settings/management')[1])
+            self.assertEqual(media['missing'], ['Datastore.AllocateTemplate', 'Sys.AccessNetwork'])
+            self.assertEqual(media['fallback'], {'privileges': ['Sys.Audit', 'Sys.Modify'], 'path': '/'})
+            library = self.call('/library')[1]
+            self.assertEqual(library['mediaPermissions']['state'], 'missing')
+            # Proxmox also accepts Sys.Audit with Sys.Modify on / in place of Sys.AccessNetwork.
+            role.append('Sys.Modify')
+            media = self.media(self.call('/settings/management')[1])
+            self.assertEqual((media['missing'], media['networkVia']), (['Datastore.AllocateTemplate'], 'sys-modify-fallback'))
+            # Repair adds the two privileges back; it never removes what the role already has.
+            status, result = self.setup(endpoint=None)
+            self.assertEqual(status, 200, result)
+            self.assertEqual(self.media(result['management'])['missing'], [])
+            self.assertIn('Sys.Modify', self.access['roles']['LabOps'])
+            self.assertIn('Sys.AccessNetwork', self.access['roles']['LabOps'])
+        finally:
+            self.access['roles']['LabOps'] = saved
 
     def test_03_a_token_with_separated_privileges_gets_the_role_itself_too(self):
         self.access['tokens']['tester@pve']['labops']['privsep'] = 1

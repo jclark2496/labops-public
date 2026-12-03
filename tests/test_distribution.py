@@ -105,6 +105,7 @@ PVE_COMMON_PRIVILEGES = (
     'Sys.Audit', 'Sys.Modify', 'VM.Audit', 'Datastore.Audit', 'Datastore.AllocateSpace', 'VM.PowerMgmt', 'VM.Snapshot',
     'VM.Snapshot.Rollback', 'VM.Clone', 'VM.Allocate', 'VM.Config.CPU', 'VM.Config.Memory', 'VM.Config.CDROM', 'VM.Config.Disk',
     'VM.Config.Network', 'VM.Config.Options', 'VM.Config.HWType', 'SDN.Use', 'Permissions.Modify', 'User.Modify',
+    'Datastore.AllocateTemplate', 'Sys.AccessNetwork',
 )
 PVE8_PRIVILEGES = PVE_COMMON_PRIVILEGES + ('VM.Monitor',)
 PVE9_PRIVILEGES = PVE_COMMON_PRIVILEGES + ('VM.GuestAgent.Audit', 'VM.GuestAgent.FileRead', 'VM.GuestAgent.Unrestricted')
@@ -210,7 +211,8 @@ class FakeProxmoxHandler(BaseHTTPRequestHandler):
             # As in Proxmox, a path with its own grant does not inherit from the path above it.
             mine = [entry for entry in access['acl'] if entry.get('users') == (token_user or 'tester@pve')]
             report = {}
-            for path in sorted({'/', *(entry['path'] for entry in mine)}):
+            asked = parse_qs(parsed.query).get('path', [None])[0]
+            for path in sorted({'/', *(entry['path'] for entry in mine), *([asked] if asked else [])}):
                 nearest = max((entry['path'] for entry in mine if path == entry['path'] or path.startswith(entry['path'].rstrip('/') + '/')), key=len, default=None)
                 granted = {'Sys.Audit': 1, 'VM.Audit': 1, 'Datastore.Audit': 1}
                 for entry in mine:
