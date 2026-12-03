@@ -165,17 +165,18 @@ class Manage092Tests(MediaBrowserTests):
         with sync_playwright() as playwright:
             browser, page = self.open(playwright)
             seen = []
-            page.on('request', lambda request: seen.append((request.method, request.url.split('/api')[-1])))
+            page.on('request', lambda request: seen.append((request.method, request.url.split('/api')[-1], request.post_data)))
             button = page.locator('#guestSetupSteps .status-line button[data-guest-os]')
             self.assertEqual(button.count(), 1)
             self.assertEqual(button.get_attribute('data-guest-os'), 'linux')
             button.dispatch_event('click')
             for _ in range(50):
-                if any(method == 'PUT' and url.endswith('/guest-setup/os') for method, url in seen):
+                if any(method == 'PUT' and url.endswith('/guest-setup/os') for method, url, _ in seen):
                     break
                 page.wait_for_timeout(100)
-            self.assertTrue(any(method == 'PUT' and url.endswith('/guest-setup/os') for method, url in seen), seen)
-            self.assertTrue(any(method == 'PUT' and url.endswith('/guest-setup/os') and json.loads(body) == {'os': 'linux'} for method, url, body in self.calls), self.calls)
+            # Recorded from the browser's own requests: a Playwright route handler is not guaranteed to see the
+            # request on every runner (CI's Playwright 1.49 did not), the page-level request event is.
+            self.assertTrue(any(method == 'PUT' and url.endswith('/guest-setup/os') and body and json.loads(body) == {'os': 'linux'} for method, url, body in seen), seen)
             # The card now says Linux and offers the way back.
             page.wait_for_function("document.querySelector('#guestSetupSteps .status-line')?.textContent.includes('Linux')")
             self.assertIn('Wrong OS? Use Windows', page.locator('#guestSetupSteps .status-line').inner_text())
