@@ -70,8 +70,6 @@ const state = {
   libTab: "templates",
   labFilter: "all",
   labQuery: "",
-  selectMode: false,
-  selected: new Set(),
   sheet: null,
   sheetSig: "",
   pendingDestination: null,
@@ -932,18 +930,16 @@ function vmUsage(vm, detail) {
 function instanceRow(v, overview = false) {
   const line = lineageFor(v.vmid), task = activeTaskFor(v.vmid), on = v.status === "running";
   const power = vmActionAvailability(v.vmid, on ? "shutdown" : "start");
-  const deletion = state.selectMode && deletable(v.vmid) && vmActionAvailability(v.vmid, "delete");
-  const selectable = deletion && deletion.state !== "scope" && v.status === "stopped";
   const quick = connectButton(v, "btn small") + (task ? `<span class="chip busy">${esc(BUSY[task.operation] || "Working")}…</span>`
     : `<button class="btn small" data-power-action="${on ? "shutdown" : "start"}" data-vmid="${v.vmid}" ${power.disabled ? "disabled" : ""}>${on ? "Shut down" : ICON.play + "Start"}</button>`);
   const state_ = on ? "Running" : v.status[0].toUpperCase() + v.status.slice(1);
   return `<article class="inst${state.flashVm === v.vmid ? " flash" : ""}" id="${overview ? "overview" : "instance"}-${v.vmid}">
-    <div class="inst-lead">${selectable ? `<input class="select-vm" type="checkbox" data-delete-select="${v.vmid}" ${deletion.disabled ? "disabled" : ""} ${!deletion.disabled && state.selected.has(v.vmid) ? "checked" : ""} aria-label="Select ${esc(v.name)} for deletion">` : ""}<span class="machine-mark">${ICON.screen}<span class="dot ${task ? "busy" : esc(v.status)}" aria-hidden="true"></span></span></div>
+    <div class="inst-lead"><span class="machine-mark">${ICON.screen}<span class="dot ${task ? "busy" : esc(v.status)}" aria-hidden="true"></span></span></div>
     <button class="inst-open" type="button" data-open-instance="${v.vmid}" title="${esc(v.name)}"><h3>${esc(v.name)}</h3><p class="inst-sub"><span class="state-line ${esc(v.status)}">${esc(state_)}</span><span class="id">VM ${v.vmid}</span>${line ? `<span class="lineage"><i class="hex sm"></i><span>From ${esc(line.label)}</span></span>` : ""}</p></button>
     <div class="inst-facts">${addressCell(v)}<span class="inst-spec"><span class="vm-usage" data-vm-usage="${v.vmid}"></span><small>${esc(instanceSize(v))}</small>${(state.inventory?.nodes || []).length > 1 ? `<small>${esc(v.node)}</small>` : ""}</span><span class="inst-protect">${protectionChip(v.vmid)}</span></div>
     <div class="inst-actions">${quick}<button class="btn small" data-open-instance="${v.vmid}">Manage</button></div>
     ${desktopFeedback(v.vmid)}
-    ${vmActionNote(state.selectMode ? deletion : power, v.vmid)}
+    ${vmActionNote(power, v.vmid)}
   </article>`;
 }
 /* The list shows the addresses people type, IPv4. Every address the guest reports is in the
@@ -1146,10 +1142,7 @@ function renderVms() {
 function drawVms() {
   const root = $("#vms"), rows = vms(), c = state.config;
   $("#labOverview").classList.toggle("with-protection", Boolean(state.sophos?.connected));
-  $("#labOverview").classList.toggle("selecting", Boolean(state.selectMode));
   root.classList.toggle("with-protection", Boolean(state.sophos?.connected));
-  root.classList.toggle("selecting", Boolean(state.selectMode));
-  $("#selectModeBtn").classList.toggle("hidden", !c.capabilities.delete || !c.capabilities.bulkTeardown || !rows.length);
   $$("[data-lab-filter]").forEach((b) => {
     const active = b.dataset.labFilter === state.labFilter;
     b.classList.toggle("active", active);
@@ -1187,7 +1180,6 @@ function drawVms() {
   updateMarkup(visibleList, inventory);
   paintVmUsage(visibleList);
   if (state.flashVm && known.has(state.flashVm)) setTimeout(() => (state.flashVm = null), 2500);
-  updateBulkDelete();
 }
 function taskResult(t) {
   if (t.operation === "sophos-control") {
@@ -1259,22 +1251,44 @@ function renderLabHistory() {
   const recent = state.tasks.slice(0, 3);
   $("#labHistory").innerHTML = recent.length ? `<div class="sub-head"><h2>Recent activity</h2><button class="text-link" data-view="activity">View activity</button></div><div class="history-list">${recent.map((t) => `<div class="history-item">${ICON.activity}<strong>${esc(opTitle(t))}</strong><span>${esc(taskResult(t).friendly)}</span><time>${esc(ago(t.createdAt))}</time></div>`).join("")}</div>` : "";
 }
-// Attack tools (for example Caldera or Atomic Red Team) are services the server runs for the lab.
-// They live on the Lab page; the old Library "Lab services" address redirects here.
+// Attack tools on the Lab page: Caldera and Atomic Red Team, each linking to its latest upstream
+// release. LabOps doesn't download or run them itself; the links always point at the newest version.
+// DVWA and Juice Shop are vulnerable targets, not attack tools. They only appear, in their own
+// "Vulnerable targets" section, when an administrator has registered them with the lab-resource provider.
+const ATTACK_TOOLS = [
+  { id: "caldera", name: "MITRE Caldera", description: "Automated adversary emulation. The project moved from mitre/caldera to apache/caldera on GitHub.",
+    links: [
+      ["Latest release", "https://github.com/mitre/caldera/releases/latest"],
+      ["Container image (ghcr.io/mitre/caldera)", "https://github.com/orgs/mitre/packages/container/package/caldera"],
+    ] },
+  { id: "atomic-red-team", name: "Atomic Red Team", description: "Small tests mapped to MITRE ATT&CK. The tests live in the repository; the PowerShell runner is Invoke-AtomicRedTeam.",
+    links: [
+      ["Latest source (GitHub)", "https://github.com/redcanaryco/atomic-red-team"],
+      ["Invoke-AtomicRedTeam (PowerShell Gallery)", "https://www.powershellgallery.com/packages/Invoke-AtomicRedTeam"],
+    ] },
+];
+const TARGET_RESOURCE_IDS = new Set(["dvwa", "juice-shop"]);
 function renderLabApps() {
-  const apps = state.labResources?.resources || [];
-  $("#labApps").hidden = !apps.length;
-  const serviceRows = apps.map((resource) => {
+  const tools = ATTACK_TOOLS.map((tool) => `<article class="library-row attack-tool" id="attack-tool-${esc(tool.id)}">${libTile(tool.name, "tool")}
+      <div class="library-copy"><strong>${esc(tool.name)}</strong><small>${esc(tool.description)}</small></div>
+      <div class="library-service-controls"><div class="library-actions attack-tool-links">${tool.links.map(([label, href]) =>
+        `<a class="btn small" href="${esc(href)}" target="_blank" rel="noopener noreferrer">${esc(label)}</a>`).join("")}</div></div></article>`).join("");
+  $("#labApps").hidden = false;
+  updateMarkup($("#labResourceTargets"), tools);
+  const targets = (state.labResources?.resources || []).filter((resource) => TARGET_RESOURCE_IDS.has(resource.id) && resource.registered);
+  const section = $("#labTargets");
+  if (section) section.hidden = !targets.length;
+  const rows = targets.map((resource) => {
     const running = resource.state === "running", stopped = resource.state === "stopped";
-    const detail = resource.error || (resource.registered && !state.labResources.actionsEnabled ? "Starting and stopping services is turned off on this server." : "");
+    const detail = resource.error || (!state.labResources.actionsEnabled ? "Starting and stopping services is turned off on this server." : "");
     return `<article class="library-row" id="target-card-${esc(resource.id)}">${libTile(resource.name, "tool")}
       <div class="library-copy"><strong>${esc(resource.name)}</strong><small>${esc(resource.description)}</small>
         ${resource.tags.length ? `<small>${resource.tags.map(esc).join(" · ")}</small>` : ""}
         ${detail ? `<small>${esc(detail)}</small>` : ""}</div>
       <div class="library-service-controls"><span class="library-state"><span class="dot ${running ? "running" : stopped ? "stopped" : ""}"></span><span class="target-state">${esc(resource.state)}</span></span>
-      ${resource.registered ? `<div class="library-actions">${appButtons(resource)}</div>` : ""}</div></article>`;
+      <div class="library-actions">${appButtons(resource)}</div></div></article>`;
   }).join("");
-  updateMarkup($("#labResourceTargets"), serviceRows);
+  if ($("#labTargetList")) updateMarkup($("#labTargetList"), rows);
 }
 function appItem(resource) {
   const running = resource.state === "running", stopped = resource.state === "stopped";
@@ -3502,6 +3516,16 @@ function managementOverview(v) {
     : setup?.signIn?.state === "saved" ? "Guest sign-in saved" : "Guest management";
   return `<div><dt>${label}</dt><dd><button type="button" class="btn small" data-manage-guest="${v.vmid}">${managementName(setup)}</button></dd></div>`;
 }
+// Destructive actions for one machine, at the bottom of both the Overview and Manage tabs.
+// Delete keeps the existing guards: stopped VM, inside the deletion range, and the typed confirmation.
+function instanceDangerZone(v) {
+  if (!canMutate()) return "";
+  const c = state.config, reset = vmActionAvailability(v.vmid, "reset"), deletion = vmActionAvailability(v.vmid, "delete");
+  return `<div class="danger-zone"><h3>Danger zone</h3><div class="rows">
+      <div class="row"><div class="grow"><strong>Reset to baseline</strong><small>Rolls back to the “${esc(c.resetSnapshot)}” snapshot. Everything changed in the guest since then is lost.</small>${vmActionNote(reset, v.vmid, false)}</div><button class="btn btn-danger small" data-reset="${v.vmid}" ${reset.disabled ? "disabled" : ""}>Reset</button></div>
+      ${deletable(v.vmid) && deletion.state !== "scope" ? `<div class="row"><div class="grow"><strong>Delete this instance</strong><small>Permanently removes the VM and its disks. You’ll be asked to confirm.</small>${vmActionNote(deletion, v.vmid, false)}</div><button class="btn btn-danger small" data-delete="${v.vmid}" ${deletion.disabled ? "disabled" : ""}>Delete</button></div>` : ""}
+    </div></div>`;
+}
 SHEETS.instance = (sheet) => {
   const v = vmById(sheet.id);
   if (!v) return sheetHead("", `VM ${sheet.id}`, "", true) + '<p>This VM is unavailable in the current inventory.</p>';
@@ -3518,8 +3542,6 @@ SHEETS.instance = (sheet) => {
     `<section class="sheet-section"><h3>Install or recover Sophos</h3><p>Connect this VM’s Sophos tenant to get started.</p>
       <button class="btn btn-primary small" type="button" data-sophos-connect>Connect Sophos</button></section>`);
   const powerState = vmActionAvailability(v.vmid, on ? "shutdown" : "start");
-  const deletion = vmActionAvailability(v.vmid, "delete");
-  const reset = vmActionAvailability(v.vmid, "reset");
   const power = on
     ? `<button class="btn" data-power-action="shutdown" data-vmid="${v.vmid}" ${powerState.disabled ? "disabled" : ""}>Shut down</button><button class="btn" data-power-action="reboot" data-vmid="${v.vmid}" ${powerState.disabled ? "disabled" : ""}>Restart</button><button class="btn btn-quiet" data-power-action="stop" data-vmid="${v.vmid}" ${powerState.disabled ? "disabled" : ""}>Force stop</button>`
     : `<button class="btn btn-primary" data-power-action="start" data-vmid="${v.vmid}" ${powerState.disabled ? "disabled" : ""}>${ICON.play}Start</button>`;
@@ -3540,10 +3562,7 @@ SHEETS.instance = (sheet) => {
     </dl></section></div>`;
   const rest = `
     ${recent.length ? `<div class="sheet-section"><h3>Recent activity</h3><div class="rows">${recent.map((t) => `<div class="row"><div class="grow"><strong>${esc(opTitle(t))}</strong><small>${esc(ago(t.createdAt))}</small></div><span class="chip ${esc(taskResult(t).statusClass)}">${esc(taskResult(t).friendly)}</span></div>`).join("")}</div></div>` : ""}
-    ${canMutate() ? `<div class="danger-zone"><h3>Start over</h3><div class="rows">
-      <div class="row"><div class="grow"><strong>Reset to baseline</strong><small>Rolls back to the “${esc(c.resetSnapshot)}” snapshot. Everything changed in the guest since then is lost.</small>${vmActionNote(reset, v.vmid, false)}</div><button class="btn btn-danger small" data-reset="${v.vmid}" ${reset.disabled ? "disabled" : ""}>Reset</button></div>
-      ${deletable(v.vmid) && deletion.state !== "scope" ? `<div class="row"><div class="grow"><strong>Delete this instance</strong><small>Permanently removes the VM and its disks.</small>${vmActionNote(deletion, v.vmid, false)}</div><button class="btn btn-danger small" data-delete="${v.vmid}" ${deletion.disabled ? "disabled" : ""}>Delete</button></div>` : ""}
-    </div></div>` : ""}`;
+    ${instanceDangerZone(v)}`;
   return head + top + rest;
 };
 function snapshotsTab(v) {
@@ -5073,7 +5092,8 @@ function guestTab(v) {
   return `${status}
     <section class="manage-section" id="guestSettings" aria-labelledby="guestSettingsTitle"><div class="section-head"><h3 id="guestSettingsTitle">Settings</h3>${linux ? "" : "<p>Choose what to change, then apply the selection in one go. LabOps can’t read these back from the guest, so it shows what it last applied.</p>"}</div>${settings}</section>
     ${targetSoftwareSection()}
-    ${vmAccountsSection(v, r)}`;
+    ${vmAccountsSection(v, r)}
+    ${instanceDangerZone(v)}`;
 }
 SHEETS.instance.bind = (sheet) => {
   const refresh = $("[data-refresh-vm-permissions]");
@@ -5992,20 +6012,6 @@ function resetModal(id) {
     },
   });
 }
-function updateBulkDelete() {
-  const button = $("#bulkDeleteBtn");
-  if (!button || !state.config) return;
-  const stopped = new Set(vms().filter((v) => !vmActionAvailability(v.vmid, "delete").disabled).map((v) => v.vmid));
-  state.selected = new Set([...state.selected].filter((id) => stopped.has(id)));
-  const count = state.selected.size;
-  $("#bulkBar").classList.toggle("hidden", !state.selectMode);
-  $("#bulkHelp").classList.toggle("hidden", !state.selectMode);
-  $("#selectModeBtn").setAttribute("aria-pressed", String(state.selectMode));
-  $("#selectModeBtn").textContent = state.selectMode ? "Cancel selection" : "Select for deletion";
-  $("#bulkCount").textContent = `${count} selected`;
-  button.textContent = count > 1 ? `Delete ${count} instances` : "Delete selected";
-  button.disabled = !state.config.mutationsEnabled || !state.config.capabilities.bulkTeardown || !count;
-}
 function deleteModal(ids) {
   const selected = [...ids].sort((a, b) => a - b),
     bulk = selected.length > 1,
@@ -6555,11 +6561,6 @@ document.addEventListener("change", (event) => {
     if (summary) summary.textContent = `Changes to make before Sysprep (${state.templatePreparation[profile].size} selected)`;
     return;
   }
-  if (el.dataset.deleteSelect) {
-    const id = Number(el.dataset.deleteSelect);
-    el.checked ? state.selected.add(id) : state.selected.delete(id);
-    updateBulkDelete();
-  }
 });
 $("#sheet").addEventListener("input", (event) => {
   const el = event.target;
@@ -6642,8 +6643,6 @@ $("#addMediaMenu").addEventListener("keydown", (event) => {
   else if (event.key === "Tab") closeLibraryMenu();
 });
 $("#labSearch").oninput = (event) => { state.labQuery = event.target.value; renderVms(); };
-$("#selectModeBtn").onclick = () => { state.selectMode = !state.selectMode; if (!state.selectMode) state.selected.clear(); renderVms(); };
-$("#bulkDeleteBtn").onclick = () => deleteModal([...state.selected]);
 $("#lockBtn").onclick = logout;
 $("#addPerson").onclick = () => openPerson();
 $("#refreshPermissions").onclick = refreshVmPermissions;

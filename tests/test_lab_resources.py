@@ -212,7 +212,11 @@ class LabResourceWorkflowTests(unittest.TestCase):
             self.assertEqual(page.locator("#attackToolsTitle").inner_text(), "Attack tools")
             self.assertEqual(page.locator('[data-lib-tab="apps"]').count(), 0)
             self.assertIn("stopped", page.locator("#target-card-dvwa .target-state").inner_text().lower())
-            self.assertIn("unconfigured", page.locator("#target-card-juice-shop .target-state").inner_text().lower())
+            # HER-31: DVWA and Juice Shop are vulnerable targets. They sit under "Vulnerable targets",
+            # only when registered; the unregistered Juice Shop card is no longer shown.
+            self.assertEqual(page.locator("#vulnerableTargetsTitle").inner_text(), "Vulnerable targets")
+            self.assertEqual(page.locator("#target-card-juice-shop").count(), 0)
+            self.assertEqual(page.locator("#labApps #target-card-dvwa").count(), 0)
             # An app with no provider registration offers no controls at all, rather than disabled ones.
             self.assertEqual(page.locator('#target-card-juice-shop [data-resource-action]').count(), 0)
             page.locator('#target-card-dvwa [data-resource-action="start"]').click()

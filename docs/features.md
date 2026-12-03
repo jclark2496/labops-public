@@ -11,7 +11,7 @@ The interface has four places: **Lab** (your instances), **Library** (what you c
 - The **Lab** page shows the Proxmox host's CPU and memory (the bar turns amber above 85%) and every instance in one list. It refreshes every 10 seconds.
 - Each row shows the instance's address, CPU, memory and size, with **Connect**, **Start**, **Shut down** and **Manage** buttons.
 - Search by name or ID, and filter to **Running** or **Stopped**.
-- **Select for deletion** lets you pick stopped instances and delete them together. Deleting only works inside the VM ID range an administrator has set, and every target is checked first.
+- **Delete an instance** from that machine's own page: the **Danger zone** at the bottom of its Overview and Manage tabs. There is no bulk selection on the Lab overview. Deleting only works inside the VM ID range an administrator has set, and every target is checked first.
 - **Lab services** (the DVWA and Juice Shop practice targets) have start and stop controls in the Library. They are unconfigured until you register them.
 - Optional fixed HTTPS health checks roll up into one service-health status under System.
 
