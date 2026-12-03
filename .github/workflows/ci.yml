@@ -39,6 +39,12 @@ jobs:
           docker compose -f docker-compose.yml -f compose.network-tls.yml config --quiet
           docker compose -f docker-compose.yml -f ops/updater/compose.updater.yml config --quiet
           LABOPS_API_DNS=192.0.2.53 docker compose -f docker-compose.yml -f compose.dns.yml config --quiet
+      - name: Workflow files parse
+        # A workflow GitHub can't parse fails silently on push (no jobs run), so check them here.
+        run: |
+          python -m pip install --quiet pyyaml==6.0.2
+          python -c "import glob, yaml; [yaml.safe_load(open(f)) for f in glob.glob('.github/workflows/*.yml')]"
+          python3 scripts/release-notes.py "$(cat VERSION)" > /dev/null
       - name: Shell scripts parse
         run: |
           sh -n ops/updater/labops-updater.sh
