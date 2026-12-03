@@ -240,6 +240,80 @@ class Library091Tests(MediaBrowserTests):
             self.assertTrue(slot['configured'])
             browser.close()
 
+    def test_any_installer_runs_from_its_panel_in_preview(self):
+        """No role needed: choose a machine and a type, confirm, and follow the result. The preview simulates the guest."""
+        with sync_playwright() as playwright:
+            browser, page = self.open(playwright)
+            add = """([name, file, sha, args, password]) => api('/settings/installer-items', {method: 'POST', body: JSON.stringify({name, os: 'windows', useAs: '',
+                artifactUrl: 'https://downloads.example.org/' + file, sha256: sha, ...(args ? {args} : {}), password})})"""
+            for entry in (['Plain', 'plain-setup.exe', 'a' * 64, ''], ['Corrupt', 'corrupt.msi', 'dd' + 'b' * 62, ''],
+                          ['Restarts', 'restarts.msi', 'ee' + 'b' * 62, ''], ['Fails', 'fails.exe', 'ff' + 'c' * 62, '/quiet'], ['Mystery', 'download', 'a3' * 32, '']):
+                page.evaluate(add, [*entry, self.password])
+            def open_panel(name):
+                page.goto(f'{self.origin}/#/library/software')
+                page.reload()
+                page.locator('#installerList .row-link', has_text=name).first.click()
+                page.locator('#installRunForm').wait_for()
+            def run(name, kind=None, args=None, wait='.install-status .pill'):
+                open_panel(name)
+                page.select_option('#installMachine', index=1)
+                if kind:
+                    page.select_option('#installKind', kind)
+                if args is not None:
+                    page.fill('#installArgs', args)
+                page.locator('#installRunForm button.btn-primary').click()
+                page.locator('[data-install-go]').wait_for()
+                page.locator('[data-install-go]').click()
+                page.locator(wait).wait_for(timeout=10000)
+                return page.locator('#installStatus').inner_text()
+            # The panel never calls an installer "unused"; a role is optional and says so.
+            open_panel('Plain')
+            panel = page.locator('#sheet').inner_text()
+            self.assertIn('Ready to install', panel)
+            self.assertIn('you don’t need a role', panel)
+            self.assertIn('Use as (optional)', panel)
+            self.assertEqual(page.locator('#installKind').input_value(), 'exe')
+            self.assertEqual(page.locator('#installArgs').input_value(), '/S')           # the sensible default for an .exe
+            page.select_option('#installPreset', 'inno')
+            self.assertEqual(page.locator('#installArgs').input_value(), '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-')
+            page.select_option('#installKind', 'msi')                                      # an .msi takes no arguments
+            self.assertTrue(page.locator('#installArgsWrap').is_hidden())
+            self.assertIn('/qn /norestart', page.locator('#installPlainHelp').inner_text())
+            page.select_option('#installKind', 'ps1')
+            self.assertEqual(page.locator('#installArgs').input_value(), '')
+            self.assertEqual(page.locator('#installKind option').all_inner_texts().count('.deb · Debian or Ubuntu package'), 0)  # a Windows installer offers Windows types
+            # Only a running machine can be chosen, and the confirm step names what will happen.
+            self.assertGreaterEqual(page.locator('#installMachine option[disabled]').count(), 1)
+            page.select_option('#installMachine', index=1)
+            page.select_option('#installKind', 'exe')
+            page.locator('#installRunForm button.btn-primary').click()
+            confirm = page.locator('[aria-label="Confirm install"]').inner_text()
+            self.assertIn('SHA-256', confirm)
+            self.assertIn('3010', confirm)
+            page.locator('[data-install-cancel]').click()
+            self.assertEqual(page.locator('[data-install-go]').count(), 0)
+            # success, restart needed, checksum, exit code, and the Activity wording for each
+            self.assertIn('Installed', run('Plain', args='/S', wait='.install-status .pill.ok'))
+            self.assertIn('exited with code 0', page.locator('#installStatus').inner_text())
+            self.assertIn('restart', run('Restarts', wait='.install-status .pill.warn').lower())
+            self.assertIn('Exit code 3010', page.locator('#installStatus').inner_text())
+            self.assertIn('SHA-256 didn’t match', run('Corrupt', wait='.install-status .pill.bad'))
+            self.assertEqual(page.locator('[data-install-retry]').count(), 1)
+            page.locator('[data-install-retry]').click()
+            self.assertEqual(page.locator('[data-install-go]').count(), 1)               # Try again asks once, then runs
+            page.locator('[data-install-cancel]').click()
+            self.assertIn('code 1603', run('Fails', wait='.install-status .pill.bad'))
+            page.goto(f'{self.origin}/#/activity')
+            page.locator('.activity-row, .task-row, article', has_text='Install Fails on').first.wait_for()
+            text = page.locator('main').inner_text()
+            for line in ('Installer exited with code 1603', 'Checksum didn’t match, nothing was run', 'Installed · restart needed'):
+                self.assertIn(line, text)
+            # A type is required when the web address doesn't say.
+            open_panel('Mystery')
+            self.assertEqual(page.locator('#installKind').input_value(), '')
+            self.assertIn('doesn’t end in a known type', page.locator('#installRunForm').inner_text())
+            browser.close()
+
     def test_licences_and_tenant_live_on_the_sophos_page(self):
         with sync_playwright() as playwright:
             browser, page = self.open(playwright, route_sophos=True)

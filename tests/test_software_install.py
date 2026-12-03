@@ -231,11 +231,12 @@ class SoftwareInstallTests(unittest.TestCase):
         self.assertTrue(any(task['operation'] == 'software-install' and task['install']['name'] == 'Agent MSI' for task in tasks))
 
     def test_10_a_bad_report_from_the_machine_is_not_trusted(self):
+        original = FakeGuest.install
         FakeGuest.install = lambda self, job: {'status': 'installed', 'exitCode': 7}
         try:
             task = self.run_install(self.items['msi'])
         finally:
-            del FakeGuest.install
+            FakeGuest.install = original
         # The runner refuses a report that doesn't fit the contract, so the result is unknown rather than a success.
         self.assertEqual((task['state'], task['outcome']), ('manual-reconciliation', 'unverified'))
         self.assertNotIn('Installed', task['progress']['lines'][0])
@@ -252,6 +253,27 @@ class SoftwareInstallTests(unittest.TestCase):
         status, bad = self.call('/settings/installer-items', 'POST', {'name': 'Bad args', 'os': 'any', 'artifactUrl': HOST + 'a.exe', 'sha256': 'c' * 64,
                                                                     'useAs': '', 'args': 'x {{ y }}', 'password': PASSWORD})
         self.assertEqual(status, 400)
+
+    def test_20_a_linux_machine_installs_a_script_and_a_package_over_ssh_trust(self):
+        """The same job for Linux. The loopback fixture has no SSH server, so its certificate digest stands in for the host key."""
+        self.assertEqual(self.call('/vms/201/guest-setup/os', 'PUT', {'os': 'linux'})[0], 200)
+        script = self.add('Hardening', 'tool.sh', 'linux', args='--strict')
+        package = self.add('Agent deb', 'good.deb', 'any')
+        status, refused = self.install(script)
+        self.assertEqual(status, 409)                                         # the host key isn't confirmed yet
+        status, ready = self.call('/vms/201/guest-setup/check', 'POST')
+        key = ready['lastCheck']['connection']['certificate']['fingerprint']
+        self.assertEqual(self.call('/vms/201/guest-setup/certificate', 'PUT', {'fingerprint': key})[0], 200)
+        self.assertEqual(self.install(self.items['msi'])[0], 409)             # a Windows installer can't run on a Linux machine
+        self.assertEqual(self.install(script, kind='sh', args='--strict {{ x }}')[0], 400)
+        task = self.run_install(script, kind='sh', args='--strict')
+        self.assertEqual((task['outcome'], task['install']['os']), ('installed', 'linux'))
+        sent = FakeGuest.requests[-1]['body']
+        self.assertEqual((sent['os'], sent['install']['kind'], sent['install']['args']), ('linux', 'sh', '--strict'))
+        task = self.run_install(package, kind='deb')
+        self.assertEqual((task['outcome'], FakeGuest.requests[-1]['body']['install']['kind']), ('installed', 'deb'))
+        self.assertEqual(self.install(package, kind='deb', args='--force')[0], 400)   # a package takes no arguments
+        self.assertEqual(self.install(package, kind='exe')[0], 409)
 
 
 class GuestScriptTests(unittest.TestCase):

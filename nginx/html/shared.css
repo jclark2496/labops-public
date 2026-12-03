@@ -2170,3 +2170,12 @@ select::-ms-expand{display:none}
 .sheet-section > p.muted + form { margin-top:.5rem; }
 .sheet-section > p.muted { margin:0 0 .5rem; }
 #sheet [hidden] { display:none !important; }
+
+/* Installing any "Your own" installer from its panel. */
+.install-status{margin-top:12px;padding:12px 14px;border:1px solid var(--line, rgba(127,127,127,.25));border-radius:10px;background:var(--s2, rgba(127,127,127,.06))}
+.install-status:empty{display:none}
+.install-status p{margin:0 0 6px}
+.install-status .indeterminate{margin:8px 0}
+.install-status .actions{margin-top:8px}
+.sheet-section .confirm-box{margin-top:10px}
+.confirm-box.install-confirm{border-style:solid;border-color:var(--line, rgba(127,127,127,.3));background:var(--s2, rgba(127,127,127,.06))}

@@ -16,6 +16,13 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 - **From Sophos and Chrome are rows.** Open one to see what it installs, then choose a machine under **Install on a machine**.
 - **Your own installers.** The three placeholder slots are gone. **Add installer** takes a name, the operating system, a web address and a SHA-256 checksum (it can work the checksum out from a file you pick). You can optionally say it replaces the security-test agent, endpoint protection or the browser. Installers you'd already set up appear as rows.
 
+### Run any installer
+- **No role needed.** Any installer you add can be installed on a running Windows or Linux machine from its own panel, under **Install on a machine**. Saying it replaces the agent, endpoint protection or browser is optional.
+- **The right type, quietly.** On Windows an `.msi` runs with `msiexec /i /qn /norestart`, an `.exe` runs with the silent switches you give it (they start as `/S`, with presets for Inno Setup, NSIS and InstallShield), and a `.ps1` runs with the arguments you give it. On Linux a `.deb` or `.rpm` goes through the machine's package manager, and a `.sh` runs with your arguments. You can save default arguments when you add the installer and change them each time.
+- **Checked before it runs.** The machine downloads the file over https, LabOps checks its SHA-256, and only then runs it. A confirm step names the machine and the arguments first.
+- **A clear result.** An exit code of 0 is success, and 3010 is success that needs a restart (LabOps tells you, and doesn't restart the machine for you). Anything else, a checksum mismatch or a failed download says so plainly in the panel and in **Activity**, with **Try again**.
+- **Preview.** The demo's machines are synthetic, so the preview only shows what each result looks like.
+
 ## 0.9.0
 
 ### A clearer Library

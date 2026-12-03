@@ -708,12 +708,13 @@ const BUSY = {
   "lab-bench-configure": "Applying guest changes", "template-preparation": "Preparing the image", "sophos-install": "Installing Sophos",
   "image-local-user": "Creating a local user", "template-finalize": "Making the template", "image-vm-create": "Creating the build VM",
   "vm-account-create": "Creating a local user", "vm-account-disable": "Disabling a local user", "vm-account-reset": "Resetting a local password",
-  "software-chrome": "Installing Google Chrome", "sophos-control": "Updating endpoint protection",
+  "software-chrome": "Installing Google Chrome", "software-install": "Installing software", "sophos-control": "Updating endpoint protection",
   "media-download": "Downloading media", "media-delete": "Deleting a file", "disk-image-import": "Importing the disk image", "template-version": "Saving a new template version",
 };
 function opTitle(t) {
   const name = nameOf(t.vmid);
   switch (t.operation) {
+    case "software-install": return `Install ${t.install?.name || "software"} on ${t.targetName || name}`;
     case "software-chrome": return `Install Google Chrome on ${t.targetName || (t.targetType === "image" ? "image" : "VM") + " " + t.vmid}`;
     case "start": return `Start ${name}`;
     case "shutdown": return `Shut down ${name}`;
@@ -887,7 +888,7 @@ function renderAttention() {
   for (const e of (state.library.entries || []).filter((e) => e.validation.state !== "available"))
     items.push(`<div class="alert"><span class="dot attention"></span><div class="grow"><strong>${esc(e.name)} has lost its source template</strong><small>The library entry is kept, but it can’t be deployed until template ${e.source.vmid} is back in Proxmox.</small></div><button class="btn small" data-open-entry="${esc(e.id)}">Open</button></div>`);
   for (const t of state.tasks.filter((t) => t.outcome === "failed" && !needsAttention(t) && Date.now() - new Date(t.updatedAt).getTime() < 600000).slice(0, 2))
-    items.push(`<div class="alert bad"><span class="dot failed"></span><div class="grow"><strong>${esc(opTitle(t))} failed</strong><small>${esc(t.error || t.recoveryNote || t.progress?.error || "Open Activity for the details.")}</small></div><button class="btn small" data-open-task="${esc(t.id)}">Details</button></div>`);
+    items.push(`<div class="alert bad"><span class="dot failed"></span><div class="grow"><strong>${esc(opTitle(t))} failed</strong><small>${esc(t.error || t.recoveryNote || t.progress?.error || (t.operation === "software-install" && t.progress?.lines?.at(-1)) || "Open Activity for the details.")}</small></div><button class="btn small" data-open-task="${esc(t.id)}">Details</button></div>`);
   for (const t of state.tasks.filter(isActive))
     items.push(`<div class="alert busy"><span class="dot busy"></span><div class="grow"><strong>${esc(BUSY[t.operation] || "Working on")} ${esc(nameOf(t.targetVmid || t.vmid))}…</strong><div class="indeterminate" role="progressbar" aria-label="In progress"></div></div><button class="btn small btn-quiet" data-open-task="${esc(t.id)}">Activity</button></div>`);
   updateMarkup($("#attention"), items.join(""));
@@ -1213,6 +1214,18 @@ function taskResult(t) {
         "installer-failed": ["failed", "Installation failed"],
       })[status] || ["attention", "Check installation result"];
     return { statusLabel: t.outcome || t.state, statusClass: result[0], friendly: result[1], ambiguous };
+  }
+  if (t.operation === "software-install") {
+    const code = t.install?.exitCode, ambiguous = t.state === "manual-reconciliation";
+    const [statusClass, friendly] = isActive(t) ? ["busy", "Installing"]
+      : ambiguous ? ["attention", "Result unknown. Check the machine"]
+      : t.install?.rebootRequired ? ["attention", "Installed · restart needed"]
+      : t.outcome === "installed" ? ["ok", "Installed"]
+      : t.install?.reason === "checksum" ? ["failed", "Checksum didn’t match, nothing was run"]
+      : t.install?.reason === "download" ? ["failed", "Couldn’t download the installer"]
+      : t.install?.reason === "exit-code" ? ["failed", `Installer exited with code ${code}`]
+      : ["failed", "Didn’t install"];
+    return { ambiguous, statusClass, statusLabel: t.outcome || t.state, friendly };
   }
   if (t.operation === "software-chrome" && !isActive(t)) {
     const check = conclusiveChromeCheck(t);
@@ -1797,6 +1810,99 @@ SHEETS.signinPanel = (sheet) => {
 const installerItem = (id) => (state.installers?.items || []).find((i) => i.id === id);
 const roleOptions = (current) => `<option value="" ${current ? "" : "selected"}>Nothing, just keep it here</option>` +
   Object.entries(INSTALLER_ROLE).map(([k, r]) => `<option value="${k}" ${current === k ? "selected" : ""}>${esc(r.label)}</option>`).join("");
+// Running any installer: a type, silent arguments for the types that take them, one confirm step, then a status that follows the job.
+const INSTALL_KINDS = { msi: ".msi · Windows Installer", exe: ".exe · Windows program", ps1: ".ps1 · PowerShell script", deb: ".deb · Debian or Ubuntu package", rpm: ".rpm · Red Hat or SUSE package", sh: ".sh · shell script" };
+const INSTALL_OS_KINDS = { windows: ["msi", "exe", "ps1"], linux: ["deb", "rpm", "sh"], any: ["msi", "exe", "ps1", "deb", "rpm", "sh"] };
+const INSTALL_PRESETS = { inno: ["Inno Setup", "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-"], nsis: ["NSIS", "/S"], installshield: ["InstallShield", '/s /v"/qn /norestart"'] };
+const installTakesArgs = (kind) => ["exe", "ps1", "sh"].includes(kind);
+const installDefaultArgs = (item, kind) => installTakesArgs(kind) ? (item.args || (kind === "exe" ? "/S" : "")) : "";
+const installHelp = (kind) => kind === "msi" ? "Runs msiexec /i with /qn /norestart. An .msi takes no arguments here."
+  : kind === "exe" ? "Silent switches differ by installer. /S suits NSIS; pick another preset or type your own."
+  : kind === "ps1" ? "Passed to the script after its path." : kind === "sh" ? "Passed to the script, split on spaces." : kind ? "Installed with the machine’s package manager. It takes no arguments here." : "";
+const installMachines = () => vms().filter((v) => !v.template);
+function installTaskFor(item) {
+  return (state.tasks || []).find((t) => t.operation === "software-install" && t.install?.installerId === item.id);
+}
+// What the panel says about the latest install of this installer. It is repainted as the job moves, without touching the form.
+function installStatusHtml(item) {
+  const t = installTaskFor(item);
+  if (!t) return "";
+  const result = taskResult(t), where = t.targetName || `VM ${t.vmid}`;
+  const pill = isActive(t) ? libPill("busy", "Installing") : t.state === "manual-reconciliation" ? libPill("warn", "Result unknown")
+    : t.install?.rebootRequired ? libPill("warn", "Installed · restart needed") : t.outcome === "installed" ? libPill("ok", "Installed") : libPill("bad", "Didn’t install");
+  const retry = !isActive(t) && t.outcome !== "installed" ? `<div class="actions"><button type="button" class="btn small btn-primary" data-install-retry="${esc(t.id)}" ${gate()}>Try again</button></div>` : "";
+  return `<div class="install-status" role="status" aria-live="polite" data-install-task="${esc(t.id)}"><p>${pill} <strong>${esc(where)}</strong></p>
+    ${isActive(t) ? '<div class="indeterminate" role="progressbar" aria-label="Installing"></div>' : ""}
+    <p class="muted">${esc((t.progress?.lines || []).join(" ") || result.friendly)}</p>${t.install?.exitCode !== null && t.install?.exitCode !== undefined && !isActive(t) ? `<p class="footnote">Exit code ${esc(t.install.exitCode)}</p>` : ""}
+    ${retry}<p class="footnote"><button type="button" class="text-link" data-open-task="${esc(t.id)}">Open in Activity</button></p></div>`;
+}
+function paintInstallStatus() {
+  const sheet = state.sheet, item = sheet?.type === "installerItem" && installerItem(sheet.id), root = $("#installStatus");
+  if (!item || !root) return;
+  updateMarkup(root, installStatusHtml(item));
+  const t = installTaskFor(item), busy = Boolean(t && isActive(t));
+  // While a job runs the form is locked; when it ends the form goes back to what it was.
+  $("#installRunForm")?.querySelectorAll("button, select, input").forEach((el) => {
+    if (busy && el.dataset.wasOff === undefined) { el.dataset.wasOff = el.disabled ? "1" : "0"; el.disabled = true; }
+    else if (!busy && el.dataset.wasOff !== undefined) { el.disabled = el.dataset.wasOff === "1"; delete el.dataset.wasOff; }
+  });
+}
+function askInstall(form) {
+  const sheet = state.sheet, item = installerItem(form.dataset.installerId);
+  if (!item || state.role !== "owner") return;
+  const kind = $("#installKind").value, machine = $("#installMachine").value, args = installTakesArgs(kind) ? $("#installArgs").value.trim() : "";
+  sheet.installError = "";
+  if (!machine || !kind) { sheet.installError = "Choose a running machine and the installer type."; return renderSheet(); }
+  if (args.length > 400 || /[^\x20-\x7e]/.test(args) || /\{[{%#]/.test(args)) { sheet.installError = "Arguments can use plain keyboard characters only, up to 400, and no {{ or {%."; return renderSheet(); }
+  sheet.installDraft = { machine, kind, args };
+  sheet.installConfirm = { vmid: Number(machine), kind, args };
+  renderSheet(); $("[data-install-go]")?.focus();
+}
+async function runInstall() {
+  const sheet = state.sheet, item = sheet && installerItem(sheet.id), d = sheet?.installConfirm;
+  if (!item || !d) return;
+  const button = $("[data-install-go]"); if (button) button.disabled = true;
+  try {
+    const { task } = await api(`/vms/${d.vmid}/software/install`, { method: "POST", body: JSON.stringify({
+      installerId: item.id, kind: d.kind, ...(installTakesArgs(d.kind) ? { args: d.args } : {}), confirmation: `INSTALL ${item.id} ON VM ${d.vmid}` }) });
+    if (!task?.id) throw new Error("The server did not return a task. Check Activity before trying again.");
+    state.tasks = [task, ...state.tasks.filter((t) => t.id !== task.id)];
+    sheet.installConfirm = null; sheet.installError = ""; renderSheet();
+    notice(`Installing ${item.name}. Follow it here or in Activity.`);
+  } catch (e) { sheet.installConfirm = null; sheet.installError = e.message; renderSheet(); }
+}
+function retryInstall(taskId) {
+  const sheet = state.sheet, item = sheet && installerItem(sheet.id), t = state.tasks.find((row) => row.id === taskId);
+  if (!item || !t?.install) return;
+  const kind = t.install.kind, args = sheet.installDraft?.args ?? installDefaultArgs(item, kind);
+  sheet.installDraft = { machine: String(t.vmid), kind, args };
+  sheet.installConfirm = { vmid: t.vmid, kind, args: installTakesArgs(kind) ? args : "" };
+  renderSheet(); $("[data-install-go]")?.focus();
+}
+function installFormHtml(item, sheet) {
+  const kinds = INSTALL_OS_KINDS[item.os] || INSTALL_OS_KINDS.any, draft = sheet.installDraft || {};
+  const kind = draft.kind || item.installKind && kinds.includes(item.installKind) && item.installKind || "";
+  const machines = installMachines(), owner = state.role === "owner", off = !owner || !machines.some((v) => v.status === "running");
+  const options = machines.map((v) => `<option value="${v.vmid}" ${v.status !== "running" ? "disabled" : ""} ${String(draft.machine) === String(v.vmid) ? "selected" : ""}>${esc(v.name)} · VM ${v.vmid} · ${esc(v.status)}</option>`).join("");
+  const args = draft.args ?? installDefaultArgs(item, kind);
+  return `<form id="installRunForm" class="form" data-installer-id="${esc(item.id)}" autocomplete="off">
+    <label>Machine<select id="installMachine" required ${off ? "disabled" : ""}><option value="">Choose a running machine</option>${options}</select></label>
+    <label>Installer type<select id="installKind" required ${off ? "disabled" : ""}>${kind ? "" : '<option value="">Choose the type of file</option>'}${kinds.map((k) => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(INSTALL_KINDS[k])}</option>`).join("")}</select>
+      <span class="field-help">${item.installKind ? `Taken from the web address (.${esc(item.installKind)}). Change it if the file is a different type.` : "The web address doesn’t end in a known type, so say what the file is."}</span></label>
+    <div id="installArgsWrap" ${installTakesArgs(kind) ? "" : "hidden"}>
+      <label id="installPresetLabel" ${kind === "exe" ? "" : "hidden"}>Silent switches for<select id="installPreset"><option value="">Custom</option>${Object.entries(INSTALL_PRESETS).map(([k, [label, value]]) => `<option value="${k}" ${value === args ? "selected" : ""}>${esc(label)} · ${esc(value)}</option>`).join("")}</select></label>
+      <label>Arguments <span class="optional">(optional)</span><input id="installArgs" maxlength="400" spellcheck="false" value="${esc(args)}" placeholder="/S"><span id="installArgsHelp" class="field-help">${esc(installHelp(kind))}</span></label></div>
+    <p id="installPlainHelp" class="field-help" ${!kind || installTakesArgs(kind) ? "hidden" : ""}>${esc(installHelp(kind))}</p>
+    <p id="installError" class="form-error" role="alert">${esc(sheet.installError || "")}</p>
+    <div class="actions"><button class="btn btn-primary" ${off ? "disabled" : ""} ${gate()}>Install…</button></div>
+    ${off ? `<p class="footnote">${!owner ? "Only the owner can install software." : machines.length ? "Start a machine to install on it." : "No machines yet. Deploy or build one first."}</p>` : ""}</form>`;
+}
+function installConfirmHtml(item, sheet) {
+  const d = sheet.installConfirm, v = vmById(d.vmid), where = v ? `${v.name} (VM ${d.vmid})` : `VM ${d.vmid}`;
+  return `<div class="confirm-box install-confirm" role="group" aria-label="Confirm install"><p><strong>Install ${esc(item.name)} on ${esc(where)}?</strong> The machine downloads the file over https, LabOps checks its SHA-256, and the installer runs with administrator rights${d.args ? ` and these arguments: <code>${esc(d.args)}</code>` : ""}.
+    An exit code of 0 or 3010 counts as success. 3010 means the machine needs a restart; LabOps won’t do that for you.</p>
+    <div class="actions"><button type="button" class="btn btn-primary" data-install-go ${gate()}>Install ${esc(item.name)}</button><button type="button" class="btn btn-quiet" data-install-cancel>Cancel</button></div></div>`;
+}
 SHEETS.installerItem = (sheet) => {
   const item = installerItem(sheet.id);
   if (!item) return null;
@@ -1804,16 +1910,18 @@ SHEETS.installerItem = (sheet) => {
   const usedBy = state.installers?.installers?.find((i) => i.kind === item.useAs)?.usedBy || [];
   const role = item.useAs ? INSTALLER_ROLE[item.useAs] : null;
   return sheetHead(libTile(item.name, item.os === "windows" ? "win" : item.os === "linux" ? "lin" : ""), item.name, "Software · your own") +
-    `<div class="sheet-status"><span class="chip">${esc(os)}</span> ${serverSet ? libPill("muted", "Set on the server") : item.useAs ? libPill("ok", `Used as ${role.short}`) : libPill("muted", "Not used by anything yet")}</div>
-    <p class="lede">${role ? esc(role.text) : serverSet ? "This installer comes from the server’s configuration, so it can’t be changed here." : "An installer you added. LabOps downloads it inside a machine and checks its SHA-256 before it runs."}</p>` +
+    `<div class="sheet-status"><span class="chip">${esc(os)}</span> ${serverSet ? libPill("muted", "Set on the server") : item.useAs ? libPill("ok", `Used as ${role.short}`) : libPill("ok", "Ready to install")}</div>
+    <p class="lede">${role ? esc(role.text) : serverSet ? "This installer comes from the server’s configuration, so it can’t be changed here." : "An installer you added. You can run it on any machine below. LabOps downloads it inside the machine and checks its SHA-256 before it runs."}</p>` +
     (serverSet ? "" : `<div class="sheet-section"><dl class="facts">
       <div><dt>Web address</dt><dd class="wrap"><a href="${esc(item.artifactUrl)}" target="_blank" rel="noopener noreferrer">${esc(item.artifactUrl)}</a></dd></div>
       <div><dt>SHA-256</dt><dd><code class="wrap">${esc(item.sha256)}</code> <button type="button" class="btn small btn-quiet" data-copy-text="${esc(item.sha256)}">Copy</button></dd></div>
       ${item.serverUrl ? `<div><dt>Reports to</dt><dd class="wrap">${esc(item.serverUrl)}</dd></div>` : ""}
       <div><dt>Added</dt><dd>${esc(new Date(item.addedAt).toLocaleString())}</dd></div></dl></div>
+    <div class="sheet-section"><h3>Install on a machine</h3><p class="muted">Run it on any running machine, whatever it is. LabOps downloads it there, checks the checksum and runs it.</p>
+      ${sheet.installConfirm ? installConfirmHtml(item, sheet) : installFormHtml(item, sheet)}<div id="installStatus">${installStatusHtml(item)}</div></div>
     <div class="sheet-section"><h3>Used by</h3>${usedBy.length ? `<div class="chips">${usedBy.map((u) => `<span class="chip">${esc(u)}</span>`).join(" ")}</div>`
-      : `<p class="muted">Nothing yet. Choose what to use it as below and LabOps can install it when you set up a machine.</p>`}</div>
-    <div class="sheet-section"><h3>What it’s for</h3>
+      : `<p class="muted">Nothing. That’s fine; you don’t need a role to run an installer.</p>`}</div>
+    <div class="sheet-section"><h3>Use as <span class="optional">(optional)</span></h3><p class="muted">Only if you want LabOps to use this in place of its own agent, endpoint or browser installer when it sets up a machine.</p>
       <form id="installerUseForm" class="form" data-installer-id="${esc(item.id)}"><label>Use as<select id="installerUseAs">${roleOptions(item.useAs)}</select></label>
         <label id="installerUseServerLabel" ${item.useAs === "agent" ? "" : "hidden"}>Server address the agent reports to<input id="installerUseServer" type="url" maxlength="2048" value="${esc(item.serverUrl || "")}" placeholder="https://caldera.example.org:8443" spellcheck="false"></label>
         <label>Your LabOps password<input id="installerUsePassword" type="password" autocomplete="current-password" required><span class="field-help">Installers run with administrator rights on machines, so LabOps asks again.</span></label>
@@ -1825,17 +1933,27 @@ SHEETS.installerItem = (sheet) => {
       : `<div class="actions"><button class="btn btn-danger-quiet" type="button" data-installer-item-remove-ask>Remove installer…</button></div>`}</div>`);
 };
 SHEETS.installerItem.bind = () => {
+  $("#installKind")?.addEventListener("change", (e) => {
+    const sheet = state.sheet, item = installerItem(sheet.id), kind = e.target.value, takes = installTakesArgs(kind);
+    $("#installArgsWrap").hidden = !takes; $("#installPresetLabel").hidden = kind !== "exe"; $("#installPlainHelp").hidden = !kind || takes;
+    $("#installPlainHelp").textContent = installHelp(kind); $("#installArgsHelp").textContent = installHelp(kind);
+    $("#installArgs").value = installDefaultArgs(item, kind); $("#installPreset").value = "";
+    for (const [k, [, value]] of Object.entries(INSTALL_PRESETS)) if (value === $("#installArgs").value) $("#installPreset").value = k;
+  });
+  $("#installPreset")?.addEventListener("change", (e) => { if (e.target.value) $("#installArgs").value = INSTALL_PRESETS[e.target.value][1]; });
+  $("#installArgs")?.addEventListener("input", (e) => { const hit = Object.entries(INSTALL_PRESETS).find(([, [, value]]) => value === e.target.value); $("#installPreset").value = hit ? hit[0] : ""; });
   $("#installerUseAs")?.addEventListener("change", (e) => { $("#installerUseServerLabel").hidden = e.target.value !== "agent"; $("#installerUseServer").required = e.target.value === "agent"; });
 };
 SHEETS.installerAdd = () => sheetHead("", "Add installer", "Software · your own") +
-  `<p class="lede">Anything you want LabOps to install on a machine. LabOps keeps the web address and checksum, and checks the file when a machine downloads it.</p>
+  `<p class="lede">Any installer you want to run on a machine: .msi, .exe or .ps1 on Windows, .deb, .rpm or .sh on Linux. LabOps keeps the web address and checksum, and checks the file when a machine downloads it. You choose the machine afterwards, from the installer’s panel.</p>
   <form id="installerAddForm" class="form sheet-section" autocomplete="off">${readOnlyHint()}
     <label>Name<input id="installerName" required maxlength="60" placeholder="Wireshark 4.4" data-autofocus></label>
     <label>Runs on<select id="installerOs"><option value="windows">Windows</option><option value="linux">Linux</option><option value="any">Any operating system</option></select></label>
     <label>Web address<input id="installerAddUrl" type="url" required maxlength="2048" placeholder="https://example.org/downloads/installer.msi" spellcheck="false"><span class="field-help">Must start with https://</span></label>
     <label>SHA-256 checksum<input id="installerAddSha" required spellcheck="false" pattern="[0-9A-Fa-f]{64}" placeholder="64 characters, from the publisher’s download page"></label>
     <div class="file-hash"><label class="btn small file-pick">Have the file? Fill in the checksum from it<input id="installerFile" type="file" hidden></label><span id="installerFileNote" class="field-help" aria-live="polite"></span></div>
-    <label>Use as <span class="optional">(optional)</span><select id="installerAddUseAs">${roleOptions("")}</select><span class="field-help">Pick one only if this replaces what LabOps normally uses, such as endpoint protection.</span></label>
+    <label>Silent arguments <span class="optional">(optional)</span><input id="installerAddArgs" maxlength="400" spellcheck="false" placeholder="/S or /VERYSILENT /NORESTART"><span class="field-help">Saved as the default for an .exe, .ps1 or .sh. You can change them each time you install. An .msi runs with /qn /norestart.</span></label>
+    <label>Use as <span class="optional">(optional, leave it alone to just keep the installer)</span><select id="installerAddUseAs">${roleOptions("")}</select><span class="field-help">Only for replacing what LabOps normally uses, such as endpoint protection. Any installer can be run on a machine without it.</span></label>
     <label id="installerAddServerLabel" hidden>Server address the agent reports to<input id="installerAddServer" type="url" maxlength="2048" placeholder="https://caldera.example.org:8443" spellcheck="false"></label>
     <label>Your LabOps password<input id="installerAddPassword" type="password" autocomplete="current-password" required><span class="field-help">Installers run with administrator rights on machines, so LabOps asks again.</span></label>
     <p id="installerAddError" class="form-error" role="alert"></p>
@@ -1862,7 +1980,7 @@ async function submitInstallerAdd(form) {
   try {
     state.installers = await api("/settings/installer-items", { method: "POST", body: JSON.stringify({
       name: $("#installerName").value.trim(), os: $("#installerOs").value, artifactUrl: $("#installerAddUrl").value.trim(), sha256: $("#installerAddSha").value.trim(),
-      useAs, ...(useAs === "agent" ? { serverUrl: $("#installerAddServer").value.trim() } : {}), password: $("#installerAddPassword").value }) });
+      useAs, ...($("#installerAddArgs").value.trim() ? { args: $("#installerAddArgs").value.trim() } : {}), ...(useAs === "agent" ? { serverUrl: $("#installerAddServer").value.trim() } : {}), password: $("#installerAddPassword").value }) });
     const name = $("#installerName").value.trim();
     closeSheet(); state.labBenchFor = null; render();
     notice(`${name} added. LabOps hasn’t downloaded it; a machine does, and checks the checksum, when you use it.`);
@@ -2043,7 +2161,7 @@ function renderInstallers() {
   if (add) add.hidden = !items.length;
   root.classList.toggle("library-list", items.length > 0);
   if (!list) return updateMarkup(root, '<div class="lib-empty compact"><p>Your installers couldn’t be loaded. Refresh to try again.</p></div>');
-  if (!items.length) return updateMarkup(root, `<div class="lib-empty"><div><h3>Add your own installers</h3><p>Anything you want LabOps to install on a machine: a security tool, an agent, a browser. Give LabOps a web address and its SHA-256 checksum, and it checks the file before it’s used.</p></div>
+  if (!items.length) return updateMarkup(root, `<div class="lib-empty"><div><h3>Add any installer</h3><p>Any .msi, .exe, .ps1, .deb, .rpm or .sh you want to run on a machine. Give LabOps a web address and its SHA-256 checksum, then install it on a running machine from its panel. LabOps checks the file before it runs. No label or role needed.</p></div>
     <div class="actions"><button type="button" class="btn btn-primary" data-add-installer>Add installer</button></div></div>`);
   updateMarkup(root, items.map((item) => {
     const os = { windows: "Windows", linux: "Linux", any: "Any OS" }[item.os] || item.os;
@@ -2956,7 +3074,8 @@ function sheetSignature() {
   ]);
 }
 function refreshSheet() {
-  if (!state.sheet || ["deploy", "register", "newBuild", "add", "management", "installerAdd", "installerItem"].includes(state.sheet.type)) return;
+  if (state.sheet?.type === "installerItem") return paintInstallStatus();
+  if (!state.sheet || ["deploy", "register", "newBuild", "add", "management", "installerAdd"].includes(state.sheet.type)) return;
   if (sheetSignature() === state.sheetSig) {
     if (state.sheet.type === "instance" && state.sheet.tab === "overview") paintVmUsage($("#sheetBody"));
     return;
@@ -6289,6 +6408,9 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-open-software"))) return openSheet({ type: "software", pkg: el.dataset.openSoftware });
   if ((el = hit("data-open-installer-item"))) return openSheet({ type: "installerItem", id: el.dataset.openInstallerItem });
   if (hit("data-add-installer")) return openSheet({ type: "installerAdd" });
+  if (hit("data-install-go")) return runInstall();
+  if (hit("data-install-cancel")) { state.sheet.installConfirm = null; return renderSheet(); }
+  if ((el = hit("data-install-retry"))) return retryInstall(el.dataset.installRetry);
   if (hit("data-installer-item-remove-ask")) { state.sheet.confirm = true; delete state.sheet.removeError; renderSheet(); return $("[data-installer-item-remove-cancel]")?.focus(); }
   if (hit("data-installer-item-remove-cancel")) { delete state.sheet.confirm; renderSheet(); return $("[data-installer-item-remove-ask]")?.focus(); }
   if ((el = hit("data-installer-item-remove"))) return removeInstallerItem(el.dataset.installerItemRemove);
@@ -6479,6 +6601,7 @@ $("#credentialForm").onsubmit = saveGuestCredential;
 $("#newGuestProfile").onclick = () => openGuestProfile();
 document.addEventListener("click", (event) => { if (event.target.closest("[data-new-signin]")) openGuestProfile(); });
 $("#sheet").addEventListener("submit", (event) => {
+  if (event.target.id === "installRunForm") { event.preventDefault(); askInstall(event.target); return; }
   if (event.target.id === "installerAddForm") { event.preventDefault(); submitInstallerAdd(event.target); }
   else if (event.target.id === "installerUseForm") { event.preventDefault(); submitInstallerUse(event.target); }
 });
