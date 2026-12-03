@@ -90,16 +90,17 @@
               <button type="button" class="seg-btn" data-lab-filter="stopped">Stopped</button>
             </div>
             <label class="search"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><span class="sr-only">Search instances</span><input id="labSearch" type="search" placeholder="Search by name or ID" autocomplete="off"></label>
-            <button id="selectModeBtn" class="btn small" type="button" aria-pressed="false">Select for deletion</button>
           </div>
-          <p id="bulkHelp" class="footnote hidden">Select stopped instances to delete. Shut down running instances first.</p>
           <div id="labOverview" class="inst-list" aria-label="Instances"></div>
           <div id="labListHome"><div id="machineList"><div id="vms" class="inst-list"></div>
           </div></div>
-          <div id="bulkBar" class="bulk-bar hidden"><span id="bulkCount" role="status">0 selected</span><button id="bulkDeleteBtn" class="btn btn-danger" type="button" disabled>Delete selected</button></div>
           <section id="labApps" class="lab-attack-tools" aria-labelledby="attackToolsTitle" hidden>
-            <header class="lib-section-head"><div><h2 id="attackToolsTitle">Attack tools</h2><p>Attack-simulation tools this server runs for your lab, such as Caldera or Atomic Red Team. Start one when you need it.</p></div><button type="button" class="btn small btn-quiet" data-goto="simulations">Open scenarios</button></header>
+            <header class="lib-section-head"><div><h2 id="attackToolsTitle">Attack tools</h2><p>Adversary-emulation and attack-simulation tools for your lab. Each one links to its latest upstream release, so you can pull the current version.</p></div><button type="button" class="btn small btn-quiet" data-goto="simulations">Open scenarios</button></header>
             <div id="labResourceTargets" class="library-list"></div>
+          </section>
+          <section id="labTargets" class="lab-attack-tools" aria-labelledby="vulnerableTargetsTitle" hidden>
+            <header class="lib-section-head"><div><h2 id="vulnerableTargetsTitle">Vulnerable targets</h2><p>Deliberately vulnerable apps this server runs for practice. These are targets, not attack tools.</p></div></header>
+            <div id="labTargetList" class="library-list"></div>
           </section>
           <div id="labHistory"></div>
           <div id="assignedWorkspace"><header class="view-head"><h1 id="assignedTitle" tabindex="-1">Assigned machines</h1></header><div id="assignedList" class="people-list"></div></div>

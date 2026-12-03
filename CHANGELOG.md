@@ -5,6 +5,12 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 
 ## 0.9.5
 
+### Lab overview, menus and Simulations search
+- **Delete lives on the machine.** The **Select for deletion** button under Instances on the Lab overview is gone. Each machine's **Danger zone**, at the bottom of its Overview and Manage tabs, has **Delete this instance**. It still only works when the machine is stopped and inside the deletion range, and it still asks you to confirm.
+- **No more partial edge highlights.** The light-blue bar on the left of the active menu button is gone, along with the coloured top stripe on cards, the coloured left stripes on hints and activity rows, and the underline on the active tab. The active or selected item now uses a background fill.
+- **Attack tools are Caldera and Atomic Red Team.** The Lab page's **Attack tools** section lists MITRE Caldera and Atomic Red Team, each with links to its latest upstream release (Caldera's latest GitHub release and container image; Atomic Red Team's repository and Invoke-AtomicRedTeam on the PowerShell Gallery). DVWA and Juice Shop are vulnerable targets, so they no longer appear there. They only show, under **Vulnerable targets**, if an administrator has registered them with the lab-resource provider.
+- **A normal Simulations search.** The category search on Fusion Simulations is a compact input, the same height as the filter chips, and sits inline with them.
+
 ### Dark mode you can actually read
 - **Fusion Simulations is readable at night.** Detect pack titles, the "Detect pack" heading, the latest-run name, search and filter chips used a light-only palette, so they almost disappeared on a dark page. They now use the same theme colours as the rest of LabOps.
 - **Checkboxes match the theme.** The bright white boxes on the detect pack are gone. Selected checks use the theme's accent and the contrast-safe mark colour.
