@@ -90,7 +90,7 @@ Both are set up from the instance panel, and neither needs management to be on, 
 - **Remote console.** **Set up** asks how to connect (RDP or VNC), the instance's address and the sign-in. The address is never filled in for you; addresses the guest reported are offered to pick from. For RDP it can reuse the saved Windows sign-in. **Connect** then appears for that instance when it is running, and only for instances that have console settings.
 - Connect opens a session through the console broker that lasts a few minutes and is removed afterwards, as before. The sign-in goes from LabOps to the broker and is never sent to the browser.
 
-For RDP, the broker only connects when it trusts the instance's certificate. A default Windows install uses a self-signed certificate, which the broker refuses. The setup dialog has a per-instance option, off by default, to accept that instance's self-signed certificate. With it on, the broker connects to that instance without checking the certificate, so the connection is not protected against interception on the lab network, and the instance's console row says "certificate not checked".
+For RDP, the broker only connects when it trusts the instance's certificate. A default Windows install uses a self-signed certificate, which the broker refuses. The setup dialog has a per-instance option, off by default, to accept that instance's self-signed certificate. With it on, the broker connects to that instance without checking the certificate, so the connection is not protected against interception on the lab network, and the instance's console row keeps the details, including that the certificate is not checked, in an info tip.
 
 ### Guest setup
 
