@@ -3513,7 +3513,10 @@ function runGuestRunnerOnce(payload, phase, timeoutMs, progressTask) {
         detectReport = row.status; return;
       }
       if (Object.hasOwn(guestProgress, row.phase)) {
-        const allowed = ["sign-in", "image-user", "installer", "runner-complete", "software-install"].includes(phase) &&
+        // The runner announces preflight/preparing progress before every job, including vm-accounts.
+        // Rejecting those lines for an account read killed the job before its listed result arrived,
+        // and the Manage tab showed "incomplete or invalid" (result-invalid).
+        const allowed = ["sign-in", "image-user", "installer", "runner-complete", "software-install", "vm-accounts"].includes(phase) &&
           (row.phase !== "verifying" || payload.jobType === "template-preparation");
         if (!allowed || Object.keys(row).length !== 2 || !guestProgress[row.phase].includes(row.status)) return stop("result-invalid");
         if (progressTask) {
