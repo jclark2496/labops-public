@@ -15,7 +15,7 @@
 .workday h3 { font-size:1.05rem; margin-bottom:.6rem; }
 .workday .surface { background:var(--panel); border:1px solid var(--line); border-radius:var(--r-m); padding:clamp(1rem,2.5vw,1.55rem); min-width:0; }
 .workday .overview { display:grid; grid-template-columns:1.35fr 1fr; align-items:start; gap:1rem; }
-.workday .case-card { background:#efeffb; border-top:3px solid var(--cobalt); }
+.workday .case-card { background:color-mix(in srgb,var(--cyan) 12%,var(--s1)); border-top:3px solid var(--cobalt); }
 .workday .case-card p { margin:.8rem 0; max-width:44ch; }
 .workday .sub { color:var(--dim); margin:.45rem 0 .85rem; }
 .workday .action { display:inline-flex; align-items:center; min-height:2.6rem; padding:.4rem .85rem; background:var(--cobalt); color:white; border-radius:var(--r-s); text-decoration:none; font-weight:500; }

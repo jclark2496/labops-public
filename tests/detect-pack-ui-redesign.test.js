@@ -16,7 +16,8 @@ test("detect pack redesign: card grid, drawer, run bar, filters present", () => 
   assert.ok(!js.includes('id="simDpRun" type="button">Run now</button>') || js.includes("dp-runbar"), "top Run now should live in run bar");
   assert.match(css, /\.dp-drawer\s*\{/);
   assert.match(css, /\.dp-runbar\s*\{/);
-  assert.match(css, /#2B2D33/);
+  assert.match(css, /--dp-ink:var\(--text\)/);
+  assert.doesNotMatch(css, /#2B2D33/);
 });
 
 test("attack chains appear as a first grid category card, not a wide-card section", () => {

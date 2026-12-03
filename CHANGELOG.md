@@ -3,6 +3,14 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 0.9.5
+
+### Dark mode you can actually read
+- **Fusion Simulations is readable at night.** Detect pack titles, the "Detect pack" heading, the latest-run name, search and filter chips used a light-only palette, so they almost disappeared on a dark page. They now use the same theme colours as the rest of LabOps.
+- **Checkboxes match the theme.** The bright white boxes on the detect pack are gone. Selected checks use the theme's accent and the contrast-safe mark colour.
+- **Borders you can see.** In dark mode the stronger line colour is light enough to pick out search boxes, chips and other controls (WCAG AA for UI).
+- **The sidebar stays readable in light mode too.** Machine names in the rail sit on a dark strip; their captions now use the on-dark text colour instead of the light-page dim colour.
+
 ## 0.9.4
 
 ### Manage tab fixes
