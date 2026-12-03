@@ -1,3 +1,4 @@
+import re
 import base64
 import json
 import os
@@ -178,7 +179,9 @@ class LabBenchGuestJobTests(unittest.TestCase):
         self.assertIn("LABOPS_TEMPLATE_PREPARATION_VM_IDS: ${LABOPS_TEMPLATE_PREPARATION_VM_IDS:-}", compose)
         self.assertIn("LABOPS_GUEST_CREDENTIAL_STORE: /var/lib/labops/guest-credentials.enc.json", compose)
         self.assertIn("./config:/run/labops-config:ro", compose)
-        self.assertNotIn("docker.sock", compose)
+        # The guest runner lives in the api image; only the separate updater service touches Docker.
+        api_block = re.split(r"\n  [a-z0-9-]+:\n", compose.split("\n  api:\n", 1)[1], maxsplit=1)[0]
+        self.assertNotIn("docker.sock", api_block)
         self.assertNotIn("input.ansibleCommand", runner)
 
     def test_guest_job_capability_allows_101_and_denies_200(self):

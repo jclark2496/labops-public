@@ -25,7 +25,7 @@ trap cleanup EXIT
 
 case "$path" in
   http-updater)
-    python3 scripts/install.py --mode http --port 18080 --updater
+    python3 scripts/install.py --mode http --port 18080
     smoke --url http://127.0.0.1:18080
     ui --url http://127.0.0.1:18080
     current="$(tr -d '[:space:]' < VERSION)"

@@ -17,6 +17,10 @@ const VERSION_CANDIDATES = [
   path.join(__dirname, "VERSION"),
   "/app/VERSION",
 ];
+const CHANGELOG_CANDIDATES = [
+  path.join(__dirname, "..", "CHANGELOG.md"),
+  "/app/CHANGELOG.md",
+];
 const MANIFEST_CANDIDATES = [
   path.join(__dirname, "..", "detect-pack", "manifest.json"),
   "/detect-pack/manifest.json",
@@ -143,7 +147,7 @@ async function checkReleases({ channel = "stable", versionFile, manifestFile, fe
       tag: latest.tag_name,
       prerelease: !!latest.prerelease,
       url: latest.html_url || null,
-      notes: typeof latest.body === "string" ? latest.body.slice(0, 8000) : "",
+      notes: typeof latest.body === "string" ? cleanNotes(latest.body).slice(0, 8000) : "",
       publishedAt: latest.published_at || null,
       image: `${GHCR_IMAGE}:${String(latest.tag_name).replace(/^v/, "")}`,
     } : null,
@@ -151,8 +155,45 @@ async function checkReleases({ channel = "stable", versionFile, manifestFile, fe
   };
 }
 
+// Release notes meant for people, not maintainers: drop GitHub's generated PR list bits
+// ("* Title by @user in https://...", "## What's Changed", "Full Changelog", "New Contributors")
+// and the trailing image/bundle footer.
+function cleanNotes(text) {
+  const out = [];
+  let skipping = false;
+  for (const raw of String(text || "").replace(/\r\n/g, "\n").split("\n")) {
+    const line = raw.replace(/\s+by @[\w-]+ in https?:\/\/\S+\s*$/, "");
+    if (/^#+\s*New Contributors\s*$/i.test(line)) { skipping = true; continue; }
+    if (/^#+\s/.test(line)) skipping = false;
+    if (skipping) continue;
+    if (/^\*\*Full Changelog\*\*/i.test(line)) continue;
+    if (/^#+\s*What'?s Changed\s*$/i.test(line)) continue;
+    if (/^##\s*LabOps\s+v?\d/i.test(line)) continue;
+    if (/^(Container image|Detect pack bundle):/i.test(line)) continue;
+    if (/^---\s*$/.test(line)) continue;
+    if (/^[-*]\s*@[\w-]+ made their first contribution/i.test(line)) continue;
+    out.push(line.replace(/\s+$/, ""));
+  }
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// The curated "## <version>" section from the CHANGELOG baked into the image ("" when absent).
+function changelogNotes(version, file = firstReadable(CHANGELOG_CANDIDATES)) {
+  let text = "";
+  try { text = fs.readFileSync(file, "utf8"); } catch { return ""; }
+  const want = String(version || "").replace(/^v/, "");
+  const out = [];
+  let on = false;
+  for (const line of text.split(/\r?\n/)) {
+    const m = /^##\s+v?(\S+)\s*$/.exec(line);
+    if (m) { if (on) break; on = m[1] === want; continue; }
+    if (on) out.push(line);
+  }
+  return out.join("\n").trim().slice(0, 8000);
+}
+
 module.exports = {
   REPO, GHCR_IMAGE, RELEASES_API, CHANNELS,
   readAppVersion, readPackVersion, parseSemver, compareSemver, isPrerelease,
-  normalizeChannel, selectLatest, summary, checkReleases,
+  normalizeChannel, selectLatest, summary, checkReleases, cleanNotes, changelogNotes,
 };

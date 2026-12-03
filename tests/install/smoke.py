@@ -116,10 +116,11 @@ def main():
     check(code == 200 and len(catalog.get("categories") or []) > 0, "the Detect pack catalog answers with nothing connected")
     original = version["version"]
 
+    # Every install path runs the updater, so Upgrade and Roll back work from the UI.
+    wait(lambda: (lambda r: (r[1].get("updater", {}).get("installed") is True, r[1].get("updater")))(c.call("/api/updates/status")),
+         "updater heartbeat", 90)
+    print("ok  updater sidecar is installed")
     if args.upgrade_to:
-        wait(lambda: (lambda r: (r[1].get("updater", {}).get("installed") is True, r[1].get("updater")))(c.call("/api/updates/status")),
-             "updater heartbeat", 90)
-        print("ok  updater sidecar is installed")
         code, result = c.call("/api/updates/upgrade", "POST", {"targetVersion": args.upgrade_to})
         check(code == 202, f"upgrade to {args.upgrade_to} requested ({code} {result.get('error', '')})")
 

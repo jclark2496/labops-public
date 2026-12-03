@@ -63,8 +63,8 @@ test("updates module: channel persist + upgrade intent validation", () => {
   // Without the updater sidecar there is a clear, actionable refusal instead of a silent no-op.
   assert.equal(updates.readUpdater().installed, false);
   const bump0 = cur.replace(/^(\d+)\./, (_, n) => `${Number(n) + 1}.`);
-  assert.throws(() => updates.requestUpgrade({ targetVersion: bump0 }), /install\.py --updater/);
-  assert.throws(() => updates.requestRollback({}), /install\.py --updater/);
+  assert.throws(() => updates.requestUpgrade({ targetVersion: bump0 }), /updater isn’t responding/);
+  assert.throws(() => updates.requestRollback({}), /updater isn’t responding/);
   fs.writeFileSync(updates.HEARTBEAT_FILE, JSON.stringify({ seenAt: new Date().toISOString(), rollbackAvailable: false }));
   assert.equal(updates.readUpdater().installed, true);
   assert.throws(() => updates.requestRollback({}), /no earlier version/);
@@ -79,4 +79,24 @@ test("updates module: channel persist + upgrade intent validation", () => {
   const rb = updates.requestRollback({ requestedBy: "tester" });
   assert.equal(rb.action, "rollback");
   fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test("What's new opens once after an upgrade, never on a fresh install", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "labops-whatsnew-"));
+  const prev = process.env.LABOPS_UPDATE_DIR;
+  process.env.LABOPS_UPDATE_DIR = dir;
+  delete require.cache[require.resolve("../api/updates.js")];
+  const u = require("../api/updates.js");
+  try {
+    assert.deepEqual(u.whatsNew("0.8.2"), { show: false, version: "0.8.2" });  // first look: just records it
+    assert.equal(u.whatsNew("0.8.2").show, false);
+    assert.equal(u.whatsNew("0.8.3").show, true);                              // upgraded: show it
+    assert.equal(u.whatsNew("0.8.3").show, true);                              // until it is closed
+    u.markWhatsNewSeen("0.8.3");
+    assert.equal(u.whatsNew("0.8.3").show, false);
+    assert.equal(u.whatsNew("0.8.2").show, false);                             // a rollback is not news
+  } finally {
+    if (prev === undefined) delete process.env.LABOPS_UPDATE_DIR; else process.env.LABOPS_UPDATE_DIR = prev;
+    delete require.cache[require.resolve("../api/updates.js")];
+  }
 });

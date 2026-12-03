@@ -24,7 +24,7 @@ const INTENT_SCHEMA = 1;
 // The sidecar writes a heartbeat every few seconds. Older than this means it is not running.
 const HEARTBEAT_FRESH_MS = 2 * 60 * 1000;
 const IMAGE_REPO = (process.env.LABOPS_UPDATE_IMAGE_REPO || version.GHCR_IMAGE).trim();
-const UPDATER_HELP = "In-app updates need the updater helper. On the LabOps host run: python3 scripts/install.py --updater";
+const UPDATER_HELP = "The LabOps updater isn’t responding. It runs alongside LabOps and checks in every few seconds; try again in a minute.";
 
 function atomicWriteJson(file, value) {
   const dir = path.dirname(file);
@@ -45,6 +45,8 @@ function readSettings() {
     autoCheck: s.autoCheck !== false, // daily check on by default
     lastCheckedAt: s.lastCheckedAt || null,
     lastResult: freshResult(s.lastResult),
+    // The last version whose "What's new" the owner has seen; the next newer one opens it once.
+    whatsNewSeen: version.parseSemver(s.whatsNewSeen) ? String(s.whatsNewSeen) : null,
   };
 }
 
@@ -72,6 +74,19 @@ function setChannel(channel) {
 // Persist the latest release-check result so the UI badge survives reloads without re-hitting GitHub.
 function recordCheck(result) {
   return writeSettings({ lastCheckedAt: result.checkedAt, lastResult: result });
+}
+
+// "What's new" after an upgrade: the first look only records the running version (a fresh install has
+// nothing new to announce); once a newer version runs, show it until the owner closes it.
+function whatsNew(current = version.readAppVersion()) {
+  try {
+    const seen = readSettings().whatsNewSeen;
+    if (!seen) { writeSettings({ whatsNewSeen: current }); return { show: false, version: current }; }
+    return { show: version.compareSemver(current, seen) > 0, version: current, seen };
+  } catch { return { show: false, version: current }; }
+}
+function markWhatsNewSeen(current = version.readAppVersion()) {
+  return writeSettings({ whatsNewSeen: current });
 }
 
 function readStatus() {
@@ -146,6 +161,6 @@ function requestRollback({ requestedBy, requireUpdater = true }) {
 
 module.exports = {
   UPDATE_DIR, INTENT_FILE, STATUS_FILE, SETTINGS_FILE, HEARTBEAT_FILE, INTENT_SCHEMA, IMAGE_REPO, UPDATER_HELP,
-  readSettings, writeSettings, setChannel, recordCheck, readStatus, readUpdater,
+  readSettings, writeSettings, setChannel, recordCheck, readStatus, readUpdater, whatsNew, markWhatsNewSeen,
   requestUpgrade, requestRollback,
 };

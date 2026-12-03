@@ -184,7 +184,7 @@ The preview runs the whole interface on synthetic machines with local, disposabl
 ```bash
 git clone https://github.com/jclark2496/labops-public.git && cd labops-public
 python3 scripts/doctor.py          # optional: checks prerequisites and prints the fix for anything missing
-python3 scripts/install.py         # add --updater to turn on one-click upgrades in System
+python3 scripts/install.py         # also starts the updater, so System can upgrade and roll back
 ```
 
 The installer asks how people will connect:
@@ -280,12 +280,12 @@ Details for each setting are in [Real-mode install and configuration](#real-mode
 
 ## Upgrade and rollback
 
-**In the app.** **System → Software updates** checks GitHub Releases daily and on demand, shows a "vX available" badge with release notes, and has a **Stable / Beta** channel toggle. Upgrade and Roll back need the optional `labops-updater` helper; turn it on with `python3 scripts/install.py --updater` (System shows the same command until it is running). With it:
+**In the app.** **System → Software updates** checks GitHub Releases daily and on demand, shows a "vX available" badge with release notes, and has a **Stable / Beta** channel toggle. **What's new** shows each version's highlights from [CHANGELOG.md](CHANGELOG.md) before you upgrade, and once after. Upgrade and Roll back go through the small `labops-updater` helper that runs in every install (existing installs pick it up on their next `docker compose up -d`):
 
 - **Upgrade** tags the running image as last-good, pulls the new image, recreates the API and checks `/health`. If the new version is unhealthy, it **rolls back automatically**. The web UI ships inside the image, so the UI and API always change together.
 - **Roll back** restores the previous image. It is available after the first upgrade.
 - The chosen image is recorded as `LABOPS_API_IMAGE` in `.env`, so a later `docker compose up -d` keeps it.
-- The LabOps API itself never holds the Docker socket. Only the small helper does. See [ops/updater/README.md](ops/updater/README.md).
+- The LabOps API itself never holds the Docker socket. Only the helper does, with no network, read-only project files except `.env`, and almost no capabilities. See [ops/updater/README.md](ops/updater/README.md).
 
 ![System: Software updates with the installed version, the Stable channel, Check for updates and Roll back](docs/screenshots/system-updates.png)
 

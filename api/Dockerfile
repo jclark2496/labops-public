@@ -32,6 +32,7 @@ COPY --chown=node:node api/detect-pack-catalog.js api/detect-schedules.js api/co
 COPY --chown=node:node api/version.js api/updates.js api/preview-sophos.js ./
 COPY --chown=node:node api/media.js ./
 COPY --chown=node:node VERSION /app/VERSION
+COPY --chown=node:node CHANGELOG.md /app/CHANGELOG.md
 COPY --chown=node:node detect-pack/manifest.json /detect-pack/manifest.json
 COPY --chown=node:node nginx/html/ai-event.js /nginx/html/
 # The web UI ships in the same image so upgrades and rollbacks keep the UI and API in step.

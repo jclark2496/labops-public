@@ -85,6 +85,11 @@ jobs:
           mkdir -p dist
           tar -czf "dist/detect-pack-$(cat VERSION).tgz" -C detect-pack .
 
+      - name: Release notes from CHANGELOG.md
+        if: startsWith(github.ref, 'refs/tags/v')
+        # Curated, user-facing highlights (also shown in LabOps' "What's new"), not GitHub's PR list.
+        run: python3 scripts/release-notes.py "${{ steps.ver.outputs.version }}" --image "${{ env.IMAGE }}" > release-notes.md
+
       - name: Create GitHub Release
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
@@ -92,12 +97,8 @@ jobs:
           tag_name: v${{ steps.ver.outputs.version }}
           name: LabOps ${{ steps.ver.outputs.version }}
           prerelease: ${{ steps.ver.outputs.prerelease }}
-          generate_release_notes: true
           files: dist/*.tgz
-          body: |
-            ## LabOps ${{ steps.ver.outputs.version }}
-            Container image: `${{ env.IMAGE }}:${{ steps.ver.outputs.version }}`
-            Detect pack bundle: `detect-pack-${{ steps.ver.outputs.version }}.tgz`
+          body_path: release-notes.md
 
             In-app updater: open **System -> Updates** and click **Upgrade**.
         env:

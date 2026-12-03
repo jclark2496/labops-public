@@ -207,3 +207,34 @@ services:
       - remote-broker
       - guacd-net
       - database
+  # Applies upgrades and rollbacks chosen in System -> Software updates. It is the only service with
+  # the Docker socket, and it is kept as small as it can be: no network at all (the Docker daemon
+  # pulls images, not this container), no privileges beyond writing its status files, the project
+  # directory read-only except .env (where it records the chosen image), and a script that acts only
+  # on the api service and only on ghcr.io/jclark2496/labops:<version> images. See ops/updater/README.md.
+  updater:
+    image: docker:27-cli
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/opt/labops/labops-updater.sh"]
+    network_mode: none
+    environment:
+      LABOPS_UPDATE_DIR: /state/updates
+      LABOPS_COMPOSE_DIR: /compose
+      LABOPS_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-labops}
+      LABOPS_API_SERVICE: api
+      LABOPS_UPDATE_IMAGE_REPO: ${LABOPS_UPDATE_IMAGE_REPO:-ghcr.io/jclark2496/labops}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ./ops/updater:/opt/labops:ro
+      - ./:/compose:ro
+      - ./.env:/compose/.env
+      # The volume the API writes intent.json into (/var/lib/labops/updates in the api container).
+      - labops-state:/state
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    cap_add:
+      - CHOWN
+      - DAC_OVERRIDE
+      - FOWNER

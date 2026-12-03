@@ -2038,6 +2038,11 @@ function renderSettings() {
   const demo = state.config.mode === "demo";
   $("#settingsConnection").textContent = demo ? "Demo inventory" : connectionActive() ? "Configured and active" : "Not connected";
   $("#settingsMode").textContent = demo ? "Synthetic demo" : "Real mode";
+  const installPill = $("#installPill");
+  if (installPill) {
+    const [tone, text] = demo ? ["busy", "Demo"] : connectionActive() ? ["ok", "Connected"] : ["warn", "Not connected"];
+    installPill.className = `pill ${tone}`; installPill.textContent = text;
+  }
   $("#settingsMutations").innerHTML = `${state.config.mutationsEnabled ? "Management is on" : "Read-only"}${state.management?.controllable ? ' <button class="btn small btn-quiet" type="button" data-open-management>Manage</button>' : state.config.mutationsEnabled ? " (set in the server configuration)" : ""}`;
   $("#settingsConsole").textContent = state.consoles?.serverFile ? "Configured on the server" : state.config.capabilities.console ? "Available per instance" : "Not available: no console broker on this server";
   const setup = state.onboarding || { allowlists: {} }, active = connectionActive(setup), nodes = setup.allowlists?.nodes || [];
@@ -2463,6 +2468,7 @@ async function loadUpdates(forceCheck = false) {
         const check = await api("/updates/check");
         state.updates = { ...state.updates, check, checking: false };
       }
+      if (status.whatsNew?.show && !state.whatsNewShown) { state.whatsNewShown = true; openWhatsNew(status.whatsNew.version, true); }
     }
   } catch (error) {
     state.updates = { ...(state.updates || {}), error: error.message };
@@ -2480,6 +2486,59 @@ function newerVersion(a, b) {
   if (!pb[4]) return false;
   return pa[4].localeCompare(pb[4], undefined, { numeric: true }) > 0;
 }
+// Remember whether the last input was a pointer or the keyboard, so focus rings on drop-downs show for
+// keyboard users only (browsers treat a clicked <select> as focus-visible).
+addEventListener("pointerdown", () => { document.documentElement.dataset.input = "pointer"; }, true);
+addEventListener("keydown", (event) => { if (!event.metaKey && !event.ctrlKey && !event.altKey) document.documentElement.dataset.input = "keyboard"; }, true);
+/* ---------- What's new ---------- */
+// A small, safe Markdown subset for release notes: headings, bullets, paragraphs, **bold**, `code`
+// and https links. Everything is escaped first, so notes can never inject markup.
+function renderMarkdown(md) {
+  const inline = (text) => esc(text)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>")
+    .replace(/\[([^\]]+)\]\((https:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener">$1</a>')
+    .replace(/(^|[\s(])(https:\/\/[^\s<)]+)/g, '$1<a href="$2" target="_blank" rel="noopener">$2</a>');
+  const out = [];
+  let list = null, para = [];
+  const flushPara = () => { if (para.length) out.push(`<p>${inline(para.join(" "))}</p>`); para = []; };
+  const flushList = () => { if (list) out.push(`<ul>${list.map((item) => `<li>${inline(item)}</li>`).join("")}</ul>`); list = null; };
+  for (const raw of String(md || "").split(/\r?\n/)) {
+    const line = raw.trimEnd();
+    let m;
+    if (!line.trim()) { flushPara(); flushList(); continue; }
+    if ((m = /^(#{1,4})\s+(.*)$/.exec(line))) {
+      flushPara(); flushList();
+      const level = Math.min(4, m[1].length + 1);
+      out.push(`<h${level}>${inline(m[2])}</h${level}>`);
+      continue;
+    }
+    if ((m = /^\s*[-*]\s+(.*)$/.exec(line))) { flushPara(); (list ||= []).push(m[1]); continue; }
+    if (list && /^\s{2,}\S/.test(raw)) { list[list.length - 1] += ` ${line.trim()}`; continue; }
+    flushList(); para.push(line.trim());
+  }
+  flushPara(); flushList();
+  return out.join("");
+}
+async function openWhatsNew(version, afterUpgrade = false) {
+  const dialog = $("#whatsNewDialog");
+  if (!dialog) return;
+  // After an upgrade it shows once: closing it tells the server this version has been seen.
+  if (afterUpgrade) dialog.addEventListener("close", () => api("/updates/whats-new/seen", { method: "POST", body: "{}" }).catch(() => {}), { once: true });
+  const current = state.updates?.version?.version;
+  $("#whatsNewTitle").textContent = `What\u2019s new in LabOps ${version}`;
+  $("#whatsNewKicker").textContent = afterUpgrade ? `LabOps was upgraded to ${version}` : version === current ? "You\u2019re on this version" : `Available \u00b7 you\u2019re on ${current || "?"}`;
+  $("#whatsNewBody").innerHTML = '<p class="muted">Loading\u2026</p>';
+  $("#whatsNewLink").href = `https://github.com/jclark2496/labops-public/releases/tag/v${encodeURIComponent(version)}`;
+  if (!dialog.open) dialog.showModal();
+  try {
+    const data = await api(`/updates/whats-new?version=${encodeURIComponent(version)}`);
+    if (data.url) $("#whatsNewLink").href = data.url;
+    $("#whatsNewBody").innerHTML = data.notes ? renderMarkdown(data.notes) : '<p class="muted">No highlights were published for this version.</p>';
+  } catch (error) {
+    $("#whatsNewBody").innerHTML = `<p class="muted">Couldn\u2019t load the highlights: ${esc(error.message)}</p>`;
+  }
+}
 function renderUpdates() {
   const root = $("#updatesPanel");
   if (!root) return;
@@ -2495,22 +2554,29 @@ function renderUpdates() {
   const st = u.status || {};
   const updater = u.updater || { installed: false };
   const busy = ["upgrading", "rolling-back"].includes(st.state);
-  const statusChip = busy ? `<span class="chip warn">${esc(st.state === "upgrading" ? "Upgrading" : "Rolling back")}</span>`
-    : available ? `<span class="chip warn">${esc(latest.version)} available</span>` : '<span class="chip ok">Up to date</span>';
+  const pill = $("#updatesPill");
+  if (pill) {
+    const [tone, text] = busy ? ["busy", st.state === "upgrading" ? "Upgrading" : "Rolling back"]
+      : available ? ["warn", `${latest.version} available`] : check ? ["ok", "Up to date"] : ["", "Not checked yet"];
+    pill.className = `pill ${tone}`.trim(); pill.textContent = text; pill.hidden = false;
+  }
   const facts = [`${channel === "beta" ? "Beta" : "Stable"} channel`, `Detect pack ${v.packVersion || "?"}`];
   if (check?.checkedAt) facts.push(`checked ${localStamp(check.checkedAt)}${check.reachable === false ? " (GitHub unreachable)" : ""}`);
-  const rows = [`<div class="row"><div class="grow"><strong>LabOps ${esc(v.version || "?")}</strong><small>${esc(facts.join(" \u00b7 "))}</small></div>${statusChip}</div>`];
+  const rows = [`<div class="update-current"><strong>LabOps ${esc(v.version || "?")}</strong><small>${esc(facts.join(" \u00b7 "))}</small></div>`];
   if (!owner) { root.innerHTML = rows.join(""); return; }
   if (st.state && !["idle", "success"].includes(st.state) && !busy)
     rows.push(`<p class="update-note${st.state === "failed" ? " error-text" : ""}">${esc(st.message || st.state)}</p>`);
-  const actions = [`<label class="inline-select">Channel <select id="updateChannel"><option value="stable"${channel==="stable"?" selected":""}>Stable</option><option value="beta"${channel==="beta"?" selected":""}>Beta</option></select></label>`,
-    `<button class="btn small btn-quiet" data-update="check"${u.checking?" disabled":""}>${u.checking?"Checking\u2026":"Check for updates"}</button>`];
+  const actions = [`<button class="btn small" data-update="check"${u.checking?" disabled":""}>${u.checking?"Checking\u2026":"Check for updates"}</button>`];
   if (available && updater.installed) actions.push(`<button class="btn small btn-primary" data-update="upgrade" data-target="${esc(latest.version)}"${busy ? " disabled" : ""}>Upgrade to ${esc(latest.version)}</button>`);
   if (updater.installed) actions.push(`<button class="btn small btn-quiet" data-update="rollback"${updater.rollbackAvailable && !busy ? "" : " disabled"} title="${esc(updater.rollbackAvailable ? "Restore the previously running version" : "Available after an upgrade")}">Roll back</button>`);
-  if (latest?.url) actions.push(`<a class="btn small btn-quiet" href="${esc(latest.url)}" target="_blank" rel="noopener">Release notes</a>`);
-  rows.push(`<div class="actions update-actions">${actions.join("")}</div>`);
-  if (!updater.installed)
-    rows.push('<details class="update-help"><summary>In-app updates are off. How to enable</summary><p>On the LabOps host run <code>python3 scripts/install.py --updater</code>. Until then, update with <code>git pull</code> and the installer.</p></details>');
+  const notesFor = available ? latest.version : v.version;
+  if (notesFor) actions.push(`<button class="btn small" data-whats-new="${esc(notesFor)}">What\u2019s new${available ? ` in ${esc(latest.version)}` : ""}</button>`);
+  actions.push(`<label class="inline-select">Channel <select id="updateChannel"><option value="stable"${channel==="stable"?" selected":""}>Stable</option><option value="beta"${channel==="beta"?" selected":""}>Beta</option></select></label>`);
+  if (!updater.installed && !state.config?.syntheticData)
+    rows.push(`<p class="update-note muted">${updater.seenAt
+      ? `The updater last checked in ${esc(localStamp(updater.seenAt))}. Upgrade and Roll back come back as soon as it does again; restarting LabOps restarts it.`
+      : "The updater is starting. Upgrade and Roll back appear here once it checks in, usually within a minute."}</p>`);
+  rows.push(`<div class="actions update-actions card-foot">${actions.join("")}</div>`);
   if (busy && !u.polling) { u.polling = true; setTimeout(() => { if (state.updates) state.updates.polling = false; loadUpdates(); }, 3000); }
   root.innerHTML = rows.join("");
 }
@@ -3763,17 +3829,21 @@ function renderSophos() {
   if (!root) return;
   $("#aiAuthorizeTenant").hidden = !(s?.connected && state.role === "owner" && state.config?.mode === "real") ||
     s.httpIngestConfigured || Boolean(aiPilotView?.run && aiPilotView.tenant?.id === s.tenant?.id);
+  const pill = $("#sophosPill");
+  if (pill) {
+    const [tone, text] = !s ? ["", "Unavailable"] : !s.connected ? ["", "Not connected"] : s.problem ? ["warn", "Needs attention"] : ["ok", "Connected"];
+    pill.className = `pill ${tone}`.trim(); pill.textContent = text; pill.hidden = false;
+  }
   if (!s) return updateMarkup(root, '<p class="muted">Sophos connection information is unavailable.</p>');
-  if (!s.connected) return updateMarkup(root, `<div class="locked"><div class="grow"><strong>Not connected</strong>
-    <small>Connect your tenant to see protection status and installers.</small></div>
-    <button class="btn btn-primary small" type="button" data-sophos-connect>Connect Sophos</button></div>`);
+  if (!s.connected) return updateMarkup(root, `<p class="muted">Connect your tenant to see protection status and installers.</p>
+    <div class="actions card-foot"><button class="btn btn-primary small" type="button" data-sophos-connect>Connect Sophos</button></div>`);
   const enrolled = Object.values(state.protection?.instances || {}).filter(item => item.state === "enrolled").length;
   const checked = state.protection?.connected && !state.protection.problem;
   updateMarkup(root, `${s.problem ? `<p class="hint warn" id="sophosProblem">${esc(SOPHOS_PROBLEMS[s.problem] || "The last request to Sophos failed.")}</p>` : ""}
     <dl class="sophos-connection"><div><dt>Connected tenant</dt><dd data-sophos-tenant>${esc(s.tenant.name || s.tenant.id)}${s.tenant.region ? ` <span class="id">${esc(s.tenant.region)}</span>` : ""}</dd></div>
       <div><dt>Device group</dt><dd>${esc(s.groupName)}</dd></div>
       <div><dt>Instances enrolled</dt><dd>${checked ? `${enrolled} of ${vms().length}` : state.protection ? "Unavailable" : "Checking…"}</dd></div></dl>
-    <div class="actions"><button class="btn small" type="button" data-sophos-catalog>Open installer catalog in Library</button><button class="btn small" type="button" data-sophos-connect>Change credential</button><button class="btn small btn-quiet" type="button" data-sophos-disconnect>Disconnect</button></div>
+    <div class="actions card-foot"><button class="btn small" type="button" data-sophos-catalog>Open installer catalog in Library</button><button class="btn small" type="button" data-sophos-connect>Change credential</button><button class="btn small btn-quiet" type="button" data-sophos-disconnect>Disconnect</button></div>
     <p class="footnote">Disconnecting forgets the credential. Enrolled devices stay in Sophos Fusion.</p>`);
 }
 const AI_PILOT_PATH = "/sophos/ai-pilot";
@@ -5727,6 +5797,7 @@ document.addEventListener("change", (event) => {
 document.addEventListener("click", (event) => {
   const hit = (attr) => event.target.closest(`[${attr}]`);
   let el;
+  if ((el = hit("data-whats-new"))) { openWhatsNew(el.dataset.whatsNew); return; }
   if ((el = hit("data-update"))) {
     const act = el.dataset.update;
     if (act === "check") { loadUpdates(true); return; }

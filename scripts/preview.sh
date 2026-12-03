@@ -30,6 +30,7 @@ export PLATFORM_API_KEY="$(cat "$dir/service.key")"
 export LABOPS_SETUP_TOKEN="$(cat "$dir/setup.token")"
 export LABOPS_BROWSER_SETUP_ENABLED=true
 export LABOPS_PREVIEW_LOCAL_SETUP=true
+export LABOPS_UPDATE_DIR="${LABOPS_UPDATE_DIR:-$dir/updates}"
 export LABOPS_SETUP_ALLOWED_ORIGINS="http://127.0.0.1:$port,http://localhost:$port"
 export LABOPS_STATE_FILE="$dir/state.json"
 export LABOPS_AUTH_FILE="$dir/auth.json"
