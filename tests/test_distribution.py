@@ -27,6 +27,15 @@ def free_port():
         return sock.getsockname()[1]
 
 
+
+def compose_services(text):
+    """Top-level services of a Compose file as {name: block text} (two-space indented keys)."""
+    import re as _re
+    body = text.split('\nservices:\n', 1)[1]
+    body = _re.split(r'\n(?=\S)', body, 1)[0]
+    parts = _re.split(r'\n(?=  [A-Za-z0-9_-]+:\s*$)', '\n' + body, flags=_re.M)
+    return {p.strip().split(':', 1)[0]: p for p in parts if p.strip() and not p.lstrip().startswith('#')}
+
 class ApiProcess:
     def __init__(self, mutations=True, failures='stop', state_file=None):
         self.port = free_port()
@@ -1647,9 +1656,20 @@ class DistributionTests(unittest.TestCase):
             self.assertNotEqual(result.returncode, 0)
 
     def test_privileged_execution_dependencies_are_absent(self):
-        compose = (ROOT / 'docker-compose.yml').read_text().casefold()
-        for term in ('docker.sock', 'privileged: true'):
-            self.assertNotIn(term, compose)
+        compose = (ROOT / 'docker-compose.yml').read_text()
+        self.assertNotIn('privileged: true', compose.casefold())
+        # Only the updater holds the Docker socket, and it is boxed in: no network, no extra
+        # capabilities, the project read-only except .env, and the script read-only.
+        services = compose_services(compose)
+        holders = [name for name, block in services.items() if 'docker.sock' in block]
+        self.assertEqual(holders, ['updater'])
+        updater = services['updater']
+        for needle in ('network_mode: none', 'cap_drop:\n      - ALL\n', 'no-new-privileges:true', './:/compose:ro',
+                       './ops/updater:/opt/labops:ro', './.env:/compose/.env\n'):
+            self.assertIn(needle, updater.replace('\r', ''))
+        self.assertNotIn('ports:', updater)
+        self.assertNotIn('privileged', updater)
+        self.assertEqual(re.findall(r'^      - ([A-Z_]+)$', updater.split('cap_add:', 1)[1], re.M), ['CHOWN', 'DAC_OVERRIDE', 'FOWNER'])
 
     def test_no_distributed_secrets_or_private_keys(self):
         # An initialized install has a private .env and generated credential files, so the check is

@@ -1,24 +1,3 @@
-# Opt-in updater sidecar. Turn it on with the installer, which adds this file to COMPOSE_FILE in .env:
-#   python3 scripts/install.py --updater
-# or by hand: append ":ops/updater/compose.updater.yml" to COMPOSE_FILE in .env, then `docker compose up -d`.
-# This is the ONLY service granted the Docker socket. It stays out of the default compose file so the
-# socket is never mounted unless an operator explicitly turns the updater on.
-services:
-  updater:
-    image: docker:27-cli
-    restart: unless-stopped
-    entrypoint: ["/bin/sh", "/opt/labops/labops-updater.sh"]
-    environment:
-      LABOPS_UPDATE_DIR: /state/updates
-      LABOPS_COMPOSE_DIR: /compose
-      LABOPS_COMPOSE_PROJECT: ${COMPOSE_PROJECT_NAME:-labops}
-      LABOPS_API_SERVICE: api
-      LABOPS_UPDATE_IMAGE_REPO: ${LABOPS_UPDATE_IMAGE_REPO:-ghcr.io/jclark2496/labops}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock
-      - ./ops/updater:/opt/labops:ro
-      # The project directory, so the sidecar can recreate the api service and record the
-      # chosen image in .env (LABOPS_API_IMAGE) so later `docker compose up` keeps it.
-      - ./:/compose
-      # Same volume the API writes intent.json into (/var/lib/labops/updates in the api container).
-      - labops-state:/state
+# The updater is part of docker-compose.yml since LabOps 0.8.2 and runs in every install.
+# This file is kept, empty, so an older .env that still lists it in COMPOSE_FILE keeps working.
+services: {}

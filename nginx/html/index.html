@@ -176,15 +176,15 @@
             <button type="button" class="tab" role="tab" id="tab-people" aria-controls="system-people" aria-selected="false" tabindex="-1" data-system-tab="people">People</button>
             <button type="button" class="tab" role="tab" id="tab-sophos" aria-controls="system-sophos" aria-selected="false" tabindex="-1" data-system-tab="sophos">Sophos Fusion</button>
           </div>
-          <div id="system-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+          <div id="system-overview" role="tabpanel" aria-labelledby="tab-overview">
             <div class="sys-grid" id="healthSection">
-              <div class="card"><h2>Service health</h2><div id="serviceHealth" class="rows"></div></div>
-              <div class="card"><h2>This installation</h2><dl class="facts"><div><dt>Proxmox connection</dt><dd id="settingsConnection">Loading…</dd></div><div><dt>Data</dt><dd id="settingsMode">Loading…</dd></div><div><dt>Changes</dt><dd id="settingsMutations">Loading…</dd></div><div><dt>Remote console</dt><dd id="settingsConsole">Loading…</dd></div></dl></div>
-              <div class="card" id="updatesCard"><h2>Software updates</h2><div id="updatesPanel" class="rows"><p class="muted">Loading…</p></div></div>
+              <div class="card"><div class="card-head"><h2>Service health</h2></div><div id="serviceHealth" class="rows"></div></div>
+              <div class="card" id="installCard"><div class="card-head"><h2>This installation</h2><span id="installPill" class="pill"></span></div><dl class="facts"><div><dt>Proxmox connection</dt><dd id="settingsConnection">Loading…</dd></div><div><dt>Data</dt><dd id="settingsMode">Loading…</dd></div><div><dt>Changes</dt><dd id="settingsMutations">Loading…</dd></div><div><dt>Remote console</dt><dd id="settingsConsole">Loading…</dd></div></dl></div>
+              <div class="card" id="updatesCard"><div class="card-head"><h2>Software updates</h2><span id="updatesPill" class="pill" hidden></span></div><div id="updatesPanel" class="rows"><p class="muted">Loading…</p></div></div>
             </div>
             <div id="permissionAttention" class="permission-attention" hidden></div>
           </div>
-          <div id="system-proxmox" role="tabpanel" aria-labelledby="tab-proxmox" tabindex="0" hidden>
+          <div id="system-proxmox" role="tabpanel" aria-labelledby="tab-proxmox" hidden>
             <section id="settings" class="sys-section" aria-labelledby="settingsTitle">
               <div class="connect-head">
                 <div>
@@ -242,9 +242,9 @@ pveum user token add labops@pve labops --privsep 0</pre>
                 <button id="manualTokenRepair" class="btn small" type="button" hidden>Review token repair</button>
               </div>
             </details>
-            <div class="card" id="storageCard"><h2>Storage</h2><div id="storageList" class="table-wrap"></div></div>
+            <div class="card" id="storageCard"><div class="card-head"><h2>Storage</h2></div><div id="storageList" class="table-wrap"></div></div>
           </div>
-          <div id="system-people" role="tabpanel" aria-labelledby="tab-people" tabindex="0" hidden>
+          <div id="system-people" role="tabpanel" aria-labelledby="tab-people" hidden>
             <section id="peopleSection" class="sys-section" aria-labelledby="peopleTitle">
               <div class="sub-head"><h2 id="peopleTitle">People</h2><button type="button" class="btn small btn-primary" id="addPerson"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add user</button></div>
               <p class="lede">LabOps accounts and machine access.</p>
@@ -252,15 +252,15 @@ pveum user token add labops@pve labops --privsep 0</pre>
               <details id="peopleHistory" hidden><summary>Recent account changes</summary><ul id="peopleChanges"></ul></details>
             </section>
           </div>
-          <div id="system-sophos" role="tabpanel" aria-labelledby="tab-sophos" tabindex="0" hidden>
+          <div id="system-sophos" role="tabpanel" aria-labelledby="tab-sophos" hidden>
             <div id="sophosSetupHead" class="connect-head setup-only">
               <div><p class="setup-step">Step 3 of 3</p><h2 id="sophosSetupTitle" class="section-title" tabindex="-1">Connect Sophos Fusion (optional)</h2>
                 <p class="lede">Optional. Connect a Sophos Fusion tenant for protection status and simulations. You can add it later.</p></div>
               <div class="actions"><button id="skipSophosBtn" class="btn" type="button">Skip and add later</button><button id="finishSetupBtn" class="btn btn-primary" type="button">Finish setup</button></div>
             </div>
-            <div class="card" id="sophosCard"><h2 tabindex="-1">Sophos Fusion <small>formerly Sophos Central</small></h2><div id="sophosStatus"></div></div>
+            <div class="card" id="sophosCard"><div class="card-head"><h2 tabindex="-1">Sophos Fusion <small>formerly Sophos Central</small></h2><span id="sophosPill" class="pill" hidden></span></div><div id="sophosStatus"></div></div>
             <section class="card" id="aiPilotCard" aria-labelledby="aiPilotHeading">
-              <h2 id="aiPilotHeading">AI Defense event simulation</h2>
+              <div class="card-head"><h2 id="aiPilotHeading">AI Defense event simulation</h2></div>
               <p class="muted">Configure HTTP Ingest once for the connected test tenant. Preview the synthetic firewall event before sending it.</p>
               <div class="actions"><button class="btn small" id="aiAuthorizeTenant" type="button" hidden>Configure HTTP Ingest</button><button class="btn small" data-view="simulations" type="button">Open simulations</button><button class="btn small" id="previewAiEvent" type="button">Preview ChatGPT event</button></div>
             </section>
@@ -360,6 +360,7 @@ pveum user token add labops@pve labops --privsep 0</pre>
     </div>
   </dialog>
 
+  <dialog id="whatsNewDialog" class="modal whats-new-modal" aria-labelledby="whatsNewTitle"><form method="dialog"><button class="modal-close" value="close" aria-label="Close">×</button><p id="whatsNewKicker" class="modal-kicker"></p><h2 id="whatsNewTitle">What’s new</h2><div id="whatsNewBody" class="release-notes"></div><div class="actions end"><a id="whatsNewLink" class="btn btn-quiet" href="https://github.com/jclark2496/labops-public/releases" target="_blank" rel="noopener">Full release notes</a><button value="close" class="btn btn-primary">Done</button></div></form></dialog>
   <dialog id="profileDialog" class="modal" aria-labelledby="profileTitle">
     <form method="dialog" id="profileForm">
       <button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button>

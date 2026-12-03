@@ -6429,7 +6429,7 @@ async function handleRequest(req, res) {
     if (path === "/updates/status" && req.method === "GET") {
       ownerSession(req);
       const settings = labopsUpdates.readSettings();
-      return send(res, 200, { settings, status: labopsUpdates.readStatus(), updater: labopsUpdates.readUpdater(), version: labopsVersion.summary({ channel: settings.channel }) });
+      return send(res, 200, { settings, status: labopsUpdates.readStatus(), updater: labopsUpdates.readUpdater(), whatsNew: labopsUpdates.whatsNew(), version: labopsVersion.summary({ channel: settings.channel }) });
     }
     if (path === "/updates/check" && req.method === "GET") {
       ownerSession(req);
@@ -6437,6 +6437,31 @@ async function handleRequest(req, res) {
       const result = await labopsVersion.checkReleases({ channel: settings.channel });
       labopsUpdates.recordCheck(result);
       return send(res, 200, result);
+    }
+    if (path === "/updates/whats-new/seen" && req.method === "POST") {
+      const owner = ownerSession(req);
+      if (!originAllowed(req)) throw err(403, "Origin is not allowed");
+      requireCsrf(req, owner);
+      labopsUpdates.markWhatsNewSeen();
+      return send(res, 200, { ok: true });
+    }
+    if (path === "/updates/whats-new" && req.method === "GET") {
+      // Highlights for one version: the running one (from the CHANGELOG in the image) or the one on
+      // offer (from its release notes). Owner-only like the rest of Software updates.
+      ownerSession(req);
+      const current = labopsVersion.readAppVersion();
+      const asked = String(url.searchParams.get("version") || current).replace(/^v/, "");
+      if (!labopsVersion.parseSemver(asked)) throw err(400, "version must look like 1.2.3");
+      let notes = labopsVersion.changelogNotes(asked);
+      let source = notes ? "changelog" : "";
+      const last = labopsUpdates.readSettings().lastResult;
+      if (!notes && last && last.latest && last.latest.version === asked && last.latest.notes) {
+        notes = labopsVersion.cleanNotes(last.latest.notes);
+        source = "release";
+      }
+      const releaseUrl = last && last.latest && last.latest.version === asked && last.latest.url
+        ? last.latest.url : `https://github.com/${labopsVersion.REPO}/releases/tag/v${asked}`;
+      return send(res, 200, { version: asked, current: asked === current, notes, source, url: releaseUrl });
     }
     if (path === "/updates/channel" && req.method === "POST") {
       const owner = ownerSession(req);

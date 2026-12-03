@@ -166,11 +166,9 @@ def choose_mode():
 def network_settings(old, mode, hostname, port):
     files = old.get("COMPOSE_FILE", "docker-compose.yml").split(old.get("COMPOSE_PATH_SEPARATOR", os.pathsep))
     files = [name for name in files if name and name not in (TLS_OVERLAY, UPDATER_OVERLAY)]
-    updater = UPDATER_OVERLAY in old.get("COMPOSE_FILE", "")
+    # The updater is part of docker-compose.yml now; the old overlay is dropped from COMPOSE_FILE.
     if mode != "http":
         files.append(TLS_OVERLAY)
-    if updater:
-        files.append(UPDATER_OVERLAY)
     return {
         "LABOPS_INSTALL_MODE": mode, "LABOPS_INSTALL_HOST": hostname,
         "LAB_BIND_ADDRESS": "0.0.0.0", "NGINX_PORT": str(port),
@@ -433,10 +431,6 @@ def install(args):
         fingerprint = configure_tls(ROOT, mode, [hostname] if mode == "supplied" else names, cert, key)
     updates = network_settings(old, mode, hostname, port)
     updates["COMPOSE_PROJECT_NAME"] = project
-    if args.updater:
-        files = updates["COMPOSE_FILE"].split(":")
-        if UPDATER_OVERLAY not in files:
-            updates["COMPOSE_FILE"] = ":".join(files + [UPDATER_OVERLAY])
     if saved_mode and old.get("LAB_BIND_ADDRESS"):
         updates["LAB_BIND_ADDRESS"] = old["LAB_BIND_ADDRESS"]
     if external is None and saved_mode == mode and old.get("LABOPS_PUBLIC_ORIGIN"):
@@ -469,8 +463,7 @@ def install(args):
         compose("pull", "api")
     if old:
         compose("up", "-d", *([] if published else ["--build"]), "--no-deps", "api", "nginx")
-        if args.updater:
-            compose("up", "-d", "--no-deps", "updater")
+        compose("up", "-d", "--no-deps", "updater")
     else:
         compose("up", "-d", *([] if published else ["--build"]))
     if mode != "http" and saved_mode in ("local", "supplied"):
@@ -494,7 +487,7 @@ def main():
     parser.add_argument("--cert", type=Path, help="PEM certificate chain on this machine")
     parser.add_argument("--key", type=Path, help="Matching PEM private key on this machine")
     parser.add_argument("--configure-network", action="store_true", help="Apply network setup to an existing basic Compose installation")
-    parser.add_argument("--updater", action="store_true", help="Also run the optional updater helper so System -> Updates can upgrade and roll back (it gets Docker access)")
+    parser.add_argument("--updater", action="store_true", help="No longer needed: the updater runs in every install (kept so older commands still work)")
     args = parser.parse_args()
     if sys.version_info < (3, 9):
         parser.exit(1, "LabOps network setup requires Python 3.9 or later.\n")

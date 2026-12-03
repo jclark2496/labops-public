@@ -63,13 +63,29 @@ class SystemCardsBrowserTests(base.SetupConnectBrowserTests):
             # Software updates: the installed release is not offered as an update.
             page.locator('.rail [data-view="system"]').click()
             card = page.locator('#updatesCard')
-            card.locator('.chip').wait_for()
-            self.assertEqual(card.locator('.chip').inner_text(), 'Up to date')
+            card.locator('#updatesPill:not([hidden])').wait_for()
+            self.assertEqual(card.locator('#updatesPill').inner_text(), 'Up to date')
             self.assertNotIn('available', card.inner_text())
             self.assertNotIn('Full Changelog', card.inner_text())
             self.assertEqual(card.locator('[data-update="upgrade"], [data-update="rollback"]').count(), 0)
-            self.assertFalse(card.locator('.update-help > p').is_visible())
-            self.assertTrue(card.locator('a', has_text='Release notes').is_visible())
+            # No command line anywhere: without a heartbeat the card just says the updater is starting.
+            self.assertNotIn('install.py', page.locator('#system').inner_text())
+            self.assertIn('updater is starting', card.inner_text())
+            # Panels and cards never draw a focus outline, even after a click inside them.
+            card.locator('#updateChannel').click()
+            page.keyboard.press('Escape')
+            self.assertEqual(page.locator('#system-overview').evaluate('e => getComputedStyle(e).outlineStyle'), 'none')
+            self.assertIsNone(page.locator('#system-overview').get_attribute('tabindex'))
+            # What's new: the running version's curated highlights, rendered as headings and bullets.
+            card.locator('[data-whats-new]').click()
+            dialog = page.locator('#whatsNewDialog')
+            dialog.locator('#whatsNewBody li').first.wait_for()
+            self.assertIn(VERSION, dialog.locator('#whatsNewTitle').inner_text())
+            self.assertGreater(dialog.locator('#whatsNewBody h3, #whatsNewBody h4').count(), 0)
+            self.assertNotIn('@', dialog.locator('#whatsNewBody').inner_text())
+            dialog.screenshot(path=str(folder / 'system-whats-new.png'))
+            dialog.locator('button', has_text='Done').click()
+            dialog.wait_for(state='hidden')
             # The drop-down draws its own chevron with room to the right of the text.
             channel = card.locator('#updateChannel')
             self.assertEqual(channel.evaluate('e => getComputedStyle(e).appearance'), 'none')
