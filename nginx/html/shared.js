@@ -2026,6 +2026,13 @@ function tokenCheckState() {
   if (!actions.length || actions.some(a => a.unknown) || machineActions.some(a => a.state !== "granted")) return "unknown";
   return "verified";
 }
+// The privilege names the token is missing, across installation-wide actions and each machine.
+function tokenMissingPrivileges() {
+  const names = new Set(), report = currentTokenReport(), privileges = state.management?.privileges;
+  if (privileges?.state === "known") for (const a of privileges.actions) if (a.applicable !== false) a.missing.forEach((p) => names.add(p));
+  for (const m of report?.machines || []) for (const a of applicablePermissionActions(m)) if (a.state === "missing") (a.missing || []).forEach((group) => names.add([].concat(group).join(" or ")));
+  return [...names];
+}
 function renderSettings() {
   if (!state.config) return;
   const demo = state.config.mode === "demo";
@@ -2040,7 +2047,10 @@ function renderSettings() {
   const managed = setup.activation === "active", kept = managed && adminSignIn();
   const canRepair = managed && !demo && state.role === "owner";
   const check = managed ? tokenCheckState() : "unknown";
-  const checkLabels = { verified:"Checked grants present", unknown:"Unverified", missing:"Missing privileges in the checked scope" };
+  const lacking = check === "missing" ? tokenMissingPrivileges() : [];
+  const permissionText = check === "verified" ? '<span class="perm-status ok"><span class="dot ok" aria-hidden="true"></span>All permissions OK</span>'
+    : check === "missing" ? `<span class="perm-status missing"><span class="dot failed" aria-hidden="true"></span>Missing ${plural(lacking.length || 1, "permission")}${lacking.length ? ": " + esc(lacking.join(", ")) : ""}</span>${canRepair ? ' <button type="button" class="btn small btn-primary" data-fix-permissions>Fix permissions</button>' : ""}`
+    : '<span class="perm-status">Not checked yet. Refresh to check again.</span>';
   const editing = !demo && (!active || state.editConnection || state.setupConnect);
   $("#connectionEditor").classList.toggle("hidden", !editing);
   $("#settingsLede").classList.toggle("hidden", active || demo);
@@ -2055,7 +2065,7 @@ function renderSettings() {
   updateMarkup($("#connectionFacts"), !managed ? "" : [
     ["Token", esc(setup.tokenId)], ["Hosts", nodes.map(esc).join(", ")],
     ["Certificate", setup.certificate?.confirmed ? `Pinned certificate · ending <code class="fingerprint">${esc(fingerprintText(setup.certificate.fingerprint).slice(-11))}</code>` : "Trusted by this server’s certificate authorities"],
-    ["Permissions", checkLabels[check] + (canRepair && check === "missing" ? ' <button type="button" class="btn small" data-fix-permissions>Review token repair</button>' : "")],
+    ["Permissions", permissionText],
     ["Saved sign-in", kept ? esc(kept.username) + " " + helpButton("adminSignInHelp", "About the saved Proxmox sign-in",
       `Encrypted on this server since ${new Date(kept.savedAt).toLocaleDateString()}. Used only to repair permissions for the LabOps API token.`) : "Not saved"],
   ].map(([k, v]) => `<div><dt>${k}</dt><dd>${v}</dd></div>`).join(""));
@@ -2331,7 +2341,7 @@ function finishRepair(result) {
   const still = result.management?.privileges?.state === "known" ? [...new Set(result.management.privileges.actions.flatMap((a) => a.missing))] : [];
   const incomplete = result.management?.privileges?.state !== "known" || result.management.privileges.actions.some(a => a.unknown);
   notice(still.length ? `Proxmox accepted the change, but the token is still missing ${still.join(", ")}. Something in Proxmox is overriding it; check the token’s permissions there.`
-    : incomplete ? "Proxmox accepted the update. Some permission checks are still unknown." : "Proxmox permissions updated. The checked grants are present.");
+    : incomplete ? "Proxmox accepted the update. Some permission checks are still unknown." : "Proxmox permissions updated. All permissions OK.");
 }
 async function forgetProxmoxAdmin() {
   try {
@@ -2459,6 +2469,17 @@ async function loadUpdates(forceCheck = false) {
   }
   renderUpdates();
 }
+// Same rules as the server: a leading "v" is ignored and a release outranks its pre-releases.
+function newerVersion(a, b) {
+  const parse = (v) => /^v?(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/.exec(String(v || "").trim());
+  const pa = parse(a), pb = parse(b);
+  if (!pa || !pb) return false;
+  for (let i = 1; i <= 3; i++) if (+pa[i] !== +pb[i]) return +pa[i] > +pb[i];
+  if ((pa[4] || "") === (pb[4] || "")) return false;
+  if (!pa[4]) return true;
+  if (!pb[4]) return false;
+  return pa[4].localeCompare(pb[4], undefined, { numeric: true }) > 0;
+}
 function renderUpdates() {
   const root = $("#updatesPanel");
   if (!root) return;
@@ -2468,30 +2489,29 @@ function renderUpdates() {
   const v = u.version || {};
   const owner = state.role === "owner";
   const check = u.check || u.settings?.lastResult;
-  const available = check?.updateAvailable && check?.latest;
+  const latest = check?.latest;
+  const available = Boolean(latest && newerVersion(latest.version, v.version));
   const channel = u.settings?.channel || v.channel || "stable";
   const st = u.status || {};
-  const rows = [];
-  rows.push(`<div class="row"><div class="grow"><strong>LabOps ${esc(v.version || "?")}</strong><small>Detect pack ${esc(v.packVersion || "?")}${v.commit ? " \u00b7 " + esc(String(v.commit).slice(0,7)) : ""}</small></div>${available ? `<span class="chip warn">v${esc(check.latest.version)} available</span>` : `<span class="chip ok">up to date</span>`}</div>`);
-  if (!owner) { root.innerHTML = rows.join(""); return; }
-  rows.push(`<div class="row"><div class="grow"><strong>Update channel</strong><small>Beta installs pre-releases from main.</small></div><select id="updateChannel"><option value="stable"${channel==="stable"?" selected":""}>Stable</option><option value="beta"${channel==="beta"?" selected":""}>Beta</option></select></div>`);
-  if (available) {
-    const notes = (check.latest.notes || "").trim();
-    rows.push(`<div class="row"><div class="grow"><strong>What\u2019s new in v${esc(check.latest.version)}</strong>${notes ? `<small>${esc(notes.slice(0,300))}${notes.length>300?"\u2026":""}</small>` : ""}${check.latest.url ? ` <a href="${esc(check.latest.url)}" target="_blank" rel="noopener">Release notes</a>` : ""}</div></div>`);
-  }
-  if (st.state && st.state !== "idle")
-    rows.push(`<div class="row"><div class="grow"><strong>Updater status</strong><small>${esc(st.message || st.state)}${st.updatedAt ? " \u00b7 " + esc(localStamp(st.updatedAt)) : ""}</small></div><span class="chip ${st.state==="success"||st.state==="rolled-back"?"ok":st.state==="failed"?"err":"warn"}">${esc(st.state)}</span></div>`);
   const updater = u.updater || { installed: false };
-  if (!updater.installed)
-    rows.push(`<div class="row"><div class="grow"><strong>In-app updates are off</strong><small>Upgrade and Roll back need the optional updater helper. On the LabOps host run <code>python3 scripts/install.py --updater</code>, or update by hand with <code>git pull</code> and the installer.</small></div><span class="chip">not installed</span></div>`);
   const busy = ["upgrading", "rolling-back"].includes(st.state);
-  const actions = [`<button class="btn small btn-quiet" data-update="check"${u.checking?" disabled":""}>${u.checking?"Checking\u2026":"Check for updates"}</button>`];
-  if (available) actions.push(`<button class="btn small btn-primary" data-update="upgrade" data-target="${esc(check.latest.version)}"${!updater.installed || busy ? " disabled" : ""}${!updater.installed ? ' title="Install the updater helper first"' : ""}>Upgrade to v${esc(check.latest.version)}</button>`);
-  const canRollBack = updater.installed && updater.rollbackAvailable && !busy;
-  actions.push(`<button class="btn small btn-quiet" data-update="rollback"${canRollBack ? "" : " disabled"} title="${esc(!updater.installed ? "Install the updater helper first" : !updater.rollbackAvailable ? "Available after an upgrade" : "Restore the previously running version")}">Roll back</button>`);
+  const statusChip = busy ? `<span class="chip warn">${esc(st.state === "upgrading" ? "Upgrading" : "Rolling back")}</span>`
+    : available ? `<span class="chip warn">${esc(latest.version)} available</span>` : '<span class="chip ok">Up to date</span>';
+  const facts = [`${channel === "beta" ? "Beta" : "Stable"} channel`, `Detect pack ${v.packVersion || "?"}`];
+  if (check?.checkedAt) facts.push(`checked ${localStamp(check.checkedAt)}${check.reachable === false ? " (GitHub unreachable)" : ""}`);
+  const rows = [`<div class="row"><div class="grow"><strong>LabOps ${esc(v.version || "?")}</strong><small>${esc(facts.join(" \u00b7 "))}</small></div>${statusChip}</div>`];
+  if (!owner) { root.innerHTML = rows.join(""); return; }
+  if (st.state && !["idle", "success"].includes(st.state) && !busy)
+    rows.push(`<p class="update-note${st.state === "failed" ? " error-text" : ""}">${esc(st.message || st.state)}</p>`);
+  const actions = [`<label class="inline-select">Channel <select id="updateChannel"><option value="stable"${channel==="stable"?" selected":""}>Stable</option><option value="beta"${channel==="beta"?" selected":""}>Beta</option></select></label>`,
+    `<button class="btn small btn-quiet" data-update="check"${u.checking?" disabled":""}>${u.checking?"Checking\u2026":"Check for updates"}</button>`];
+  if (available && updater.installed) actions.push(`<button class="btn small btn-primary" data-update="upgrade" data-target="${esc(latest.version)}"${busy ? " disabled" : ""}>Upgrade to ${esc(latest.version)}</button>`);
+  if (updater.installed) actions.push(`<button class="btn small btn-quiet" data-update="rollback"${updater.rollbackAvailable && !busy ? "" : " disabled"} title="${esc(updater.rollbackAvailable ? "Restore the previously running version" : "Available after an upgrade")}">Roll back</button>`);
+  if (latest?.url) actions.push(`<a class="btn small btn-quiet" href="${esc(latest.url)}" target="_blank" rel="noopener">Release notes</a>`);
+  rows.push(`<div class="actions update-actions">${actions.join("")}</div>`);
+  if (!updater.installed)
+    rows.push('<details class="update-help"><summary>In-app updates are off. How to enable</summary><p>On the LabOps host run <code>python3 scripts/install.py --updater</code>. Until then, update with <code>git pull</code> and the installer.</p></details>');
   if (busy && !u.polling) { u.polling = true; setTimeout(() => { if (state.updates) state.updates.polling = false; loadUpdates(); }, 3000); }
-  rows.push(`<div class="row"><div class="actions">${actions.join("")}</div></div>`);
-  if (check?.checkedAt) rows.push(`<p class="muted">Last checked ${esc(localStamp(check.checkedAt))}${check.reachable===false?" (GitHub unreachable)":""}</p>`);
   root.innerHTML = rows.join("");
 }
 
@@ -3220,17 +3240,28 @@ function sophosTime(value) {
   const date = sophosDate(value);
   return date ? `<time datetime="${esc(value)}">${esc(date)}</time>` : "Not reported";
 }
+// Licences come from the Licensing API. Without it, say the product list is only what has installers.
+function sophosLicenseLine(catalog) {
+  if (catalog?.status !== "ready") return "";
+  const licenses = catalog.licenses;
+  if (licenses?.status === "ready")
+    return `<p data-sophos-licenses="ready"><strong>Licensed products</strong> · ${licenses.products.length ? esc(licenses.products.map((p) => p.name).join(", ")) : "None reported"}</p>`;
+  const installed = catalog.licensedProducts?.length ? `<p data-sophos-licenses="${esc(licenses?.status || "unavailable")}"><strong>Products with installers</strong> · ${esc(sophosProductNames(catalog.licensedProducts))}</p>` : "";
+  const why = licenses?.status === "not-permitted" ? "The full licence list needs a Sophos API credential that may read licences."
+    : "LabOps couldn’t read the licence list this time. Refresh to try again.";
+  return `${installed}<p class="muted">${why}</p>`;
+}
 function sophosCatalog() {
   const catalog = state.sophosInstallers, message = sophosCatalogMessage(), offers = sophosOffers();
   const rows = offers.map(offer => `<li data-sophos-offer><span class="offer-icon">${offer.type === "computer" ? ICON.screen : ICON.host}</span>
     <div><strong>${esc(offer.label)}</strong><small>${esc(sophosProductNames(offer.supportedProducts) || "Components not listed")}</small></div></li>`).join("");
   return `<section class="sophos-catalog" aria-labelledby="sophosInstallersTitle">
     <header class="library-heading"><h2 id="sophosInstallersTitle" tabindex="-1">Sophos installers</h2>
-      <button type="button" class="btn small" data-sophos-installers-refresh aria-disabled="${!catalog}">Refresh installers</button></header>
+      <button type="button" class="btn small" data-sophos-installers-refresh aria-disabled="${!catalog}">Refresh</button></header>
     <div class="software-package"><div role="status">${message ? `<p class="sophos-catalog-message">${esc(message)}</p>` : `<ul class="sophos-offers">${rows}</ul>`}
-    <div class="sophos-notes"><p>Tenant · ${esc(state.sophos.tenant.name || state.sophos.tenant.id)}</p>
-    ${catalog?.status === "ready" && catalog.licensedProducts?.length ? `<p><strong>Licensed products</strong> · ${esc(sophosProductNames(catalog.licensedProducts))}</p>` : ""}
-    ${catalog?.checkedAt ? `<p>Checked ${sophosTime(catalog.checkedAt)}</p>` : ""}</div></div></div>
+    <div class="sophos-notes">${sophosLicenseLine(catalog)}
+    <p>${esc(state.sophos.tenant.name || "Connected tenant")}${catalog?.checkedAt ? ` · checked ${sophosTime(catalog.checkedAt)}` : ""}</p>
+    <details class="tenant-id"><summary>Tenant ID</summary><code>${esc(state.sophos.tenant.id)}</code> <button type="button" class="btn small btn-quiet" data-copy-text="${esc(state.sophos.tenant.id)}">Copy</button></details></div></div></div>
     <p class="footnote">Install protection from a VM’s Protection tab.</p></section>`;
 }
 function sophosPackageDescription(platform, offers) {
@@ -5852,6 +5883,10 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-pick-source"))) { const [kind, id] = el.dataset.pickSource.split(":"); return openSheet({ type: "deploy", kind, id: kind === "template" ? Number(id) : id }); }
   if ((el = hit("data-deploy-change")) || (el = hit("data-deploy-open"))) return openSheet({ type: "deploy" });
   if ((el = hit("data-register"))) return openSheet({ type: "register", vmid: Number(el.dataset.register) || null });
+  if ((el = hit("data-copy-text"))) {
+    navigator.clipboard?.writeText(el.dataset.copyText).then(() => notice("Copied."), () => notice("Copy didn’t work. Select the text instead."));
+    return;
+  }
   if ((el = hit("data-entry-version"))) return openSheet({ type: "entryVersion", id: el.dataset.entryVersion, sourceVmid: el.dataset.sourceVmid });
   if ((el = hit("data-entry-edit"))) return openSheet({ type: "entryEdit", id: el.dataset.entryEdit });
   if ((el = hit("data-entry-remove"))) return openSheet({ type: "entryRemove", id: el.dataset.entryRemove });

@@ -27,6 +27,7 @@ class FakeSophos:
     def __init__(self):
         fake = self
         self.requests, self.id_type, self.endpoints, self.read_only = [], 'tenant', [], False
+        self.licenses_forbidden = False
         self.reject_tokens, self.busy = False, 0
 
         class Handler(BaseHTTPRequestHandler):
@@ -65,6 +66,13 @@ class FakeSophos:
                     return self.reply(403, {'error': 'Forbidden'})
                 if parsed.path == '/endpoint/v1/endpoints' and self.command == 'GET':
                     return self.reply(200, {'items': fake.endpoints, 'pages': {}})
+                if parsed.path == '/licenses/v1/licenses' and self.command == 'GET':
+                    if fake.licenses_forbidden:
+                        return self.reply(403, {'error': 'Forbidden'})
+                    lic = lambda code, name, end='2099-01-01': {'id': code, 'licenseIdentifier': 'LN1', 'product': {'code': code, 'name': name}, 'startDate': '2025-01-01', 'endDate': end, 'perpetual': False, 'type': 'term', 'unlimited': True}
+                    return self.reply(200, {'tenant': {'id': 'tenant-lab'}, 'organization': {'id': 'org-1'}, 'licenses': [
+                        lic('CIXA', 'Central Intercept X Advanced with XDR'), lic('ITDR', 'Identity Threat Detection and Response'),
+                        lic('AIDEF', 'AI Defense'), lic('AIDEF', 'AI Defense', '2098-01-01'), lic('OLD', 'Expired Product', '2020-01-01')]})
                 if parsed.path == '/endpoint/v1/downloads' and self.command == 'GET':
                     if fake.read_only:
                         return self.reply(403, {'error': 'Forbidden'})
@@ -185,6 +193,24 @@ class SophosIntegrationTests(unittest.TestCase):
         record = self.root / 'sophos.json'
         self.assertEqual(record.stat().st_mode & 0o777, 0o600)
         self.assertNotIn(CLIENT_SECRET, record.read_text())
+
+    def test_02b_licences_come_from_the_licensing_api_and_a_refusal_is_said_plainly(self):
+        status, catalog = self.call('/sophos/installers?fresh=1')
+        self.assertEqual(status, 200, catalog)
+        self.assertEqual(catalog['licenses']['status'], 'ready')
+        self.assertEqual([p['name'] for p in catalog['licenses']['products']],
+                         ['AI Defense', 'Central Intercept X Advanced with XDR', 'Identity Threat Detection and Response'])
+        call = next(r for r in self.sophos.requests if r['path'] == '/licenses/v1/licenses')
+        self.assertEqual(call['tenant'], 'tenant-lab')
+        self.sophos.licenses_forbidden = True
+        try:
+            catalog = self.call('/sophos/installers?fresh=1')[1]
+            self.assertEqual((catalog['status'], catalog['licenses']['status']), ('ready', 'not-permitted'))
+            self.assertEqual(catalog['licensedProducts'], ['endpointProtection', 'interceptX'])
+            self.assertIsNone(self.call('/sophos')[1]['problem'])
+        finally:
+            self.sophos.licenses_forbidden = False
+        self.assertEqual(self.sophos.writes(), [])
 
     def test_03_instances_are_matched_by_network_card_never_by_name(self):
         status, protection = self.call('/sophos/protection?fresh=1')

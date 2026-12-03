@@ -149,7 +149,8 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
   async function tenant(method, path, json, c = state.connection, beforeDispatch, { guard, defaultSchema } = {}) {
     const check = () => { requireCurrent(c); guard?.(); };
     requireCurrent(c);
-    const base = path === "/graphql" ? (fixture?.origin || FUSION_BASE) : c.apiBase;
+    // The Licensing API is global; everything else LabOps reads lives in the tenant's region.
+    const base = path === "/graphql" ? (fixture?.origin || FUSION_BASE) : path.startsWith("/licenses/") ? globalBase() : c.apiBase;
     for (let attempt = 0; ; attempt++) {
       let response;
       try {
@@ -406,13 +407,41 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
       return catalogResult(tenantId, failure.sophos || "failed");
     }
   }
+  /* The tenant's licences, from the Licensing API. The installer list only names products that
+     have an installer, so it is not the licence list. A credential that may not read licences
+     leaves the card showing what it can, and saying so; it is not a connection problem. */
+  async function readLicenses(c) {
+    const before = lastProblem;
+    try {
+      const data = await tenant("GET", "/licenses/v1/licenses", null, c);
+      lastProblem = before;
+      if (!Array.isArray(data?.licenses) || (data.tenant?.id !== undefined && !sameTenant(data.tenant.id, c.tenantId))) throw problem("invalid-response", "Sophos returned an invalid licence list");
+      const today = new Date().toISOString().slice(0, 10), seen = new Map();
+      for (const item of data.licenses) {
+        const code = typeof item?.product?.code === "string" ? item.product.code.slice(0, 64) : "";
+        const name = typeof item?.product?.name === "string" && item.product.name.trim() ? item.product.name.trim().slice(0, 120) : code;
+        if (!name) continue;
+        const endDate = typeof item.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.endDate) ? item.endDate : null;
+        if (endDate && endDate < today) continue;
+        const type = typeof item.type === "string" ? item.type.slice(0, 20) : null;
+        const prior = seen.get(name);
+        if (!prior || (prior.endDate && (!endDate || endDate > prior.endDate))) seen.set(name, { name, code, type, endDate });
+      }
+      return { status: "ready", products: [...seen.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60) };
+    } catch (failure) {
+      if (c !== state.connection) throw failure;
+      lastProblem = before;
+      return { status: failure.sophos === "not-permitted" ? "not-permitted" : "unavailable", problem: failure.sophos || "failed", products: [] };
+    }
+  }
   async function installerCatalog(fresh = false) {
     const c = state.connection;
     if (!c) return catalogResult(null);
     if (catalogPending) return catalogPending;
     if (!fresh && catalogCache && Date.now() - Date.parse(catalogCache.checkedAt) < CATALOG_TTL_MS) return catalogCache;
-    const pending = readCatalog(c.tenantId, () => tenant("GET", "/endpoint/v1/downloads", null, c)).then(result => {
+    const pending = Promise.all([readCatalog(c.tenantId, () => tenant("GET", "/endpoint/v1/downloads", null, c)), readLicenses(c).catch(() => null)]).then(([result, licenses]) => {
       if (c !== state.connection) return installerCatalog();
+      if (result.connected) result.licenses = licenses || { status: "unavailable", problem: "failed", products: [] };
       catalogCache = result;
       return result;
     });

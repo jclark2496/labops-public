@@ -21,7 +21,7 @@ test("server timestamps are shown in the viewer's time zone", () => {
   const js = read("nginx/html/shared.js");
   assert.match(js, /function localStamp\(/);
   assert.ok(!js.includes('.replace("Z", " UTC")'), "no raw UTC strings");
-  assert.match(js, /Last checked \$\{esc\(localStamp\(check\.checkedAt\)\)\}/);
+  assert.match(js, /checked \$\{localStamp\(check\.checkedAt\)\}/);
 });
 
 test("the build form suggests a free template ID and keeps support ISOs out of the installer list", () => {
