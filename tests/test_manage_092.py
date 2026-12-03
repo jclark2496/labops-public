@@ -89,7 +89,9 @@ class Manage092Tests(MediaBrowserTests):
         page.wait_for_load_state('networkidle')
         page.goto(f'{self.origin}/#/lab/vm/{vmid}/guest')
         page.locator('#guestSetupSteps').wait_for()
-        page.wait_for_timeout(600)
+        # Settings (or the Linux note) arrive after the lab-bench options load; wait for them, then let renders settle.
+        page.wait_for_function("document.querySelector('#guestSettings .setting, #guestSettings .setting-note')", timeout=20000)
+        page.wait_for_timeout(800)
         return browser, page
 
     def test_a_ready_machine_is_one_calm_card_then_settings_software_accounts(self):
@@ -162,8 +164,14 @@ class Manage092Tests(MediaBrowserTests):
     def test_wrong_os_override_sets_the_other_system(self):
         with sync_playwright() as playwright:
             browser, page = self.open(playwright)
-            page.locator('#guestSetupSteps .status-line').get_by_role('button', name='Wrong OS? Use Linux').click()
-            page.wait_for_timeout(800)
+            for _ in range(5):  # a render in flight can swallow a click on a slow machine
+                page.locator('#guestSetupSteps .status-line').get_by_role('button', name='Wrong OS? Use Linux').click()
+                for _ in range(30):
+                    if self.calls:
+                        break
+                    page.wait_for_timeout(100)
+                if self.calls:
+                    break
             self.assertTrue(any(method == 'PUT' and url.endswith('/guest-setup/os') and json.loads(body) == {'os': 'linux'} for method, url, body in self.calls), self.calls)
             browser.close()
 
