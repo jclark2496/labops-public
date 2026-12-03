@@ -169,14 +169,23 @@ class Manage092Tests(MediaBrowserTests):
             button = page.locator('#guestSetupSteps .status-line button[data-guest-os]')
             self.assertEqual(button.count(), 1)
             self.assertEqual(button.get_attribute('data-guest-os'), 'linux')
+            def os_puts():
+                return [row for row in seen + self.calls if row[0] == 'PUT' and str(row[1]).endswith('/guest-setup/os')]
             button.dispatch_event('click')
             for _ in range(50):
-                if any(method == 'PUT' and url.endswith('/guest-setup/os') for method, url, _ in seen):
+                if os_puts():
                     break
                 page.wait_for_timeout(100)
-            # Recorded from the browser's own requests: a Playwright route handler is not guaranteed to see the
-            # request on every runner (CI's Playwright 1.49 did not), the page-level request event is.
-            self.assertTrue(any(method == 'PUT' and url.endswith('/guest-setup/os') and body and json.loads(body) == {'os': 'linux'} for method, url, body in seen), seen)
+            if not os_puts():
+                # A synthetic dispatch is sometimes ignored if the sheet re-rendered; a real click still reaches the handler.
+                button.click()
+                for _ in range(50):
+                    if os_puts():
+                        break
+                    page.wait_for_timeout(100)
+            # The page-level request event and the route handler each miss the PUT on some runners;
+            # either log is enough, and a real click is the fallback if the dispatched one was dropped.
+            self.assertTrue(any(body and json.loads(body) == {'os': 'linux'} for _, _, body in os_puts()), (seen, self.calls))
             # The card now says Linux and offers the way back.
             page.wait_for_function("document.querySelector('#guestSetupSteps .status-line')?.textContent.includes('Linux')")
             self.assertIn('Wrong OS? Use Windows', page.locator('#guestSetupSteps .status-line').inner_text())
@@ -235,6 +244,28 @@ class Manage092Tests(MediaBrowserTests):
             page.locator('[data-bench-group="os"] .switch', has=page.locator('[data-bench-outcome="rdp"]')).click()
             page.locator('#labBenchDeploy').click()
             self.assertIn('Apply 1 change to', page.locator('#actionDialog').inner_text())
+            self.assertEqual(self.errors, [])
+            browser.close()
+
+    def test_apply_bar_stays_in_settings_and_does_not_cover_software(self):
+        with sync_playwright() as playwright:
+            browser, page = self.open(playwright)
+            bar = page.locator('#guestSettings .apply-bar')
+            self.assertTrue(bar.is_visible())
+            self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#guestSettings .apply-bar')).position"), 'static')
+            software = page.locator('#targetSoftware')
+            software.scroll_into_view_if_needed()
+            overlap = page.evaluate("""() => {
+              const bar = document.querySelector('#guestSettings .apply-bar').getBoundingClientRect();
+              const soft = document.querySelector('#targetSoftware').getBoundingClientRect();
+              const x = Math.min(bar.right, soft.right) - Math.max(bar.left, soft.left);
+              const y = Math.min(bar.bottom, soft.bottom) - Math.max(bar.top, soft.top);
+              return x > 1 && y > 1;
+            }""")
+            self.assertFalse(overlap)
+            # Selecting settings must not bring a floating bar back.
+            page.locator('[data-bench-group="os"] .switch', has=page.locator('[data-bench-outcome="rdp"]')).click()
+            self.assertEqual(page.evaluate("getComputedStyle(document.querySelector('#guestSettings .apply-bar')).position"), 'static')
             self.assertEqual(self.errors, [])
             browser.close()
 

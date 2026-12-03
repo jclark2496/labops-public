@@ -9,6 +9,7 @@ const ROOT = path.resolve(__dirname, "..");
 // container image (/scripts/detect-pack-catalog.js), so try the local copy first and fall back to the repo path.
 let detectShared; try { detectShared = require("./detect-pack-catalog.js"); } catch (e) { detectShared = require("../api/detect-pack-catalog.js"); }
 const { validateDetectRun, loadManifest, chainIds } = detectShared;
+const { normalizeAccountEvidence, diagnosticExit } = require("./guest-diagnostics.js");
 const DETECT_JOBS = new Set(["run-detections", "software-labops-detect"]);
 function detectScenarioIds() { try { return loadManifest().scenarios.map(s => s.id); } catch { return []; } }
 function detectChainIds() { try { return chainIds ? chainIds() : []; } catch { return []; } }
@@ -22,9 +23,9 @@ function readInput() {
   // Reading a Linux guest's SSH host key needs no sign-in and sends none.
   if (value.jobType === "ssh-host-key") return { jobType: "ssh-host-key", vmid: value.vmid, address: value.address, port: value.port, fixtureUrl: value.fixtureUrl };
   if (![undefined, "windows", "linux"].includes(value.os)) throw new Error("invalid bounded guest job");
-  if (value.os === "linux" && !["sign-in-check", "sophos-install", "software-install"].includes(value.jobType)) throw new Error("this job is not available for Linux guests");
+  if (value.os === "linux" && !["sign-in-check", "sophos-install", "software-install", "vm-accounts"].includes(value.jobType)) throw new Error("this job is not available for Linux guests");
   if (!Array.isArray(value.options) || value.options.length > OPTIONS.size || new Set(value.options).size !== value.options.length || value.options.some(item => !OPTIONS.has(item))) throw new Error("invalid Lab Bench option set");
-  if (!["lab-bench-configure", "template-preparation", "sign-in-check", "sophos-install", "software-install", "run-detections", "software-labops-detect"].includes(value.jobType || "lab-bench-configure")) throw new Error("invalid bounded guest job type");
+  if (!["lab-bench-configure", "template-preparation", "sign-in-check", "sophos-install", "software-install", "run-detections", "software-labops-detect", "vm-accounts"].includes(value.jobType || "lab-bench-configure")) throw new Error("invalid bounded guest job type");
   if (value.jobType === "sophos-install") {
     // The installer links carry a registration token. They go to the guest and nowhere else.
     const link = (text) => text === "" || (typeof text === "string" && text.length <= 2048 && /^https:\/\/[^\s'"`$]+$/.test(text)) || (process.env.NODE_ENV === "test" && /^http:\/\/127\.0\.0\.1:\d+\/[^\s'"`$]*$/.test(text));
@@ -49,6 +50,11 @@ function readInput() {
     if (value.jobType === "run-detections") value.detect = validateDetectRun(value.detect, detectScenarioIds(), detectChainIds());
   }
   if (value.jobType === "sign-in-check" && value.options.length) throw new Error("a sign-in check makes no changes");
+  if (value.jobType === "vm-accounts") {
+    const a = value.account;
+    if (value.options.length) throw new Error("an account job takes no Lab Bench options");
+    if (!a || typeof a !== "object" || !["list", "create", "disable", "reset"].includes(a.action)) throw new Error("invalid account job");
+  }
   const trust = value.trust;
   if (!trust || !(trust.mode === "ca" && typeof trust.ca === "string" && trust.ca.includes("BEGIN CERTIFICATE") && typeof trust.caFile === "string" && trust.caFile) &&
       !(trust.mode === "pin" && /^[0-9a-f]{64}$/.test(trust.sha256 || "")) &&
@@ -137,6 +143,7 @@ function linuxInventory(input, hosts) {
     ansible_ssh_common_args: `-o UserKnownHostsFile=${hosts.file} -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=${input.trust.hostKey.split(" ")[0]} -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o ConnectTimeout=15`,
     sophos_server_url: input.sophos?.serverUrl || "", sophos_group: input.sophos?.group || "", sophos_gold_image: input.sophos?.goldImage === true,
     install_url: input.install?.url || "", install_sha256: input.install?.sha256 || "", install_kind: input.install?.kind || "", install_args: input.install?.args || "",
+    vm_account_data: input.accountData || "",
   } } } });
 }
 function fixture(input, tunnel) {
@@ -145,7 +152,8 @@ function fixture(input, tunnel) {
     if (process.env.NODE_ENV !== "test" || target.protocol !== "https:" || !["127.0.0.1", "::1", "localhost"].includes(target.hostname)) throw new Error("the HTTPS fixture is restricted to loopback test mode");
     const body = JSON.stringify({ outcome: input.jobType || "lab-bench-configure", options: input.options, profile: input.profile, vmid: input.vmid, ...(input.os === "linux" ? { os: "linux" } : {}),
       ...(input.jobType === "software-install" ? { install: { kind: input.install.kind, url: input.install.url, sha256: input.install.sha256, args: input.install.args } } : {}),
-      ...(input.jobType === "sophos-install" ? { group: input.sophos.group, goldImage: input.sophos.goldImage, installers: [input.sophos.computerUrl, input.sophos.serverUrl].filter(Boolean).length } : {}) });
+      ...(input.jobType === "sophos-install" ? { group: input.sophos.group, goldImage: input.sophos.goldImage, installers: [input.sophos.computerUrl, input.sophos.serverUrl].filter(Boolean).length } : {}),
+      ...(input.jobType === "vm-accounts" ? { account: { action: input.account.action } } : {}) });
     const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: `Basic ${Buffer.from(`${input.credential.username}:${input.credential.password}`).toString("base64")}` };
     const done = (res) => { let raw = ""; res.on("data", c => { if (raw.length < 65536) raw += c; }); res.on("end", () => res.statusCode === 200 ? resolve(raw) : reject(Object.assign(new Error(`fixture returned ${res.statusCode}`), { rejected: res.statusCode === 401 }))); };
     const req = tunnel
@@ -171,6 +179,7 @@ function inventoryFor(input, tunnel) {
     run_verb: input.detect?.verb || "list", run_scenario: input.detect?.scenarioId || "all", run_id: input.detect?.runId || "", run_chain: input.detect?.chainId || "", run_step: input.detect?.step || 0, run_from_step: input.detect?.fromStep || 0,
     run_test_lab_ack: input.detect?.testLabAck === true, run_cleanup_all: input.detect?.all === true,
     install_url: input.install?.url || "", install_sha256: input.install?.sha256 || "", install_kind: input.install?.kind || "", install_args: input.install?.args || "",
+    vm_account_data: input.accountData || "",
   } } } });
 }
 function ansibleWorkdir() {
@@ -203,6 +212,41 @@ function playbook(input, tunnel, filename, acknowledgement, capture) {
     child.once("error", error => { dropInventory(); reject(error); });
     child.once("close", code => { dropInventory(); code === 0 ? resolve(output) : reject(Object.assign(new Error("allowlisted WinRM workflow failed"), { output })); });
   });
+}
+
+function accountPayload(account) {
+  if (account.action === "list") return { action: "list" };
+  const out = { action: account.action, username: account.username };
+  if (account.action !== "create") out.identity = account.identity;
+  if (account.action === "create" || account.action === "reset") out.password = account.password;
+  return out;
+}
+const ACCOUNT_CONNECTION = { "login-rejected": "guest-auth", "trust-failed": "guest-trust", "transport-failed": "guest-transport", "connection-unconfirmed": "guest-preflight" };
+function parseAccountReport(raw) {
+  const text = String(raw || "");
+  const marker = /LABOPS_VM_ACCOUNTS_([A-Za-z0-9+/=]{8,8000})/.exec(text);
+  if (marker) return JSON.parse(Buffer.from(marker[1], "base64").toString("utf8"));
+  const trimmed = text.trim();
+  if (trimmed.startsWith("{")) return JSON.parse(trimmed);
+  throw Object.assign(new Error("no account report"), { output: "FAILED! no account report" });
+}
+async function vmAccounts(input, tunnel) {
+  input.accountData = Buffer.from(JSON.stringify(accountPayload(input.account))).toString("base64");
+  const raw = input.fixtureUrl
+    ? await fixture(input, tunnel)
+    : await playbook(input, tunnel, input.os === "linux" ? "vm-accounts-linux.yml" : "vm-accounts-windows.yml", undefined, true);
+  const report = parseAccountReport(raw);
+  const connection = ACCOUNT_CONNECTION[report.status];
+  if (connection) throw Object.assign(new Error(report.status), { diagnostic: connection, output: report.status });
+  if (report.status === "privilege-denied") throw Object.assign(new Error("privilege-denied"), { diagnostic: "account-read-denied" });
+  const evidence = normalizeAccountEvidence(input.os || "windows", input.account.action, report);
+  if (!evidence) throw Object.assign(new Error("invalid account report"), { diagnostic: "account-helper", output: "FAILED! invalid account report" });
+  // A list that could not be verified is a failed read, not an empty success; the API maps a bare
+  // unverified receipt with no diagnostic to result-invalid.
+  if (input.account.action === "list" && evidence.status !== "listed") {
+    throw Object.assign(new Error("unverified account list"), { diagnostic: "account-helper" });
+  }
+  return evidence;
 }
 /* The playbook prints one marker line holding the installer's result. Read only that, and only its three fields. */
 const INSTALL_REASONS = ["download", "checksum", "start", "tool", "unsupported", "exit-code"];
@@ -249,6 +293,7 @@ async function signInCheck(input, tunnel) {
   try {
     const input = readInput();
     if (input.jobType === "software-install") failedPhase = "software-install";
+    if (input.jobType === "vm-accounts") failedPhase = "vm-accounts";
     if (input.jobType === "ssh-host-key") { process.stdout.write(`${JSON.stringify({ phase: "host-key", ...(await hostKey(input)) })}\n`); return; }
     emit("preflight", "started");
     const target = input.fixtureUrl ? new URL(input.fixtureUrl) : null;
@@ -266,6 +311,12 @@ async function signInCheck(input, tunnel) {
       process.stdout.write(`${JSON.stringify({ phase: "software-install", ...report })}\n`);
       return;
     }
+    if (input.jobType === "vm-accounts") {
+      const report = await vmAccounts(input, tunnel);
+      emit("preparing", "complete");
+      process.stdout.write(`${JSON.stringify({ phase: "vm-accounts", ...report })}\n`);
+      return;
+    }
     if (input.fixtureUrl) await fixture(input, tunnel); else await ansible(input, tunnel);
     emit("preparing", "complete");
     if (input.jobType === "template-preparation") emit("verifying", input.fixtureUrl ? "fixture-accepted" : "ansible-exit-zero-guest-shutdown-unverified");
@@ -274,13 +325,13 @@ async function signInCheck(input, tunnel) {
     // A fixed, secret-free reason the API already knows how to report (exit code must match its table).
     const out = String((error && error.output) || "");
     const pack = /Detection Pack status=([a-z-]+)/i.exec(out);
-    const diagnostic = error && error.diagnostic === "controller-init" ? "controller-init"
+    const diagnostic = error && error.diagnostic && diagnosticExit(error.diagnostic) ? error.diagnostic
       : pack ? "guest-script"
       : /credentials were rejected|401|Unauthorized|Invalid\/incorrect password|Incorrect password/i.test(out) ? "guest-auth"
       : /UNREACHABLE|timed out|Connection refused|ConnectTimeout|Max retries|Connection reset/i.test(out) ? "guest-transport"
       : /FAILED!|fatal:/i.test(out) ? "guest-script" : null;
     const codes = { "controller-init": 10, "guest-auth": 13, "guest-transport": 12, "guest-script": 27 };
-    if (diagnostic) { process.stdout.write(`${JSON.stringify({ phase: failedPhase, status: "unverified", diagnostic })}\n`); process.exitCode = codes[diagnostic]; }
+    if (diagnostic) { process.stdout.write(`${JSON.stringify({ phase: failedPhase, status: "unverified", diagnostic })}\n`); process.exitCode = diagnosticExit(diagnostic) || codes[diagnostic]; }
     else { emit(failedPhase, "failed"); process.exitCode = 1; }
   }
   // Connections kept alive through the tunnel would hold the process open after the work is done.

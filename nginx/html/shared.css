@@ -2223,7 +2223,7 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .locked-settings { opacity:.6; }
 .locked-settings summary { cursor:default; }
 .setting-note { margin-top:.5rem; font-size:.9rem; }
-.apply-bar { position:sticky; bottom:.75rem; z-index:5; display:flex; align-items:center; flex-wrap:wrap; gap:.5rem .875rem; margin-top:.875rem; padding:.625rem .875rem; border:1px solid var(--line-strong); border-radius:var(--r-m); background:var(--panel); box-shadow:0 .25rem 1rem color-mix(in srgb,var(--text) 14%,transparent); }
+.apply-bar { position:static; display:flex; align-items:center; flex-wrap:wrap; gap:.5rem .875rem; margin-top:.875rem; padding:.625rem .875rem; border:1px solid var(--line-strong); border-radius:var(--r-m); background:var(--s2); box-shadow:none; }
 .apply-bar .grow { flex:1 1 10rem; min-width:0; color:var(--dim); font-size:.9rem; }
 .apply-bar .seg { align-items:center; }
 .apply-bar .seg-label { padding:0 .625rem; color:var(--faint); font-size:.8125rem; }

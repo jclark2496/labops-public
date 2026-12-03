@@ -3,6 +3,12 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 0.9.3
+
+### Manage tab fixes
+- **Read accounts works again.** Refreshing accounts on a machine was reporting an incomplete or invalid result because the guest runner rejected the account job as an unknown type. The runner now runs the Windows and Linux account playbooks and returns the list the API already knew how to read.
+- **The apply bar stays in Settings.** The Apply selected bar sits at the bottom of the Settings section. It no longer floats over Software as you scroll.
+
 ## 0.9.2
 
 ### A calmer Manage tab
