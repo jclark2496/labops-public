@@ -1,0 +1,22 @@
+---
+- name: Prepare a standard local account on the selected Linux image
+  hosts: labops-target
+  gather_facts: false
+  become: true
+  tasks:
+    - name: Create only a new local user and read back its status
+      no_log: true
+      ansible.builtin.command:
+        expand_argument_vars: false
+        argv:
+          - python3
+          - -c
+          - "{{ lookup('ansible.builtin.file', playbook_dir + '/files/image_local_user.py') }}"
+        stdin: "{{ image_account_data }}"
+        stdin_add_newline: false
+      register: local_user
+      changed_when: local_user.stdout == 'created'
+
+    - name: Report the guest result
+      ansible.builtin.debug:
+        msg: "LABOPS_IMAGE_USER_{{ local_user.stdout }}"

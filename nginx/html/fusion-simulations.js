@@ -1,0 +1,850 @@
+"use strict";
+
+function createFusionSimulationsUI(api, esc, username) {
+  const el = (id) => document.getElementById("sim" + id);
+  const path = "/sophos/simulations";
+  function message(text) { const m = el("Message"); if (m) m.textContent = text || ""; }
+  let data = null, viewOpen = false, epoch = 0;
+  async function open() {
+    leave();
+    viewOpen = true;
+    const run = epoch;
+    message("Loading the connected Fusion tenant…");
+    try {
+      const result = await api(path);
+      if (epoch !== run) return;
+      data = result;
+      if (!data.tenant) {
+        // The catalog is always browsable; only sending needs a connection.
+        message("You can browse everything here. To send detections or logs, connect Sophos Fusion in System → Sophos Fusion.");
+        el("ConnectionTitle").textContent = "Sophos Fusion";
+        el("Connection").textContent = "Not connected.";
+        pilotMount();
+        return;
+      }
+      el("ConnectionTitle").textContent = "Sophos Fusion connected";
+      el("Connection").textContent = (data.tenant.name || data.tenant.id) +
+        (data.integrationId ? " · HTTP Ingest " + data.integrationId : " · HTTP Ingest is not set up.");
+      message("");
+      pilotMount();
+    } catch (e) {
+      if (epoch === run) message(e.message);
+    }
+  }
+  function leave() {
+    viewOpen = false;
+    epoch++;
+    pilotUnmount();
+  }
+
+  // ----- Detect pack (card grid + drawer + floating run bar) -----
+  let pilotNode = null, pilotBusy = false;
+  let dpCat = null, dpTargets = [], dpRuns = [], dpSchedules = [], dpChains = [], dpChainTimer = null;
+  const dpCatSel = new Set(), dpTgtSel = new Set(), dpChainSel = new Set();
+  let dpLastRun = null, dpMenuOpen = false, dpSchedOpen = false;
+  let dpFilter = "all", dpSearch = "", dpDrawer = null; // { kind:"cat"|"chain", id }
+  let dpDrawerQ = "";
+  const dpItemSel = new Set(); // scenario/step ids selected inside the open drawer
+  let dpRunView = null, dpRunTimer = null, dpRunTick = 0, dpRunSkew = 0;
+  const dpRunOpen = new Map();
+  let dpDefault = null, dpPopTimer = null;
+  const connected = () => Boolean(data && data.tenant);
+  const NOT_CONNECTED = "Connect Sophos Fusion first: open System → Sophos Fusion.";
+  // Local, unambiguous time for status lines (no hard-coded zone).
+  function dpWhen(ms) {
+    try { return new Date(ms).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "long" }); }
+    catch { return new Date(ms).toLocaleString(); }
+  }
+  function dpDefaultName() {
+    const d = dpDefault; if (!d) return null;
+    return d.name || d.host || ("VM " + d.vmid);
+  }
+
+  function pilotEl(id) { return pilotNode ? pilotNode.querySelector("#simDp" + id) : null; }
+  const dpGet = (sub) => api(path + "/detect-pack/" + sub);
+  const dpPost = (sub, b) => api(path + "/detect-pack/" + sub, { method: "POST", body: JSON.stringify(b || {}) });
+
+  const PILL = { running: ["busy", "Running"], ran: ["", "Ran"], detected: ["ok", "Detected"],
+    "not-detected": ["attention", "Not detected"], error: ["error", "Error"], blocked: ["error", "Blocked"],
+    prepared: ["", "Prepared"], skipped: ["", "Telemetry"], queued: ["", "Queued"], interrupted: ["attention", "Interrupted"],
+    done: ["ok", "Done"], "done-with-failures": ["attention", "Done · some failed"], failed: ["error", "Failed"] };
+  function dpPill(raw) {
+    const d = PILL[String(raw || "").toLowerCase()] || ["", raw || ""];
+    return '<span class="chip dp-pill' + (d[0] ? " " + d[0] : "") + '">' + esc(d[1]) + '</span>';
+  }
+  function dpRisk(r) { return r ? '<span class="dp-risk dp-risk-' + esc(r) + '">' + esc(r) + '</span>' : ''; }
+
+  // Filter chips mapped from real category ids / lanes.
+  const DP_CHAINS_ID = "attack-chains";
+  const DP_FILTERS = [
+    { id: "all", label: "All", match: () => true },
+    { id: "chains", label: "Chains", match: (c) => c.id === DP_CHAINS_ID },
+    { id: "ai", label: "AI", match: (c) => c.id === "ai-apps" || c.id === "exfiltration" || c.id === "genai-logs" },
+    { id: "endpoint", label: "Endpoint", match: (c) => c.id === DP_CHAINS_ID || (c.lane === "vm" && c.id !== "ai-apps" && c.id !== "exfiltration" && c.id !== "web-url") },
+    { id: "network", label: "Network", match: (c) => c.id === "web-url" },
+    { id: "cloud", label: "Cloud", match: (c) => c.id === "m365-logs" || c.id === "genai-logs" },
+    { id: "logs", label: "Logs", match: (c) => c.lane === "logs" },
+  ];
+  const DP_ICON = {
+    "ai-apps": "spark", exfiltration: "upload", "malware-av": "shield", scripting: "code",
+    "credential-access": "key", "lateral-movement": "nodes", ransomware: "lock", "web-url": "globe",
+    "firewall-logs": "list", "m365-logs": "cloud", "genai-logs": "spark", "attack-chains": "link", chain: "link",
+  };
+  function dpIco(kind) {
+    const paths = {
+      spark: '<path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z"/>',
+      shield: '<path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/>',
+      code: '<path d="M5 7l5 5-5 5M12 18h7"/>',
+      key: '<circle cx="8" cy="15" r="4"/><path d="M11 12l9-9M16 7l3 3"/>',
+      nodes: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="18" cy="18" r="2.5"/><path d="M8.2 10.8l7.6-3.6M8.2 13.2l7.6 3.6"/>',
+      lock: '<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 018 0v3"/>',
+      globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+      list: '<path d="M8 6h12M8 12h12M8 18h12M4 6h.01M4 12h.01M4 18h.01"/>',
+      cloud: '<path d="M7 18a4.5 4.5 0 01-.5-9A6 6 0 0118 10a4 4 0 011 8H7z"/>',
+      upload: '<path d="M12 16V4M7 9l5-5 5 5M5 20h14"/>',
+      link: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
+    };
+    return '<svg class="dp-i" viewBox="0 0 24 24" aria-hidden="true">' + (paths[kind] || paths.shield) + '</svg>';
+  }
+
+  function dpCats() { return (dpCat && dpCat.categories) || []; }
+  function dpCatById(id) { return dpCats().find(c => c.id === id); }
+  function dpChainById(id) { return dpChains.find(c => c.id === id); }
+  function dpStatusDot(kind) {
+    // grey = not run, ok = ran/done, hollow unused here
+    const k = String(kind || "").toLowerCase();
+    if (["ran", "detected", "done", "done-with-failures", "accepted"].includes(k)) return '<span class="dp-dot ok" title="Ran"></span>';
+    if (["running", "queued"].includes(k)) return '<span class="dp-dot busy" title="Running"></span>';
+    if (["error", "failed", "blocked", "interrupted"].includes(k)) return '<span class="dp-dot bad" title="Failed"></span>';
+    return '<span class="dp-dot" title="Not run"></span>';
+  }
+  function dpCatStatus(id) {
+    if (!dpLastRun) return "";
+    const rs = (dpLastRun.results || []).filter(r => r.category === id);
+    if (!rs.length) return "";
+    if (rs.some(r => r.status === "detected")) return "detected";
+    if (rs.some(r => ["ran", "accepted"].includes(r.status))) return "ran";
+    if (rs.every(r => ["error", "blocked"].includes(r.status))) return "error";
+    return rs[0].status || "";
+  }
+  function dpChainStatus(c) {
+    const r = c && c.lastRun;
+    return r ? (r.status || "") : "";
+  }
+
+  function dpChainsAggStatus() {
+    const sts = dpChains.map(dpChainStatus);
+    if (sts.some(st => st === "running" || st === "queued")) return "running";
+    if (sts.some(st => st === "error" || st === "failed" || st === "blocked" || st === "interrupted")) return "failed";
+    if (sts.some(st => st === "ran" || st === "done" || st === "detected")) return "ran";
+    return sts.find(Boolean) || "";
+  }
+  function dpChainCat() {
+    if (!dpChains.length) return null;
+    return { id: DP_CHAINS_ID, label: "Attack chains", lane: "vm", virtual: true, count: dpChains.length, items: dpChains };
+  }
+  function dpGridCats() {
+    const ch = dpChainCat();
+    return (ch ? [ch] : []).concat(dpCats());
+  }
+  function dpAllChainsSelected() {
+    return dpChains.length > 0 && dpChains.every(c => dpChainSel.has(c.id));
+  }
+  function dpToggleAllChains(on) {
+    if (on) dpChains.forEach(c => dpChainSel.add(c.id));
+    else dpChainSel.clear();
+  }
+
+  async function pilotMount() {
+    if (pilotNode || !el("DetectPack")) return;
+    pilotNode = document.createElement("section");
+    pilotNode.className = "card dp-card dp-redesign";
+    pilotNode.id = "simDpCard";
+    pilotNode.innerHTML =
+      '<div class="dp-head"><div class="dp-headline">' +
+        '<h2>Detect pack</h2>' +
+        '<p class="dp-sub">Pick what to run, choose your machines, then run now or on a schedule.</p>' +
+      '</div><div class="dp-head-actions">' +
+        '<span class="chip dp-pack" id="simDpPack">LabOpsDetect</span>' +
+        '<div class="dp-menu-wrap"><button class="btn btn-quiet dp-more" id="simDpMore" type="button" aria-haspopup="true" aria-expanded="false" title="More actions">⋯</button>' +
+          '<div class="dp-menu" id="simDpMenu" hidden>' +
+            '<button type="button" data-act="populate">Populate Fusion (logs)</button>' +
+            '<button type="button" data-act="preview">Preview log scenarios</button>' +
+            '<button type="button" data-act="poll">Check results</button>' +
+            '<button type="button" data-act="cleanup" class="dp-menu-danger" id="simDpCleanup">Clean up default target</button>' +
+          '</div></div>' +
+      '</div></div>' +
+      '<div id="simDpLatest" class="dp-strip" hidden></div>' +
+      '<div id="simDpRunPanel" class="dp-section"></div>' +
+      '<p class="dp-status" id="simDpStatus" role="status"></p>' +
+      '<div id="simDpSchedForm" class="dp-schedform" hidden></div>' +
+      '<div id="simDpChains" class="dp-section"></div>' +
+      '<div id="simDpList" class="dp-section"><p class="muted">Loading detections…</p></div>' +
+      '<div id="simDpSchedules" class="dp-section"></div>' +
+      '<div id="simDpRunBar" class="dp-runbar" hidden></div>' +
+      '<div id="simDpDrawer" class="dp-drawer" hidden></div>' +
+      '<div id="simDpDrawerScrim" class="dp-drawer-scrim" hidden></div>' +
+      '<details class="dp-options" id="simDpOptions"><summary>Options</summary>' +
+        '<label class="dp-day">Default target <select id="simDpDefault"><option value="">None</option></select></label>' +
+        '<p class="muted" id="simDpDefaultHelp">The VM that scheduled pilot runs and Clean up use. Nothing runs on a VM until you pick one.</p>' +
+        '<label class="dp-day">Log record day <input id="simDpDay" type="date"></label>' +
+        '<p class="muted">Used only by Preview / log telemetry. Defaults to today.</p>' +
+      '</details>';
+    el("DetectPack").appendChild(pilotNode);
+    const d = new Date();
+    pilotEl("Day").value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+    pilotEl("More").onclick = (e) => { e.stopPropagation(); dpMenuOpen = !dpMenuOpen; dpSyncMenu(); };
+    pilotEl("Menu").querySelectorAll("button[data-act]").forEach(b => b.onclick = () => dpMenuAction(b.getAttribute("data-act")));
+    document.addEventListener("click", dpCloseMenu);
+    try {
+      const [cat, tgt, sched, chains] = await Promise.all([
+        dpGet("catalog"), dpGet("targets").catch(() => null), dpGet("schedules").catch(() => null), dpGet("chains").catch(() => null),
+      ]);
+      dpChains = (chains && chains.chains) || [];
+      dpCat = cat; dpTargets = (tgt && tgt.targets) || [];
+      dpDefault = (tgt && tgt.defaultTarget) || null;
+      dpRenderDefault();
+      dpSchedules = (sched && sched.schedules) || []; dpRuns = (sched && sched.runs) || [];
+      dpTargets.filter(t => t.isDefault).forEach(t => dpTgtSel.add(t.vmid));
+      if (!dpTgtSel.size && dpTargets[0]) dpTgtSel.add(dpTargets[0].vmid);
+      const pack = (cat && (cat.packVersion || cat.version)) || (cat && cat.manifest && cat.manifest.packVersion);
+      if (pack && pilotEl("Pack")) pilotEl("Pack").textContent = "LabOpsDetect v" + pack;
+      dpRender();
+      dpPollRun();
+      if (connected()) dpGet("populate-fusion").then(j => { if (j && j.status === "running") dpFollowPopulate(); }).catch(() => {});
+    } catch (e) { if (pilotEl("List")) pilotEl("List").innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+  }
+  function dpRenderDefault() {
+    const sel = pilotEl("Default"); if (!sel) return;
+    const opts = ['<option value="">None</option>'].concat(dpTargets.map(t =>
+      '<option value="' + t.vmid + '">' + esc((t.name || ("VM " + t.vmid)) + " (" + t.vmid + ")") + '</option>'));
+    if (dpDefault && !dpTargets.some(t => t.vmid === dpDefault.vmid))
+      opts.push('<option value="' + dpDefault.vmid + '">' + esc(dpDefaultName() + " (" + dpDefault.vmid + ", not running)") + '</option>');
+    sel.innerHTML = opts.join("");
+    sel.value = dpDefault ? String(dpDefault.vmid) : "";
+    sel.onchange = async () => {
+      const v = sel.value ? Number(sel.value) : null;
+      const t = dpTargets.find(x => x.vmid === v);
+      try {
+        const saved = await api(path + "/settings", { method: "POST", body: JSON.stringify({ targetVmid: v,
+          targetHost: v ? (t && /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/.test(t.name || "") ? t.name : (dpDefault && dpDefault.vmid === v ? dpDefault.host : null)) : null }) });
+        dpDefault = saved.targetVmid ? { vmid: saved.targetVmid, host: saved.targetHost, name: t ? t.name : saved.targetHost, running: !!t } : null;
+        dpTargets.forEach(x => x.isDefault = !!dpDefault && x.vmid === dpDefault.vmid);
+        pilotEl("Status").textContent = dpDefault ? "Default target is now " + dpDefaultName() + "." : "No default target. Nothing runs on a VM until you pick one.";
+      } catch (e) { pilotEl("Status").textContent = e.message; sel.value = dpDefault ? String(dpDefault.vmid) : ""; }
+      dpRender();
+    };
+    const c = pilotEl("Cleanup");
+    if (c) { c.disabled = !dpDefault; c.textContent = dpDefault ? "Clean up " + dpDefaultName() : "Clean up default target (none set)"; }
+  }
+  function dpCloseMenu() { if (dpMenuOpen) { dpMenuOpen = false; dpSyncMenu(); } }
+  function dpSyncMenu() { const m = pilotEl("Menu"), b = pilotEl("More"); if (!m) return; m.hidden = !dpMenuOpen; b.setAttribute("aria-expanded", String(dpMenuOpen)); }
+
+  function dpMmss(sec) { sec = Math.max(0, Math.round(sec || 0)); return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); }
+  function dpClock(sec) { return dpMmss(sec); }
+
+  function dpRender() {
+    dpRenderLatest();
+    dpRenderChains();
+    dpRenderCats();
+    dpRenderSchedules();
+    dpRenderRunBar();
+    dpRenderDrawer();
+    dpSyncMenu();
+  }
+
+  function dpRenderLatest() {
+    const host = pilotEl("Latest"); if (!host) return;
+    const chainRun = dpChains.map(c => c.lastRun).filter(Boolean).sort((a, b) => (b.endedAt || b.startedAt || 0) - (a.endedAt || a.startedAt || 0))[0];
+    const catRun = dpLastRun;
+    const newest = (!chainRun && !catRun) ? null
+      : (!chainRun) ? { kind: "cat", at: catRun.at, name: "Category run", status: "ran" }
+      : (!catRun) ? { kind: "chain", at: chainRun.endedAt || chainRun.startedAt, name: chainRun.name || chainRun.chainId, status: chainRun.status }
+      : ((catRun.at || 0) > (chainRun.endedAt || chainRun.startedAt || 0)
+        ? { kind: "cat", at: catRun.at, name: "Category run", status: "ran" }
+        : { kind: "chain", at: chainRun.endedAt || chainRun.startedAt, name: chainRun.name || chainRun.chainId, status: chainRun.status });
+    if (!newest && !(dpRunView && dpRunView.runs && dpRunView.runs.length)) { host.hidden = true; host.innerHTML = ""; return; }
+    host.hidden = false;
+    if (dpRunView && dpRunView.active) {
+      const v = dpRunView.runs[0];
+      host.innerHTML = '<span class="dp-strip-lbl">Live</span><span class="dp-strip-name">' + esc(v.name) + '</span>' +
+        dpPill(v.state) + '<span class="dp-strip-meta">' + dpClock(v.elapsedSec) + ' · step ' + (v.currentStep || "—") + '</span>' +
+        '<span class="dp-strip-sp"></span><button type="button" class="btn small btn-quiet" id="simDpStripExpand">Progress</button>';
+      const btn = host.querySelector("#simDpStripExpand");
+      if (btn) btn.onclick = () => { const p = pilotEl("RunPanel"); if (p) p.scrollIntoView({ behavior: "smooth", block: "nearest" }); };
+      return;
+    }
+    const n = newest || { name: "Latest run", status: "", at: Date.now() };
+    host.innerHTML = '<span class="dp-strip-lbl">Latest run</span><span class="dp-strip-name">' + esc(n.name) + '</span>' +
+      (n.status ? dpStatusDot(n.status) + '<span class="dp-strip-st">' + esc(PILL[n.status] ? PILL[n.status][1] : n.status) + '</span>' : '') +
+      '<span class="dp-strip-meta">' + dpAgo(n.at) + '</span>' +
+      '<span class="dp-strip-sp"></span><button type="button" class="dp-strip-link" id="simDpActivity">View in Activity</button>';
+    const ab = host.querySelector("#simDpActivity"); if (ab) ab.onclick = () => { try { location.hash = "#/activity"; } catch {} };
+  }
+
+  function dpRenderChains() {
+    const host = pilotEl("Chains");
+    if (host) host.innerHTML = "";
+  }
+
+  function dpFilteredCats() {
+    const q = dpSearch.trim().toLowerCase();
+    const filt = DP_FILTERS.find(f => f.id === dpFilter) || DP_FILTERS[0];
+    return dpGridCats().filter(c => {
+      if (!filt.match(c)) return false;
+      if (!q) return true;
+      if ((c.label || c.id).toLowerCase().includes(q) || c.id.includes(q)) return true;
+      if (c.id === DP_CHAINS_ID) return dpChains.some(ch => (ch.name || ch.id).toLowerCase().includes(q));
+      return false;
+    });
+  }
+
+  function dpRenderCats() {
+    const host = pilotEl("List"); if (!host) return;
+    const cats = dpFilteredCats();
+    const total = dpGridCats().length;
+    host.innerHTML =
+      '<div class="dp-sh"><span class="dp-lbl">Detections</span><span class="dp-sc">' + total + ' categor' + (total === 1 ? "y" : "ies") + '</span></div>' +
+      '<div class="dp-bar">' +
+        '<label class="dp-search"><span class="dp-search-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.6 10.6 3.4 3.4"/></svg></span>' +
+          '<input id="simDpSearch" type="search" placeholder="Search categories" value="' + esc(dpSearch) + '"></label>' +
+        '<div class="dp-chips" id="simDpFilters">' + DP_FILTERS.map(f =>
+          '<button type="button" class="dp-chip' + (dpFilter === f.id ? " on" : "") + '" data-filter="' + f.id + '">' + esc(f.label) + '</button>').join("") +
+        '</div></div>' +
+      (cats.length
+        ? '<div class="dp-grid">' + cats.map(c => {
+            const isChains = c.id === DP_CHAINS_ID;
+            const on = isChains ? dpAllChainsSelected() : dpCatSel.has(c.id);
+            const any = isChains ? dpChainSel.size > 0 : on;
+            const st = isChains ? dpChainsAggStatus() : dpCatStatus(c.id);
+            const n = c.count || (c.items && c.items.length) || 0;
+            const unit = isChains ? ("chain" + (n === 1 ? "" : "s")) : (c.lane === "logs" ? ("log source" + (n === 1 ? "" : "s")) : ("detection" + (n === 1 ? "" : "s")));
+            return '<div class="dp-cd' + (any ? " sel" : "") + '" data-cat="' + esc(c.id) + '">' +
+              '<div class="dp-cd-r1"><div class="dp-ico">' + dpIco(DP_ICON[c.id] || "shield") + '</div>' +
+                '<label class="dp-check' + (on ? " on" : "") + '"><input type="checkbox" ' + (on ? "checked " : "") + 'aria-label="Select ' + esc(c.label || c.id) + '"></label></div>' +
+              '<div class="dp-cd-n">' + esc(c.label || c.id) + '</div>' +
+              '<div class="dp-cd-r3"><span class="dp-cnt">' + n + ' ' + unit + '</span>' + dpStatusDot(st) + '</div>' +
+            '</div>';
+          }).join("") + '</div>'
+        : '<p class="muted">No categories match.</p>');
+    const search = host.querySelector("#simDpSearch");
+    if (search) {
+      search.oninput = () => { dpSearch = search.value; dpRenderCats(); dpRenderRunBar(); };
+    }
+    host.querySelectorAll("[data-filter]").forEach(btn => {
+      btn.onclick = () => { dpFilter = btn.getAttribute("data-filter"); dpRender(); };
+    });
+    host.querySelectorAll("[data-cat]").forEach(card => {
+      const id = card.getAttribute("data-cat");
+      card.querySelector("input").onchange = (e) => {
+        e.stopPropagation();
+        if (id === DP_CHAINS_ID) dpToggleAllChains(e.target.checked);
+        else if (e.target.checked) dpCatSel.add(id); else dpCatSel.delete(id);
+        dpRender();
+      };
+      card.onclick = (e) => {
+        if (e.target.closest("label,input")) return;
+        dpOpenDrawer(id === DP_CHAINS_ID ? "chains" : "cat", id);
+      };
+    });
+  }
+
+  function dpOpenDrawer(kind, id) {
+    dpDrawer = { kind, id, open: new Set() };
+    dpDrawerQ = "";
+    dpItemSel.clear();
+    if (kind === "cat") {
+      const c = dpCatById(id);
+      (c && c.items || []).forEach(it => dpItemSel.add(it.id || it.scenario || it));
+    } else if (kind === "chains") {
+      dpChains.forEach(c => { if (dpChainSel.has(c.id)) dpItemSel.add(c.id); });
+    } else {
+      const c = dpChainById(id);
+      (c && c.steps || []).forEach(st => dpItemSel.add(st.id));
+    }
+    dpRenderDrawer();
+  }
+  function dpCloseDrawer() { dpDrawer = null; dpItemSel.clear(); dpRenderDrawer(); }
+  // Escape closes the open drawer (but leaves an open dialog to handle its own Escape).
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || !dpDrawer || document.querySelector("dialog[open]")) return;
+    event.preventDefault();
+    dpCloseDrawer();
+  });
+
+  function dpRenderDrawer() {
+    const host = pilotEl("Drawer"), scrim = pilotEl("DrawerScrim");
+    if (!host || !scrim) return;
+    if (!dpDrawer) { host.hidden = true; scrim.hidden = true; host.innerHTML = ""; return; }
+    host.hidden = false; scrim.hidden = false;
+    scrim.onclick = () => dpCloseDrawer();
+    if (dpDrawer.kind === "cat") {
+      const c = dpCatById(dpDrawer.id); if (!c) { dpCloseDrawer(); return; }
+      const items = (c.items || []).filter(it => {
+        const name = (it.title || it.name || it.label || it.id || "").toLowerCase();
+        return !dpDrawerQ || name.includes(dpDrawerQ.toLowerCase());
+      });
+      const allIds = (c.items || []).map(it => it.id || it.scenario || it);
+      const selectedN = allIds.filter(id => dpItemSel.has(id)).length;
+      host.innerHTML =
+        '<div class="dp-dh"><div class="dp-ico">' + dpIco(DP_ICON[c.id] || "shield") + '</div>' +
+          '<div class="dp-dt"><div class="dp-dt-t">' + esc(c.label || c.id) + '</div>' +
+            '<div class="dp-dt-m">' + (c.count || allIds.length) + (c.lane === "logs" ? " log sources" : " detections") + '</div></div>' +
+          '<button type="button" class="dp-x" id="simDpDrawerClose" aria-label="Close">✕</button></div>' +
+        '<div class="dp-dsearch"><label class="dp-search"><span class="dp-search-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.6 10.6 3.4 3.4"/></svg></span>' +
+          '<input id="simDpDrawerSearch" type="search" placeholder="Search detections" value="' + esc(dpDrawerQ) + '"></label></div>' +
+        '<div class="dp-dtools"><button type="button" class="btn small btn-quiet" id="simDpDrawerAll">' +
+          (selectedN === allIds.length && allIds.length ? "Clear all" : "Select all") + '</button>' +
+          '<span class="dp-sc">' + selectedN + ' selected</span></div>' +
+        '<div class="dp-dlist">' + items.map(it => {
+          const id = it.id || it.scenario || it;
+          const title = it.title || it.name || it.label || id;
+          const on = dpItemSel.has(id);
+          return '<label class="dp-dr"><span class="dp-check' + (on ? " on" : "") + '"><input type="checkbox" data-item="' + esc(id) + '" ' + (on ? "checked " : "") + '></span>' +
+            '<span class="dp-drn">' + esc(title) + '</span>' + dpStatusDot(dpCatStatus(c.id)) + '</label>';
+        }).join("") + (items.length ? "" : '<p class="muted">No matches.</p>') + '</div>' +
+        '<div class="dp-dfoot">' +
+          '<div class="dp-ft"><span class="dp-lbl">Run on</span>' + dpTargetChipsHtml() + '</div>' +
+          '<div class="dp-fb">' +
+            '<button type="button" class="btn" id="simDpDrawerSched">Schedule</button>' +
+            '<button type="button" class="btn btn-primary" id="simDpDrawerRun"' + (selectedN && (c.lane === "logs" || dpTgtSel.size) ? "" : " disabled") + '>' + (c.lane === "logs" ? "Populate Fusion" : ("Run " + selectedN + " detection" + (selectedN === 1 ? "" : "s"))) + '</button>' +
+          '</div></div>';
+      host.querySelector("#simDpDrawerClose").onclick = () => dpCloseDrawer();
+      const ds = host.querySelector("#simDpDrawerSearch");
+      if (ds) ds.oninput = () => { dpDrawerQ = ds.value; dpRenderDrawer(); };
+      host.querySelector("#simDpDrawerAll").onclick = () => {
+        if (selectedN === allIds.length) { allIds.forEach(id => dpItemSel.delete(id)); dpCatSel.delete(c.id); }
+        else { allIds.forEach(id => dpItemSel.add(id)); dpCatSel.add(c.id); }
+        dpRender();
+      };
+      host.querySelectorAll("[data-item]").forEach(inp => {
+        inp.onchange = () => {
+          const id = inp.getAttribute("data-item");
+          if (inp.checked) dpItemSel.add(id); else dpItemSel.delete(id);
+          if (allIds.some(x => dpItemSel.has(x))) dpCatSel.add(c.id); else dpCatSel.delete(c.id);
+          dpRender();
+        };
+      });
+      host.querySelector("#simDpDrawerSched").onclick = () => { if (!dpCatSel.has(c.id)) { dpCatSel.add(c.id); allIds.forEach(id => dpItemSel.add(id)); } dpToggleSchedForm(true); };
+      host.querySelector("#simDpDrawerRun").onclick = () => { dpCatSel.add(c.id); dpRun(); };
+      dpBindTargetChips(host);
+    } else if (dpDrawer.kind === "chains") {
+      dpRenderChainsDrawer(host);
+    } else {
+      const c = dpChainById(dpDrawer.id); if (!c) { dpCloseDrawer(); return; }
+      const steps = c.steps || [];
+      const on = dpChainSel.has(c.id);
+      host.innerHTML =
+        '<div class="dp-dh"><div class="dp-ico">' + dpIco("link") + '</div>' +
+          '<div class="dp-dt"><div class="dp-dt-t">' + esc(c.name) + '</div>' +
+            '<div class="dp-dt-m">' + c.stepCount + ' steps · ~' + Math.max(1, Math.round((c.totalDelaySec || 0) / 60)) + ' min</div></div>' +
+          '<button type="button" class="dp-x" id="simDpDrawerClose" aria-label="Close">✕</button></div>' +
+        (c.story ? '<p class="dp-dstory">' + esc(c.story) + '</p>' : '') +
+        '<div class="dp-dlist">' + steps.map(st => {
+          const lr = c.lastRun || {};
+          const hit = (st.lane === "container" ? (lr.logSteps || []) : (lr.steps || [])).find(x => x.stepId === st.id);
+          return '<div class="dp-dr dp-dr-static"><span class="dp-dr-n">' + st.n + '</span>' +
+            '<span class="dp-drn">' + esc(st.title || st.id) + (st.lane === "container" ? ' <span class="chip dp-method">log</span>' : '') + '</span>' +
+            dpStatusDot(hit && hit.status) + '</div>';
+        }).join("") + '</div>' +
+        '<div class="dp-dfoot">' +
+          '<div class="dp-ft"><span class="dp-lbl">Run on</span>' + dpTargetChipsHtml() + '</div>' +
+          '<div class="dp-fb">' +
+            '<button type="button" class="btn" id="simDpDrawerSched">Schedule</button>' +
+            '<button type="button" class="btn btn-primary" id="simDpDrawerRun"' + (dpTgtSel.size ? "" : " disabled") + '>' + (on ? "Run chain" : "Select & run") + '</button>' +
+          '</div></div>';
+      host.querySelector("#simDpDrawerClose").onclick = () => dpCloseDrawer();
+      host.querySelector("#simDpDrawerSched").onclick = () => { dpChainSel.add(c.id); dpToggleSchedForm(true); };
+      host.querySelector("#simDpDrawerRun").onclick = () => { dpChainSel.add(c.id); dpRun(); };
+      dpBindTargetChips(host);
+    }
+  }
+
+
+  function dpRenderChainsDrawer(host) {
+    const openSet = (dpDrawer && dpDrawer.open) || new Set();
+    const q = dpDrawerQ.trim().toLowerCase();
+    const list = dpChains.filter(c => !q || (c.name || c.id).toLowerCase().includes(q) || (c.story || "").toLowerCase().includes(q));
+    const selectedN = dpChains.filter(c => dpChainSel.has(c.id)).length;
+    host.innerHTML =
+      '<div class="dp-dh"><div class="dp-ico">' + dpIco("link") + '</div>' +
+        '<div class="dp-dt"><div class="dp-dt-t">Attack chains</div>' +
+          '<div class="dp-dt-m">' + dpChains.length + ' chain' + (dpChains.length === 1 ? "" : "s") + '</div></div>' +
+        '<button type="button" class="dp-x" id="simDpDrawerClose" aria-label="Close">✕</button></div>' +
+      '<div class="dp-dsearch"><label class="dp-search"><span class="dp-search-ico" aria-hidden="true"><svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><circle cx="7" cy="7" r="4.75"/><path d="m10.6 10.6 3.4 3.4"/></svg></span>' +
+        '<input id="simDpDrawerSearch" type="search" placeholder="Search chains" value="' + esc(dpDrawerQ) + '"></label></div>' +
+      '<div class="dp-dtools"><button type="button" class="btn small btn-quiet" id="simDpDrawerAll">' +
+        (selectedN === dpChains.length && dpChains.length ? "Clear all" : "Select all") + '</button>' +
+        '<span class="dp-sc">' + selectedN + ' selected</span></div>' +
+      '<div class="dp-dlist">' + list.map(c => {
+        const on = dpChainSel.has(c.id);
+        const st = dpChainStatus(c);
+        const mins = Math.max(1, Math.round((c.totalDelaySec || 0) / 60));
+        const opened = openSet.has(c.id);
+        const steps = c.steps || [];
+        return '<details class="dp-dx" data-chain="' + esc(c.id) + '"' + (opened ? " open" : "") + '>' +
+          '<summary class="dp-dx-sum">' +
+            '<span class="dp-check' + (on ? " on" : "") + '" data-chain-check="' + esc(c.id) + '"><input type="checkbox" ' + (on ? "checked " : "") + 'aria-label="Select ' + esc(c.name) + '"></span>' +
+            '<span class="dp-dx-main"><span class="dp-drn">' + esc(c.name) + '</span>' +
+              '<span class="dp-sc">' + c.stepCount + ' steps · ~' + mins + ' min' +
+                (c.lastRun ? ' · ' + (st ? esc(PILL[st] ? PILL[st][1] : st) : "Ran") + ' ' + dpAgo(c.lastRun.endedAt || c.lastRun.startedAt) : '') +
+              '</span></span>' +
+            dpStatusDot(st) +
+          '</summary>' +
+          (c.story ? '<p class="dp-dstory">' + esc(c.story) + '</p>' : '') +
+          '<div class="dp-dx-steps">' + steps.map(st => {
+            const lr = c.lastRun || {};
+            const hit = (st.lane === "container" ? (lr.logSteps || []) : (lr.steps || [])).find(x => x.stepId === st.id);
+            return '<div class="dp-dr dp-dr-static"><span class="dp-dr-n">' + st.n + '</span>' +
+              '<span class="dp-drn">' + esc(st.title || st.id) + (st.lane === "container" ? ' <span class="chip dp-method">log</span>' : '') + '</span>' +
+              dpStatusDot(hit && hit.status) + '</div>';
+          }).join("") + '</div></details>';
+      }).join("") + (list.length ? "" : '<p class="muted">No matches.</p>') + '</div>' +
+      '<div class="dp-dfoot">' +
+        '<div class="dp-ft"><span class="dp-lbl">Run on</span>' + dpTargetChipsHtml() + '</div>' +
+        '<div class="dp-fb">' +
+          '<button type="button" class="btn" id="simDpDrawerSched">Schedule</button>' +
+          '<button type="button" class="btn btn-primary" id="simDpDrawerRun"' + (selectedN && dpTgtSel.size ? "" : " disabled") + '>Run ' + selectedN + ' chain' + (selectedN === 1 ? "" : "s") + '</button>' +
+        '</div></div>';
+    host.querySelector("#simDpDrawerClose").onclick = () => dpCloseDrawer();
+    const ds = host.querySelector("#simDpDrawerSearch");
+    if (ds) ds.oninput = () => { dpDrawerQ = ds.value; dpRenderDrawer(); };
+    host.querySelector("#simDpDrawerAll").onclick = () => { dpToggleAllChains(selectedN !== dpChains.length); dpRender(); };
+    host.querySelectorAll("details.dp-dx").forEach(d => {
+      d.ontoggle = () => {
+        if (!dpDrawer.open) dpDrawer.open = new Set();
+        if (d.open) dpDrawer.open.add(d.getAttribute("data-chain"));
+        else dpDrawer.open.delete(d.getAttribute("data-chain"));
+      };
+    });
+    host.querySelectorAll("[data-chain-check]").forEach(box => {
+      box.onclick = (e) => e.stopPropagation();
+      box.querySelector("input").onchange = (e) => {
+        e.stopPropagation();
+        const id = box.getAttribute("data-chain-check");
+        if (e.target.checked) dpChainSel.add(id); else dpChainSel.delete(id);
+        dpRender();
+      };
+    });
+    host.querySelector("#simDpDrawerSched").onclick = () => {
+      if (!dpChainSel.size) dpToggleAllChains(true);
+      dpToggleSchedForm(true);
+    };
+    host.querySelector("#simDpDrawerRun").onclick = () => {
+      if (!dpChainSel.size) dpToggleAllChains(true);
+      dpRun();
+    };
+    dpBindTargetChips(host);
+  }
+
+  function dpBindTargetChips(root) {
+    if (!root) return;
+    root.querySelectorAll("[data-vmid]").forEach(btn => {
+      btn.onclick = (e) => {
+        e.preventDefault(); e.stopPropagation();
+        const v = Number(btn.getAttribute("data-vmid"));
+        if (dpTgtSel.has(v)) { if (dpTgtSel.size > 1) dpTgtSel.delete(v); }
+        else dpTgtSel.add(v);
+        dpRender();
+      };
+    });
+  }
+  function dpTargetChipsHtml() {
+    return '<span class="dp-chips">' + dpTargets.map(t => {
+      const on = dpTgtSel.has(t.vmid);
+      return '<button type="button" class="dp-vm' + (on ? " on" : "") + '" data-vmid="' + t.vmid + '">' +
+        '<span class="dp-dot' + (on ? " ok" : " hollow") + '"></span>' + esc(t.name || ("VM " + t.vmid)) +
+        ' <span class="dp-vm-id">' + t.vmid + '</span></button>';
+    }).join("") + '</span>';
+  }
+
+  function dpRenderRunBar() {
+    const host = pilotEl("RunBar"); if (!host) return;
+    const n = dpCatSel.size + dpChainSel.size;
+    if (!n) { host.hidden = true; host.innerHTML = ""; return; }
+    host.hidden = false;
+    const parts = [];
+    if (dpChainSel.size) parts.push(dpChainSel.size + " chain" + (dpChainSel.size === 1 ? "" : "s"));
+    if (dpCatSel.size) parts.push(dpCatSel.size + " categor" + (dpCatSel.size === 1 ? "y" : "ies"));
+    host.innerHTML =
+      '<div class="dp-sum"><span class="dp-cnt-b">' + n + ' selected</span>' +
+        '<span class="dp-sc">' + parts.join(" · ") + ' · <button type="button" class="dp-link" id="simDpClear">Clear</button></span></div>' +
+      '<div class="dp-tg" id="simDpBarTargets">' + dpTargetChipsHtml() + '</div>' +
+      '<span class="dp-sp"></span>' +
+      '<button type="button" class="btn" id="simDpSchedule">Schedule</button>' +
+      '<button type="button" class="btn btn-primary" id="simDpRun"' + (pilotBusy || (!(dpCatSel.size || dpChainSel.size)) || (([...dpCatSel].some(id => dpCatLane(id) !== "logs") || dpChainSel.size) && !dpTgtSel.size) ? " disabled" : "") + '>Run now</button>';
+    host.querySelector("#simDpClear").onclick = () => { dpCatSel.clear(); dpChainSel.clear(); dpItemSel.clear(); dpRender(); };
+    host.querySelector("#simDpSchedule").onclick = () => dpToggleSchedForm(true);
+    host.querySelector("#simDpRun").onclick = () => dpRun();
+    dpBindTargetChips(host);
+  }
+
+  // ---- progress panel (unchanged behaviour, softer chrome) ----
+  const STEP_LABEL = { pending: "Pending", running: "Running", done: "Done", failed: "Failed", blocked: "Blocked", skipped: "Skipped" };
+  const RUN_PILL = { queued: ["", "Queued"], running: ["busy", "Running"], done: ["ok", "Done"], "done-with-failures": ["attention", "Done · some failed"],
+    failed: ["error", "Failed"], blocked: ["error", "Blocked"], interrupted: ["attention", "Interrupted"] };
+  function dpRunSummary(runs) {
+    return runs.map(v => v.name + ": " + v.done + "/" + v.total + " steps done" + (v.failed ? ", " + v.failed + " failed" : "") +
+      (v.state === "running" ? " (running, " + dpClock(v.elapsedSec) + ")" : "")).join(" · ");
+  }
+  function dpRenderRunPanel() {
+    const host = pilotEl("RunPanel"); if (!host) return;
+    const runs = (dpRunView && dpRunView.runs) || [];
+    if (!runs.length || !(dpRunView && dpRunView.active) && !runs.some(v => v.state === "running")) {
+      // Keep the latest finished batch collapsed under the strip; only show the panel while active or just finished with failures
+      if (!runs.some(v => v.state === "running" || v.state === "queued" || v.state === "failed" || v.state === "done-with-failures")) {
+        host.innerHTML = ""; return;
+      }
+    }
+    host.innerHTML = '<h3 class="dp-h3">Latest attack chain run</h3>' + runs.map(v => {
+      const live = v.state === "running";
+      const open = dpRunOpen.has(v.runId) ? dpRunOpen.get(v.runId) : (live || v.state === "queued" || v.state === "failed" || v.state === "done-with-failures" || runs.length === 1);
+      const pd = RUN_PILL[v.state] || ["", v.state];
+      const pct = v.total ? Math.round(100 * (v.done + v.failed + v.blocked) / v.total) : 0;
+      const sub = live && v.currentStep ? "Step " + v.currentStep + " of " + v.total + " · " + esc(v.currentTitle || "")
+        : v.done + " of " + v.total + " done" + (v.failed ? " · " + v.failed + " failed" : "");
+      return '<details class="dp-run" data-run="' + esc(v.runId) + '"' + (open ? " open" : "") + '>' +
+        '<summary><span class="dp-run-name">' + esc(v.name) + '</span><span class="chip dp-pill ' + esc(pd[0]) + '">' + esc(pd[1]) + '</span>' +
+        '<span class="dp-run-time dp-run-elapsed"' + (live ? ' data-start="' + v.startedAt + '"' : '') + '>' + dpClock(v.elapsedSec) + '</span></summary>' +
+        '<div class="dp-run-bar" aria-hidden="true"><span class="' + (v.failed || v.blocked ? "has-fail" : "") + '" style="width:' + pct + '%"></span></div>' +
+        '<p class="dp-run-sub">' + sub + '</p>' +
+        '<ol class="dp-run-steps">' + v.steps.map(x =>
+          '<li class="dp-rs dp-rs-' + esc(x.state) + '"><span class="dp-rs-n">' + x.n + '</span>' +
+          '<span class="dp-rs-main"><span class="dp-rs-title">' + esc(x.title || x.id) + '</span>' +
+          (x.detail ? '<span class="dp-rs-detail">' + esc(x.detail) + '</span>' : '') + '</span>' +
+          '<span class="dp-rs-state">' + esc(STEP_LABEL[x.state] || x.state) + '</span></li>').join("") + '</ol></details>';
+    }).join("");
+    host.querySelectorAll("details.dp-run").forEach(d => { d.ontoggle = () => dpRunOpen.set(d.getAttribute("data-run"), d.open); });
+  }
+  async function dpPollRun() {
+    const r = await dpGet("chains/status");
+    dpRunView = r; dpRunSkew = (r.serverNow || Date.now()) - Date.now();
+    dpRenderRunPanel(); dpRenderLatest();
+    if (r.active) dpWatchRun();
+    else if (dpRunTimer) { clearInterval(dpRunTimer); dpRunTimer = null; dpGet("chains").then(c => { dpChains = c.chains || []; dpRenderChains(); dpRenderCats(); if (dpDrawer && (dpDrawer.kind === "chains" || dpDrawer.kind === "chain")) dpRenderDrawer(); dpRenderLatest(); }).catch(() => {}); }
+    return r;
+  }
+  function dpWatchRun() {
+    if (dpRunTimer) return;
+    dpRunTimer = setInterval(() => {
+      if (!pilotNode) { clearInterval(dpRunTimer); dpRunTimer = null; return; }
+      dpRunTick++;
+      pilotNode.querySelectorAll(".dp-run-elapsed[data-start]").forEach(n => { n.textContent = dpClock((Date.now() + dpRunSkew - Number(n.getAttribute("data-start"))) / 1000); });
+      if (dpRunTick % 3 === 0) dpPollRun().catch(() => {});
+    }, 1000);
+  }
+  function dpWatchChains() {
+    if (dpChainTimer) return;
+    dpChainTimer = setInterval(async () => {
+      if (!pilotNode) { clearInterval(dpChainTimer); dpChainTimer = null; return; }
+      try {
+        const r = await dpGet("chains"); dpChains = r.chains || []; dpRenderChains(); dpRenderCats(); if (dpDrawer && (dpDrawer.kind === "chains" || dpDrawer.kind === "chain")) dpRenderDrawer(); dpRenderLatest();
+        if (!dpChains.some(c => c.lastRun && c.lastRun.status === "running")) { clearInterval(dpChainTimer); dpChainTimer = null; }
+      } catch {}
+    }, 15000);
+  }
+
+  function dpCatLane(id) {
+    const c = (dpCat && dpCat.categories || []).find(x => x.id === id);
+    return (c && c.lane) || "vm";
+  }
+  // Populate runs in the background on the server; this starts it and follows progress until it ends.
+  async function dpPopulateFusion(categories) {
+    await dpPost("populate-fusion", { categories: categories && categories.length ? categories : undefined, paceMs: 250 });
+    pilotEl("Status").textContent = "Populate Fusion started…";
+    return dpFollowPopulate();
+  }
+  function dpFollowPopulate() {
+    return new Promise((resolve) => {
+      const tick = async () => {
+        if (!pilotNode) return resolve(null);
+        let job = null; try { job = await dpGet("populate-fusion"); } catch (e) { pilotEl("Status").textContent = e.message; return resolve(null); }
+        if (job.status === "running") {
+          pilotEl("Status").textContent = "Populating Fusion: " + (job.sent || 0) + (job.total ? "/" + job.total : "") + " log variants sent, " + (job.accepted || 0) + " accepted…";
+          dpPopTimer = setTimeout(tick, 2000); return;
+        }
+        if (job.status === "completed") {
+          pilotEl("Status").textContent = "Populate Fusion: accepted " + (job.accepted || 0) + "/" + (job.entryCount || 0) +
+            " log variants (" + (job.lineCount || 0) + " records) · finished " + dpWhen(job.endedAt || Date.now()) +
+            ". Check Central Data Lake and detections in about 5–15 minutes.";
+          dpLastRun = { at: job.endedAt || Date.now(), runId: "populate-" + (job.startedAt || Date.now()), results: job.results || [] };
+          dpRender();
+        } else if (job.status !== "idle") {
+          pilotEl("Status").textContent = job.message || job.error || ("Populate Fusion ended: " + job.status);
+        }
+        resolve(job);
+      };
+      tick();
+    });
+  }
+  async function dpRun() {
+    if (pilotBusy) return;
+    const cats = [...dpCatSel].filter(id => id !== DP_CHAINS_ID), tgts = [...dpTgtSel], chains = [...dpChainSel];
+    const logCats = cats.filter(id => dpCatLane(id) === "logs");
+    const vmCats = cats.filter(id => dpCatLane(id) !== "logs");
+    if (!cats.length && !chains.length) return;
+    if (!connected()) { pilotEl("Status").textContent = NOT_CONNECTED; return; }
+    if ((vmCats.length || chains.length) && !tgts.length) {
+      pilotEl("Status").textContent = dpTargets.length ? "Select a target VM for VM categories or attack chains."
+        : "No running VMs to run on. Start a Windows VM in Lab, then come back.";
+      return;
+    }
+    pilotBusy = true; dpRenderRunBar();
+    try {
+      if (chains.length) {
+        await dpPost("chains/run", { chains, targets: tgts });
+        const r = await dpGet("chains").catch(() => null); if (r) dpChains = r.chains || [];
+        dpRenderChains(); dpRenderCats(); dpWatchChains(); dpPollRun();
+        pilotEl("Status").textContent = "Started " + chains.length + " attack chain" + (chains.length === 1 ? "" : "s") + " — live progress below.";
+      }
+      if (logCats.length) {
+        pilotEl("Status").textContent = "Populating Fusion with " + logCats.length + " log categor" + (logCats.length === 1 ? "y" : "ies") + "…";
+        await dpPopulateFusion(logCats);
+      }
+      if (vmCats.length) {
+        pilotEl("Status").textContent = "Running " + vmCats.length + " categor" + (vmCats.length === 1 ? "y" : "ies") + " on " + tgts.length + " target" + (tgts.length === 1 ? "" : "s") + "…";
+        const res = await dpPost("run", { categories: vmCats, targets: tgts });
+        dpLastRun = { at: Date.now(), runId: res.runId, results: res.results || [] };
+        dpRuns = [{ at: dpLastRun.at, scheduleId: null, categories: vmCats, targets: tgts, result: "run now" }].concat(dpRuns).slice(0, 20);
+        const ran = (res.results || []).filter(r => ["ran", "detected"].includes(r.status)).length;
+        pilotEl("Status").textContent = "Ran " + ran + " detection job(s) · run " + esc(res.runId || "") + ". Check results in a minute.";
+      }
+      dpRender();
+    } catch (e) { pilotEl("Status").textContent = e.message; }
+    finally { pilotBusy = false; dpRenderRunBar(); }
+  }
+
+  async function dpMenuAction(act) {
+    dpMenuOpen = false; dpSyncMenu();
+    if (pilotBusy) return;
+    if (act !== "cleanup" && !connected()) { pilotEl("Status").textContent = NOT_CONNECTED; return; }
+    if (act === "cleanup") {
+      if (!dpDefault) { pilotEl("Status").textContent = "Pick a default target under Options first."; return; }
+      const name = dpDefaultName();
+      pilotBusy = true; pilotEl("Status").textContent = "Cleaning up the Detect pack on " + name + "…";
+      try { const r = await dpPost("cleanup", { vmid: dpDefault.vmid }); dpLastRun = null; pilotEl("Status").textContent = "Cleaned up " + name + " (" + (r.status || "requested") + ")."; dpRender(); }
+      catch (e) { pilotEl("Status").textContent = e.message; } finally { pilotBusy = false; dpRenderRunBar(); }
+      return;
+    }
+    if (act === "populate") {
+      pilotBusy = true; dpRenderRunBar();
+      pilotEl("Status").textContent = "Populating Fusion with the full log variety set…";
+      try { await dpPopulateFusion(); dpRender(); }
+      catch (e) { pilotEl("Status").textContent = e.message; }
+      finally { pilotBusy = false; dpRenderRunBar(); }
+      return;
+    }
+    pilotBusy = true; dpRenderRunBar();
+    pilotEl("Status").textContent = act === "preview" ? "Building preview…" : "Checking Fusion for detections…";
+    try {
+      const day = pilotEl("Day").value || undefined;
+      if (act === "preview") {
+        const res = await api(path + "/pilot/preview", { method: "POST", body: JSON.stringify({ tenantId: data.tenant.id, day }) });
+        pilotEl("Status").textContent = (res.scenarios || []).length + " log scenario(s) ready · HTTP Ingest " + (res.integrationId ? "configured" : "not configured") + ".";
+      } else {
+        const cv = await dpPollRun().catch(() => null);
+        if (!dpLastRun) {
+          pilotEl("Status").textContent = cv && cv.runs.length ? dpRunSummary(cv.runs) : "Run something first, then check results.";
+          return;
+        }
+        const res = await api(path + "/pilot/poll", { method: "POST", body: JSON.stringify({ tenantId: data.tenant.id, runId: dpLastRun.runId }) });
+        const sum = res.summary || {};
+        (res.results || []).forEach(x => { if (x.scenario && dpLastRun) { const hit = dpLastRun.results.find(r => r.scenario === x.scenario); if (hit) hit.status = x.seenMs ? "detected" : (x.state || x.status || "not-detected"); } });
+        pilotEl("Status").textContent = "Checked Fusion · " + (sum.seen || 0) + " detected / " + (sum.pending || 0) + " pending / " + (sum.missing || 0) + " not seen yet.";
+        dpRender();
+      }
+    } catch (e) { pilotEl("Status").textContent = e.message; } finally { pilotBusy = false; dpRenderRunBar(); }
+  }
+
+  function dpToggleSchedForm(force) {
+    dpSchedOpen = force === true ? true : force === false ? false : !dpSchedOpen;
+    dpRenderSchedForm();
+  }
+  function dpRenderSchedForm() {
+    const host = pilotEl("SchedForm"); if (!host) return;
+    host.hidden = !dpSchedOpen;
+    if (!dpSchedOpen) { host.innerHTML = ""; return; }
+    host.innerHTML =
+      '<div class="dp-sf-row"><label>Repeat <select id="simDpSfType"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="interval">Every N hours</option></select></label>' +
+        '<label id="simDpSfTimeW">at <input id="simDpSfTime" type="time" value="09:00"></label>' +
+        '<label id="simDpSfDayW" hidden>on <select id="simDpSfDay"><option value="mon">Mon</option><option value="tue">Tue</option><option value="wed">Wed</option><option value="thu">Thu</option><option value="fri">Fri</option><option value="sat">Sat</option><option value="sun">Sun</option></select></label>' +
+        '<label id="simDpSfHoursW" hidden>every <input id="simDpSfHours" type="number" min="1" max="168" value="6"> h</label></div>' +
+      '<p class="dp-sf-note muted">Runs the selected categories (' + (dpCatSel.size || 0) + ') and attack chains (' + (dpChainSel.size || 0) + ') on the selected targets (' + (dpTgtSel.size || 0) + ').</p>' +
+      '<div class="dp-sf-row"><button class="btn btn-primary small" id="simDpSfSave" type="button">Save schedule</button>' +
+      '<button class="btn btn-quiet small" id="simDpSfCancel" type="button">Cancel</button></div>';
+    const type = host.querySelector("#simDpSfType");
+    const sync = () => {
+      host.querySelector("#simDpSfTimeW").hidden = type.value === "interval";
+      host.querySelector("#simDpSfDayW").hidden = type.value !== "weekly";
+      host.querySelector("#simDpSfHoursW").hidden = type.value !== "interval";
+    };
+    type.onchange = sync; sync();
+    host.querySelector("#simDpSfCancel").onclick = () => dpToggleSchedForm(false);
+    host.querySelector("#simDpSfSave").onclick = async () => {
+      if (!dpCatSel.size && !dpChainSel.size) { pilotEl("Status").textContent = "Select at least one category or chain."; return; }
+      if (!dpTgtSel.size) { pilotEl("Status").textContent = "Select a target."; return; }
+      const body = {
+        categories: [...dpCatSel].filter(id => id !== DP_CHAINS_ID), chains: [...dpChainSel], targets: [...dpTgtSel],
+        recurrence: type.value === "interval"
+          ? { type: "interval", hours: Number(host.querySelector("#simDpSfHours").value) || 6 }
+          : type.value === "weekly"
+            ? { type: "weekly", time: host.querySelector("#simDpSfTime").value, weekday: host.querySelector("#simDpSfDay").value }
+            : { type: "daily", time: host.querySelector("#simDpSfTime").value },
+      };
+      try {
+        const s = await dpPost("schedules", body);
+        dpSchedules = [s].concat(dpSchedules);
+        dpToggleSchedForm(false);
+        pilotEl("Status").textContent = "Saved schedule " + esc(s.id) + ".";
+        dpRenderSchedules();
+      } catch (e) { pilotEl("Status").textContent = e.message; }
+    };
+  }
+
+  function dpRenderSchedules() {
+    const host = pilotEl("Schedules"); if (!host) return;
+    if (!dpSchedules.length) { host.innerHTML = ""; return; }
+    host.innerHTML = '<div class="dp-sh"><span class="dp-lbl">Schedules</span></div><ul class="dp-sched-list">' +
+      dpSchedules.map(s => '<li><span class="dp-sc">' + esc(s.summary || "") + '</span> · ' +
+        ((s.categories || []).length + (s.chains || []).length) + ' items · ' + (s.targets || []).length + ' target(s)' +
+        (s.enabled === false ? ' · <span class="muted">paused</span>' : '') +
+        ' <button type="button" class="btn small btn-quiet" data-sid="' + esc(s.id) + '" data-sa="toggle">' + (s.enabled === false ? "Enable" : "Pause") + '</button>' +
+        ' <button type="button" class="btn small btn-quiet" data-sid="' + esc(s.id) + '" data-sa="delete" title="Delete">✕</button></li>').join("") + '</ul>';
+    host.querySelectorAll("button[data-sid]").forEach(btn => {
+      btn.onclick = async () => {
+        const id = btn.getAttribute("data-sid"), sa = btn.getAttribute("data-sa");
+        try {
+          if (sa === "delete") { await dpPost("schedules/delete", { id }); dpSchedules = dpSchedules.filter(s => s.id !== id); }
+          else {
+            const enabled = btn.textContent === "Enable";
+            const s = await dpPost("schedules/update", { id, enabled });
+            const i = dpSchedules.findIndex(x => x.id === id); if (i >= 0) dpSchedules[i] = s;
+          }
+          dpRenderSchedules();
+        } catch (e) { pilotEl("Status").textContent = e.message; }
+      };
+    });
+  }
+
+  function dpAgo(ms) {
+    if (!ms) return "";
+    const s = Math.max(0, Math.round((Date.now() - ms) / 1000));
+    if (s < 60) return "just now";
+    if (s < 3600) return Math.round(s / 60) + "m ago";
+    if (s < 86400) return Math.round(s / 3600) + "h ago";
+    return Math.round(s / 86400) + "d ago";
+  }
+
+  function pilotUnmount() {
+    document.removeEventListener("click", dpCloseMenu);
+    if (pilotNode && pilotNode.parentNode) pilotNode.parentNode.removeChild(pilotNode);
+    if (dpChainTimer) { clearInterval(dpChainTimer); dpChainTimer = null; }
+    if (dpRunTimer) { clearInterval(dpRunTimer); dpRunTimer = null; }
+    if (dpPopTimer) { clearTimeout(dpPopTimer); dpPopTimer = null; }
+    dpRunView = null; dpDrawer = null;
+    pilotNode = null; pilotBusy = false; dpLastRun = null; dpMenuOpen = false; dpSchedOpen = false;
+    dpCatSel.clear(); dpTgtSel.clear(); dpChainSel.clear(); dpItemSel.clear();
+  }
+
+  return { open, leave };
+}

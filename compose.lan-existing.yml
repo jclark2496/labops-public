@@ -1,0 +1,35 @@
+services:
+  api:
+    # Docker Desktop cannot route directly to this LAN endpoint on dev.local.
+    # Keep TLS/SNI on the trusted name while using the Dev-local loopback forwarder.
+    extra_hosts:
+      - "${LABOPS_PROXMOX_HOST:-proxmox.lab.example}:host-gateway"
+  nginx:
+    volumes:
+      - ./nginx/conf/lan-proxy.conf:/etc/nginx/conf.d/default.conf:ro
+  caddy:
+    image: caddy:2.8-alpine
+    restart: unless-stopped
+    read_only: true
+    ports:
+      - "${LABOPS_LAN_BIND_ADDRESS:?set an explicit LAN address}:${LABOPS_HTTPS_PORT:-443}:443"
+    environment:
+      LABOPS_LAN_HOST: ${LABOPS_LAN_HOST:?set the certificate hostname}
+    volumes:
+      - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ${LABOPS_TLS_DIR:?set the public TLS material directory}:/run/labops-tls:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - nginx
+    security_opt:
+      - no-new-privileges:true
+    networks:
+      - frontend
+volumes:
+  caddy-data:
+    external: true
+    name: labops-lan-acceptance_caddy-data
+  caddy-config:
+    external: true
+    name: labops-lan-acceptance_caddy-config

@@ -1,0 +1,251 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>LabOps Workbench mockup</title>
+<style>
+:root{
+  --bench:#eceeeb; --panel:#f6f7f5; --card:#ffffff; --ink:#141a17; --dim:#55605a; --faint:#8a948e;
+  --line:#dcdfdb; --line-strong:#c3c8c3; --sel:#3d46d6; --sel-bg:#e9eafc;
+  --ok:#17885a; --warn:#a8650a; --warn-bg:#fbf1dd; --warn-line:#ecd29c; --bad:#b3362c;
+  --ui:ui-sans-serif,-apple-system,"SF Pro Text","Segoe UI",system-ui,sans-serif;
+  --mono:ui-monospace,"SF Mono",Menlo,Consolas,monospace;
+}
+@media (prefers-color-scheme:dark){:root{
+  --bench:#111513; --panel:#161b18; --card:#1c221f; --ink:#eef2ef; --dim:#a7b1ab; --faint:#75807a;
+  --line:#2a322e; --line-strong:#3b4540; --sel:#9aa2ff; --sel-bg:#252a4d;
+  --ok:#4fd39a; --warn:#f0b65a; --warn-bg:#2e2513; --warn-line:#5c4a22; --bad:#ff8f84;
+}}
+*{box-sizing:border-box}
+html{font-size:clamp(16px,10.5px + .38vw,19px)}
+body{margin:0;font:400 1rem/1.5 var(--ui);color:var(--ink);background:var(--bench)}
+h1,h2,h3,p,ul,dl,dd{margin:0}ul{padding:0;list-style:none}
+button{font:inherit;color:inherit;cursor:pointer}
+.app{display:grid;grid-template-columns:19rem minmax(0,1fr);min-height:100vh}
+
+/* Left: the lab */
+.side{display:flex;flex-direction:column;background:var(--panel);border-right:1px solid var(--line);padding:1.25rem .875rem;position:sticky;top:0;height:100vh}
+.brand{display:flex;align-items:center;gap:.625rem;padding:0 .5rem 1.25rem;font-weight:650;letter-spacing:-.01em;font-size:1.125rem}
+.brand i{width:1.375rem;height:1.375rem;border-radius:.375rem;background:var(--ink)}
+.group{padding:.75rem .5rem .375rem;font-size:.8125rem;color:var(--faint);display:flex;justify-content:space-between}
+.vm{display:grid;grid-template-columns:.625rem minmax(0,1fr);gap:0 .75rem;align-items:center;width:100%;text-align:left;padding:.5rem .625rem;border:0;border-radius:.5rem;background:none}
+.vm:hover{background:rgba(127,127,127,.1)}
+.vm[aria-current=true]{background:var(--sel-bg)}
+.vm[aria-current=true] strong{color:var(--sel)}
+.vm strong{font-weight:550;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vm small{grid-column:2;font:400 .8125rem/1.3 var(--mono);color:var(--dim)}
+.dot{width:.625rem;height:.625rem;border-radius:50%;background:var(--ok)}
+.dot.off{background:none;border:1.5px solid var(--faint)}
+.deploy{margin:.75rem .25rem 0;padding:.625rem;border:1px dashed var(--line-strong);border-radius:.5rem;background:none;color:var(--dim)}
+.deploy:hover{color:var(--ink);border-color:var(--ink)}
+.nav{margin-top:auto;border-top:1px solid var(--line);padding-top:.75rem;display:grid;gap:.125rem}
+.nav a{display:flex;justify-content:space-between;padding:.4375rem .625rem;border-radius:.5rem;color:var(--dim);text-decoration:none}
+.nav a:hover{background:rgba(127,127,127,.1);color:var(--ink)}
+.nav a span{color:var(--faint);font-size:.875rem}
+.host{margin-top:.75rem;padding:.75rem .625rem 0;border-top:1px solid var(--line);font-size:.875rem;color:var(--dim);display:grid;gap:.375rem}
+.host b{color:var(--ink);font-weight:550}
+.meter{display:grid;grid-template-columns:4.5rem 1fr 2.5rem;align-items:center;gap:.5rem}
+.meter i{height:.3125rem;border-radius:9rem;background:var(--line);overflow:hidden}
+.meter i::after{content:"";display:block;height:100%;width:var(--v);background:var(--dim)}
+.meter.high i::after{background:var(--warn)}
+.meter span:last-child{text-align:right}
+
+/* Right: one machine */
+.bench{padding:2.25rem clamp(1.5rem,4vw,3.5rem) 4rem;max-width:74rem;width:100%}
+.head{display:flex;align-items:flex-start;justify-content:space-between;gap:1.5rem;flex-wrap:wrap}
+.head h1{font:650 2.25rem/1.1 var(--ui);letter-spacing:-.025em}
+.status{display:flex;align-items:center;gap:.5rem;margin-top:.5rem;color:var(--dim)}
+.status b{color:var(--ink);font-weight:550}
+.acts{display:flex;gap:.5rem;flex-wrap:wrap}
+.btn{min-height:2.5rem;padding:0 1rem;border:1px solid var(--line-strong);border-radius:.5rem;background:var(--card)}
+.btn:hover{border-color:var(--ink)}
+.btn.main{background:var(--ink);color:var(--bench);border-color:var(--ink)}
+.btn.quiet{border-color:transparent;background:none;color:var(--dim)}
+.facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:1.75rem;border:1px solid var(--line);border-radius:.75rem;background:var(--card)}
+.facts>div{padding:1rem 1.25rem}
+.facts>div+div{border-left:1px solid var(--line)}
+.facts dt{font-size:.8125rem;color:var(--faint)}
+.facts dd{margin-top:.125rem;font-weight:550}
+.facts dd.mono{font:500 1rem/1.5 var(--mono)}
+.facts small{display:block;font-size:.8125rem;color:var(--dim);font-weight:400}
+.ok{color:var(--ok)}.warnc{color:var(--warn)}
+.cols{display:grid;grid-template-columns:minmax(0,1.5fr) minmax(0,1fr);gap:1.5rem;margin-top:2rem;align-items:start}
+.sec>h2{font:600 1.125rem/1.3 var(--ui);margin-bottom:.25rem}
+.sec>p{color:var(--dim);font-size:.9375rem;margin-bottom:.875rem}
+.card{border:1px solid var(--line);border-radius:.75rem;background:var(--card);overflow:hidden}
+details+details{border-top:1px solid var(--line)}
+summary{display:flex;align-items:center;gap:1rem;padding:.9375rem 1.25rem;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:hover{background:rgba(127,127,127,.06)}
+summary div{flex:1;min-width:0}
+summary strong{font-weight:550;display:block}
+summary small{color:var(--dim);font-size:.875rem}
+summary em{font-style:normal;font-size:.875rem;color:var(--faint)}
+summary em.on{color:var(--sel);font-weight:550}
+summary::after{content:"";width:.4375rem;height:.4375rem;border-right:1.5px solid var(--faint);border-bottom:1.5px solid var(--faint);transform:rotate(45deg);transition:transform .15s}
+details[open]>summary::after{transform:rotate(225deg)}
+.opt{display:flex;align-items:flex-start;gap:1rem;padding:.75rem 1.25rem;border-top:1px solid var(--line)}
+.opt div{flex:1}
+.opt strong{font-weight:500;display:block}
+.opt small{color:var(--dim);font-size:.875rem}
+.sw{flex:none;position:relative;width:2.5rem;height:1.5rem;margin-top:.125rem}
+.sw input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;width:100%;height:100%}
+.sw input{z-index:1}
+.sw i{pointer-events:none;position:absolute;inset:0;border-radius:9rem;background:var(--line-strong);transition:background .15s}
+.sw i::after{content:"";position:absolute;top:.1875rem;left:.1875rem;width:1.125rem;height:1.125rem;border-radius:50%;background:var(--card);transition:transform .15s}
+.sw input:checked+i{background:var(--ink)}
+.sw input:checked+i::after{transform:translateX(1rem)}
+.sw input:focus-visible+i{outline:2px solid var(--sel);outline-offset:2px}
+details.risk{background:var(--warn-bg)}
+details.risk summary strong{color:var(--warn)}
+.apply{display:flex;align-items:center;justify-content:space-between;gap:1rem;padding:.875rem 1.25rem;border-top:1px solid var(--line);background:var(--panel)}
+.apply span{color:var(--dim);font-size:.9375rem}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.snap{display:flex;align-items:center;gap:.75rem;padding:.75rem 1.25rem}
+.snap+.snap{border-top:1px solid var(--line)}
+.snap div{flex:1}
+.snap strong{font-weight:500;display:block}
+.snap small{color:var(--dim);font-size:.875rem}
+.link{border:0;background:none;color:var(--sel);padding:0}
+.link.bad{color:var(--bad)}
+.stack{display:grid;gap:1.5rem}
+.note{padding:1rem 1.25rem;border:1px solid var(--warn-line);background:var(--warn-bg);border-radius:.75rem;display:flex;gap:1rem;align-items:center;margin-top:1.75rem}
+.note div{flex:1}.note strong{font-weight:550;display:block}.note small{color:var(--dim);font-size:.9375rem}
+.hidden{display:none!important}
+:focus-visible{outline:2px solid var(--sel);outline-offset:2px}
+@media (max-width:980px){.app{grid-template-columns:1fr}.side{position:static;height:auto}.nav{margin-top:1rem}.facts{grid-template-columns:repeat(2,minmax(0,1fr))}.facts>div:nth-child(3){border-left:0}.facts>div:nth-child(n+3){border-top:1px solid var(--line)}.cols{grid-template-columns:1fr}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside class="side">
+    <div class="brand"><i></i>LabOps</div>
+    <div class="group"><span>Running</span><span>3</span></div>
+    <ul id="running"></ul>
+    <div class="group"><span>Stopped</span><span>1</span></div>
+    <ul id="stopped"></ul>
+    <button class="deploy" type="button">+ Deploy a machine</button>
+    <nav class="nav" aria-label="Sections">
+      <a href="#">Library <span>2 templates</span></a>
+      <a href="#">Activity <span>All done</span></a>
+      <a href="#">System <span>Connected</span></a>
+    </nav>
+    <div class="host">
+      <b>pm1</b>
+      <div class="meter" style="--v:18%"><span>CPU</span><i></i><span>18%</span></div>
+      <div class="meter high" style="--v:85%"><span>Memory</span><i></i><span>85%</span></div>
+    </div>
+  </aside>
+
+  <main class="bench">
+    <header class="head">
+      <div>
+        <h1 id="name"></h1>
+        <p class="status"><span class="dot" id="dot"></span><b id="state"></b><span id="meta"></span></p>
+      </div>
+      <div class="acts" id="acts"></div>
+    </header>
+
+    <div class="note hidden" id="note"><div><strong>This machine is stopped</strong><small>Start it to connect, change settings inside Windows, or install software.</small></div><button class="btn main" type="button">Start</button></div>
+
+    <dl class="facts">
+      <div><dt>Address</dt><dd class="mono" id="addr"></dd></div>
+      <div><dt>Size</dt><dd id="size"></dd></div>
+      <div><dt>Sophos</dt><dd id="sophos"></dd></div>
+      <div><dt>Reach inside Windows</dt><dd id="reach"></dd></div>
+    </dl>
+
+    <div class="cols" id="work">
+      <section class="sec">
+        <h2>Set up this machine</h2>
+        <p>Switch on what you want, then review. Nothing changes until you confirm.</p>
+        <div class="card">
+          <details open>
+            <summary><div><strong>Windows settings</strong><small>Wallpaper, Remote Desktop, sleep, shortcuts</small></div><em data-count>4 options</em></summary>
+            <label class="opt"><div><strong>Enable RDP</strong><small>Turns on Remote Desktop and allows it through Windows Firewall.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Keep the screen awake</strong><small>Stops the display sleeping during a demo.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Set the demo wallpaper</strong><small>A plain LabOps wallpaper, so a lab machine is easy to recognise.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Tidy desktop shortcuts</strong><small>Moves shortcuts into a dated folder. No files are deleted.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+          </details>
+          <details>
+            <summary><div><strong>Install software</strong><small>Security-test agent, browser, Sophos protection</small></div><em data-count>3 options</em></summary>
+            <label class="opt"><div><strong>Install the security-test agent</strong><small>Downloads the agent installer, checks it, and installs it.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Install a browser</strong><small>Downloads the browser installer, checks it, and installs it.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Install Sophos protection</strong><small>Uses the connected Sophos account and checks the device enrols.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+          </details>
+          <details class="risk">
+            <summary><div><strong>Lower defences for attack testing</strong><small>Makes this machine easier to attack. Only for machines you’ll throw away.</small></div><em data-count>5 options</em></summary>
+            <label class="opt"><div><strong>Disable Windows Firewall</strong><small>Anything on the lab network can reach this machine.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Disable Windows Defender</strong><small>Turns off real-time, download, behaviour and script scanning.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Disable Windows Update</strong><small>Stays off until you turn it back on.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Disable LSASS protection</strong><small>Removes the extra guard on the Windows sign-in process.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+            <label class="opt"><div><strong>Disable Credential Guard</strong><small>Removes the isolation around sign-in secrets.</small></div><span class="sw"><input type="checkbox"><i></i></span></label>
+          </details>
+          <div class="apply"><span id="picked">Nothing selected</span><button class="btn main" id="review" type="button" disabled>Review changes</button></div>
+        </div>
+      </section>
+
+      <div class="stack">
+        <section class="sec">
+          <h2>Snapshots</h2>
+          <p>Save this machine’s state, or go back to one.</p>
+          <div class="card">
+            <div class="snap"><div><strong>baseline</strong><small>Taken 23 Nov, before any changes</small></div><button class="link" type="button">Reset to this</button></div>
+            <div class="snap"><div><strong>before-attack-run</strong><small>Taken yesterday at 4:12 pm</small></div><button class="link" type="button">Roll back</button></div>
+            <div class="apply"><span>2 snapshots</span><button class="btn" type="button">Take snapshot</button></div>
+          </div>
+        </section>
+        <section class="sec">
+          <h2>Remove</h2>
+          <div class="card"><div class="snap"><div><strong>Delete this machine</strong><small>Shut it down first. The template it came from is not affected.</small></div><button class="link bad" type="button">Delete</button></div></div>
+        </section>
+      </div>
+    </div>
+  </main>
+</div>
+<script>
+const VMS = [
+  { id: 200, name: "managed-endpoint", on: true, ip: "10.0.0.138", size: "4 CPU, 8 GB", from: "unmanaged-endpoint-template", sophos: ["Protected", "ok", "Seen 2 minutes ago"], reach: ["Ready", "ok", "Sign-in accepted an hour ago"] },
+  { id: 101, name: "labops-write-test-102-linked-20261123", on: true, ip: "10.0.0.135", size: "4 CPU, 8 GB", from: "unmanaged-endpoint-template", sophos: ["Not in Sophos", "", "No device with this name"], reach: ["1 step left", "warnc", "Turn on WinRM"] },
+  { id: 202, name: "sophos-ndr", on: true, ip: "No address reported", size: "4 CPU, 16 GB", from: "", sophos: ["Not in Sophos", "", "No device with this name"], reach: ["Not set up", "", "Save a sign-in to begin"] },
+  { id: 201, name: "unmanaged-endpoint", on: false, ip: "", size: "4 CPU, 8 GB", from: "unmanaged-endpoint-template", sophos: ["Not in Sophos", "", "No device with this name"], reach: ["Needs it running", "", "Start the machine first"] },
+];
+const $ = (s) => document.querySelector(s);
+let current = 200;
+function list() {
+  for (const [root, on] of [["#running", true], ["#stopped", false]])
+    $(root).innerHTML = VMS.filter((v) => v.on === on).map((v) => `<li><button class="vm" type="button" data-id="${v.id}" aria-current="${v.id === current}"><span class="dot${v.on ? "" : " off"}"></span><strong title="${v.name}">${v.name}</strong><small>${v.on ? v.ip : "VM " + v.id}</small></button></li>`).join("");
+}
+function show() {
+  const v = VMS.find((x) => x.id === current);
+  $("#name").textContent = v.name;
+  $("#dot").className = "dot" + (v.on ? "" : " off");
+  $("#state").textContent = v.on ? "Running" : "Stopped";
+  $("#meta").textContent = `· VM ${v.id} on pm1${v.from ? " · from " + v.from : ""}`;
+  $("#acts").innerHTML = v.on ? '<button class="btn main" type="button">Connect</button><button class="btn" type="button">Shut down</button><button class="btn" type="button">Restart</button>' : '<button class="btn main" type="button">Start</button>';
+  $("#addr").textContent = v.ip || "None while stopped";
+  $("#size").textContent = v.size;
+  for (const key of ["sophos", "reach"]) $("#" + key).innerHTML = `<span class="${v[key][1]}">${v[key][0]}</span><small>${v[key][2]}</small>`;
+  $("#note").classList.toggle("hidden", v.on);
+  $("#work").style.opacity = v.on ? 1 : .5;
+  list();
+}
+function count() {
+  let total = 0;
+  document.querySelectorAll("details").forEach((d) => {
+    const all = d.querySelectorAll("input"), on = d.querySelectorAll("input:checked").length, tag = d.querySelector("[data-count]");
+    tag.textContent = on ? `${on} on` : `${all.length} options`;
+    tag.classList.toggle("on", on > 0);
+    total += on;
+  });
+  $("#picked").textContent = total ? `${total} change${total === 1 ? "" : "s"} selected` : "Nothing selected";
+  $("#review").disabled = !total;
+}
+document.addEventListener("click", (e) => { const b = e.target.closest("[data-id]"); if (b) { current = Number(b.dataset.id); show(); } });
+document.addEventListener("change", count);
+show(); count();
+</script>
+</body>
+</html>

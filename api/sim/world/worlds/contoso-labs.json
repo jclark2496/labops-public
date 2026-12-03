@@ -1,0 +1,1196 @@
+{
+  "schema": "labops.world/v1",
+  "id": "contoso-labs",
+  "name": "Contoso Labs",
+  "domain": "contoso-labs.example",
+  "netbios": "CONTOSO",
+  "timezone": "America/Chicago",
+  "seed": "contoso-labs-2026",
+  "calendar": {
+    "workdays": [
+      1,
+      2,
+      3,
+      4,
+      5
+    ],
+    "holidays": [
+      "2026-11-26",
+      "2026-11-27",
+      "2026-12-24",
+      "2026-12-25",
+      "2027-01-01"
+    ]
+  },
+  "sites": [
+    {
+      "id": "hq-dallas",
+      "name": "Dallas HQ",
+      "timezone": "America/Chicago",
+      "lan": "10.10.20.0/24",
+      "egress_ip": "203.0.113.110",
+      "firewall": {
+        "vendor": "sophos-sfos",
+        "name": "CTL-XGS-DAL",
+        "serial": "LABSIM000000001",
+        "delivery": "http-ingest"
+      },
+      "note": "Heroes on TARGET1 are seen by the REAL lab Sophos Firewall; synthetic HQ people use this synthetic SFOS identity."
+    },
+    {
+      "id": "branch-austin",
+      "name": "Austin branch",
+      "timezone": "America/Chicago",
+      "lan": "10.30.10.0/24",
+      "egress_ip": "203.0.113.130",
+      "firewall": {
+        "vendor": "fortigate",
+        "name": "CTL-FGT-AUS",
+        "serial": "FGT60FTK26000417",
+        "version": "v6.0.3",
+        "vdom": "vdom1",
+        "in_interface": "port12",
+        "out_interface": "port11",
+        "policy_id": 1,
+        "profile": "g-default",
+        "header_zone": "America/Chicago",
+        "delivery": "syslog"
+      }
+    },
+    {
+      "id": "remote",
+      "name": "Remote workers (Prisma Access / GlobalProtect)",
+      "timezone": "America/Chicago",
+      "lan": "10.255.255.0/24",
+      "egress_ip": "203.0.113.150",
+      "firewall": {
+        "vendor": "paloalto",
+        "name": "GPcloudservice",
+        "serial": "no-serial",
+        "config_version": "10.2",
+        "vsys": "vsys1",
+        "from_zone": "trust",
+        "to_zone": "inter-fw",
+        "in_interface": "tunnel.1",
+        "out_interface": "tunnel.2001",
+        "rule": "outbound-web-access",
+        "rule_uuid_seed": "contoso-pan-outbound-web-access",
+        "log_setting": "CortexDataLake",
+        "receive_lag_s": [
+          5,
+          15
+        ],
+        "delivery": "syslog"
+      }
+    }
+  ],
+  "roles": {
+    "executive": {
+      "hours": {
+        "start": "07:45",
+        "start_sd": 20,
+        "end": "18:00",
+        "end_sd": 40
+      },
+      "ai": {
+        "daily": [
+          "copilot"
+        ],
+        "weekly": [
+          "perplexity",
+          "chatgpt"
+        ],
+        "experiment_rate": 0.02
+      },
+      "ai_visits_per_day": 4
+    },
+    "sales": {
+      "hours": {
+        "start": "08:15",
+        "start_sd": 25,
+        "end": "17:30",
+        "end_sd": 35
+      },
+      "ai": {
+        "daily": [
+          "copilot",
+          "chatgpt"
+        ],
+        "weekly": [
+          "perplexity"
+        ],
+        "experiment_rate": 0.05
+      },
+      "ai_visits_per_day": 6
+    },
+    "marketing": {
+      "hours": {
+        "start": "08:45",
+        "start_sd": 30,
+        "end": "17:30",
+        "end_sd": 30
+      },
+      "ai": {
+        "daily": [
+          "chatgpt",
+          "firefly"
+        ],
+        "weekly": [
+          "midjourney",
+          "elevenlabs",
+          "character-ai"
+        ],
+        "experiment_rate": 0.08
+      },
+      "ai_visits_per_day": 7
+    },
+    "engineering": {
+      "hours": {
+        "start": "09:30",
+        "start_sd": 40,
+        "end": "18:30",
+        "end_sd": 45
+      },
+      "ai": {
+        "daily": [
+          "github-copilot",
+          "chatgpt"
+        ],
+        "weekly": [
+          "claude",
+          "deepseek",
+          "perplexity"
+        ],
+        "experiment_rate": 0.08
+      },
+      "ai_visits_per_day": 9
+    },
+    "finance": {
+      "hours": {
+        "start": "08:00",
+        "start_sd": 20,
+        "end": "17:15",
+        "end_sd": 30
+      },
+      "ai": {
+        "daily": [
+          "copilot"
+        ],
+        "weekly": [
+          "chatgpt"
+        ],
+        "experiment_rate": 0.03
+      },
+      "ai_visits_per_day": 3
+    },
+    "operations": {
+      "hours": {
+        "start": "07:30",
+        "start_sd": 25,
+        "end": "16:30",
+        "end_sd": 30
+      },
+      "ai": {
+        "daily": [
+          "copilot"
+        ],
+        "weekly": [
+          "gemini",
+          "poe"
+        ],
+        "experiment_rate": 0.04
+      },
+      "ai_visits_per_day": 3
+    },
+    "people": {
+      "hours": {
+        "start": "08:30",
+        "start_sd": 20,
+        "end": "17:00",
+        "end_sd": 25
+      },
+      "ai": {
+        "daily": [
+          "copilot"
+        ],
+        "weekly": [
+          "chatgpt"
+        ],
+        "experiment_rate": 0.03
+      },
+      "ai_visits_per_day": 3
+    },
+    "it": {
+      "hours": {
+        "start": "07:00",
+        "start_sd": 30,
+        "end": "18:30",
+        "end_sd": 60
+      },
+      "ai": {
+        "daily": [
+          "github-copilot",
+          "chatgpt"
+        ],
+        "weekly": [
+          "claude",
+          "openclaw",
+          "deepseek"
+        ],
+        "experiment_rate": 0.1
+      },
+      "ai_visits_per_day": 8
+    },
+    "design": {
+      "hours": {
+        "start": "09:00",
+        "start_sd": 30,
+        "end": "17:45",
+        "end_sd": 30
+      },
+      "ai": {
+        "daily": [
+          "firefly",
+          "midjourney"
+        ],
+        "weekly": [
+          "chatgpt"
+        ],
+        "experiment_rate": 0.06
+      },
+      "ai_visits_per_day": 6
+    },
+    "support": {
+      "hours": {
+        "start": "08:00",
+        "start_sd": 15,
+        "end": "17:00",
+        "end_sd": 20
+      },
+      "ai": {
+        "daily": [
+          "copilot",
+          "chatgpt"
+        ],
+        "weekly": [
+          "poe",
+          "kimi"
+        ],
+        "experiment_rate": 0.05
+      },
+      "ai_visits_per_day": 5
+    },
+    "legal": {
+      "hours": {
+        "start": "08:30",
+        "start_sd": 20,
+        "end": "18:00",
+        "end_sd": 40
+      },
+      "ai": {
+        "daily": [
+          "copilot"
+        ],
+        "weekly": [],
+        "experiment_rate": 0.01
+      },
+      "ai_visits_per_day": 2
+    }
+  },
+  "apps": {
+    "ai": [
+      {
+        "id": "copilot",
+        "name": "Microsoft Copilot",
+        "domain": "copilot.microsoft.com",
+        "path": "/",
+        "category": "assistant",
+        "sanctioned": true,
+        "risk_hint": "sanctioned",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.31"
+      },
+      {
+        "id": "chatgpt",
+        "name": "ChatGPT",
+        "domain": "chatgpt.com",
+        "path": "/",
+        "category": "assistant",
+        "sanctioned": false,
+        "risk_hint": "unsanctioned",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.32"
+      },
+      {
+        "id": "perplexity",
+        "name": "Perplexity",
+        "domain": "perplexity.ai",
+        "path": "/search",
+        "category": "assistant",
+        "sanctioned": false,
+        "risk_hint": "unsanctioned",
+        "fortiguard": {
+          "category_name": "Search Engines",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "search-engines"
+        },
+        "dst_ip": "203.0.113.21"
+      },
+      {
+        "id": "character-ai",
+        "name": "Character.AI",
+        "domain": "character.ai",
+        "path": "/chat",
+        "category": "companion",
+        "sanctioned": false,
+        "risk_hint": "high",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "content-delivery-networks"
+        },
+        "dst_ip": "203.0.113.60",
+        "high_risk": true
+      },
+      {
+        "id": "midjourney",
+        "name": "Midjourney",
+        "domain": "midjourney.com",
+        "path": "/imagine",
+        "category": "creative",
+        "sanctioned": false,
+        "risk_hint": "high",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "content-delivery-networks"
+        },
+        "dst_ip": "203.0.113.10",
+        "high_risk": true
+      },
+      {
+        "id": "github-copilot",
+        "name": "GitHub Copilot",
+        "domain": "githubcopilot.com",
+        "path": "/suggestions",
+        "category": "coding",
+        "sanctioned": true,
+        "risk_hint": "sanctioned",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.22"
+      },
+      {
+        "id": "deepseek",
+        "name": "DeepSeek",
+        "domain": "chat.deepseek.com",
+        "path": "/",
+        "category": "assistant",
+        "sanctioned": false,
+        "risk_hint": "high",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.33"
+      },
+      {
+        "id": "claude",
+        "name": "Claude",
+        "domain": "claude.ai",
+        "path": "/",
+        "category": "assistant",
+        "sanctioned": false,
+        "risk_hint": "unsanctioned",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.34"
+      },
+      {
+        "id": "gemini",
+        "name": "Gemini",
+        "domain": "gemini.google.com",
+        "path": "/app",
+        "category": "assistant",
+        "sanctioned": false,
+        "risk_hint": "unsanctioned",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.35"
+      },
+      {
+        "id": "poe",
+        "name": "Poe",
+        "domain": "poe.com",
+        "path": "/",
+        "category": "assistant",
+        "sanctioned": false,
+        "risk_hint": "high",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.36",
+        "high_risk": true
+      },
+      {
+        "id": "kimi",
+        "name": "Kimi",
+        "domain": "www.kimi.com",
+        "path": "/",
+        "category": "assistant",
+        "sanctioned": false,
+        "risk_hint": "high",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.37",
+        "high_risk": true
+      },
+      {
+        "id": "elevenlabs",
+        "name": "ElevenLabs",
+        "domain": "elevenlabs.io",
+        "path": "/app",
+        "category": "creative",
+        "sanctioned": false,
+        "risk_hint": "unsanctioned",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.38"
+      },
+      {
+        "id": "firefly",
+        "name": "Adobe Firefly",
+        "domain": "firefly.adobe.com",
+        "path": "/",
+        "category": "creative",
+        "sanctioned": true,
+        "risk_hint": "sanctioned",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.39"
+      },
+      {
+        "id": "openclaw",
+        "name": "OpenClaw",
+        "domain": "openclaw.ai",
+        "path": "/",
+        "category": "agent",
+        "sanctioned": false,
+        "risk_hint": "high",
+        "fortiguard": {
+          "category_name": "Information Technology",
+          "category_id": 26
+        },
+        "pan": {
+          "url_category": "computer-and-internet-info"
+        },
+        "dst_ip": "203.0.113.40"
+      }
+    ]
+  },
+  "people": [
+    {
+      "id": "dcalloway",
+      "first": "Dave",
+      "last": "Calloway",
+      "name": "Dave Calloway",
+      "upn": "dave.calloway@contoso-labs.example",
+      "sam": "dcalloway",
+      "department": "Sales",
+      "title": "Regional Sales Director",
+      "role": "sales",
+      "site": "hq-dallas",
+      "hero": true,
+      "device": "target1",
+      "windows_login": "TARGET1\\dcalloway",
+      "manager": "mdelacroix"
+    },
+    {
+      "id": "rcalloway",
+      "first": "Ronnie",
+      "last": "Calloway",
+      "name": "Ronnie Calloway",
+      "upn": "ronnie.calloway@contoso-labs.example",
+      "sam": "rcalloway",
+      "department": "Marketing",
+      "title": "Brand Manager",
+      "role": "marketing",
+      "site": "hq-dallas",
+      "hero": true,
+      "device": "target1",
+      "windows_login": "TARGET1\\rcalloway",
+      "manager": "mdelacroix"
+    },
+    {
+      "id": "jwhitcomb",
+      "first": "Jordan",
+      "last": "Whitcomb",
+      "name": "Jordan Whitcomb",
+      "upn": "jordan.whitcomb@contoso-labs.example",
+      "sam": "jwhitcomb",
+      "department": "Engineering",
+      "title": "Systems Architect",
+      "role": "engineering",
+      "site": "hq-dallas",
+      "hero": true,
+      "device": "target1",
+      "windows_login": "TARGET1\\jwhitcomb",
+      "manager": "mdelacroix"
+    },
+    {
+      "id": "cwhitcomb",
+      "first": "Cynthia",
+      "last": "Whitcomb",
+      "name": "Cynthia Whitcomb",
+      "upn": "cynthia.whitcomb@contoso-labs.example",
+      "sam": "cwhitcomb",
+      "department": "Finance",
+      "title": "Controller",
+      "role": "finance",
+      "site": "hq-dallas",
+      "hero": true,
+      "device": "target1",
+      "windows_login": "TARGET1\\cwhitcomb",
+      "manager": "mdelacroix"
+    },
+    {
+      "id": "jbrandt",
+      "first": "Joey",
+      "last": "Brandt",
+      "name": "Joey Brandt",
+      "upn": "joey.brandt@contoso-labs.example",
+      "sam": "jbrandt",
+      "department": "Operations",
+      "title": "Operations Manager",
+      "role": "operations",
+      "site": "hq-dallas",
+      "hero": true,
+      "device": "target1",
+      "windows_login": "TARGET1\\jbrandt",
+      "remote_days": [
+        5
+      ],
+      "manager": "mdelacroix"
+    },
+    {
+      "id": "lbrandt",
+      "first": "Lucy",
+      "last": "Brandt",
+      "name": "Lucy Brandt",
+      "upn": "lucy.brandt@contoso-labs.example",
+      "sam": "lbrandt",
+      "department": "People",
+      "title": "HR Business Partner",
+      "role": "people",
+      "site": "branch-austin",
+      "device": "ctl-aus-lt-021",
+      "manager": "mdelacroix"
+    },
+    {
+      "id": "sokafor",
+      "first": "Shane",
+      "last": "Okafor",
+      "name": "Shane Okafor",
+      "upn": "shane.okafor@contoso-labs.example",
+      "sam": "sokafor",
+      "department": "Sales",
+      "title": "Account Executive",
+      "role": "sales",
+      "site": "remote",
+      "device": "ctl-rw-lt-021",
+      "manager": "dcalloway"
+    },
+    {
+      "id": "tmarsh",
+      "first": "Trudy",
+      "last": "Marsh",
+      "name": "Trudy Marsh",
+      "upn": "trudy.marsh@contoso-labs.example",
+      "sam": "tmarsh",
+      "department": "Marketing",
+      "title": "Content Lead",
+      "role": "marketing",
+      "site": "remote",
+      "device": "ctl-rw-lt-022",
+      "manager": "rcalloway"
+    },
+    {
+      "id": "mdelacroix",
+      "first": "Marcel",
+      "last": "Delacroix",
+      "name": "Marcel Delacroix",
+      "upn": "marcel.delacroix@contoso-labs.example",
+      "sam": "mdelacroix",
+      "department": "Executive",
+      "title": "Chief Executive Officer",
+      "role": "executive",
+      "site": "hq-dallas",
+      "device": "ctl-dal-lt-021",
+      "vip": true,
+      "manager": null
+    },
+    {
+      "id": "spruitt",
+      "first": "Sctanley",
+      "last": "Pruitt",
+      "name": "Sctanley Pruitt",
+      "upn": "sctanley.pruitt@contoso-labs.example",
+      "sam": "spruitt",
+      "department": "IT",
+      "title": "IT Administrator",
+      "role": "it",
+      "site": "hq-dallas",
+      "device": "ctl-dal-lt-022",
+      "privileged": true,
+      "manager": "mdelacroix"
+    },
+    {
+      "id": "ewhitaker",
+      "first": "Emma",
+      "last": "Whitaker",
+      "name": "Emma Whitaker",
+      "upn": "emma.whitaker@contoso-labs.example",
+      "sam": "ewhitaker",
+      "department": "Executive",
+      "title": "Executive Assistant to the CEO",
+      "role": "executive",
+      "site": "hq-dallas",
+      "device": "ctl-dal-lt-023",
+      "mailbox_delegate_for": "mdelacroix",
+      "manager": "mdelacroix"
+    },
+    {
+      "id": "pnair",
+      "first": "Priya",
+      "last": "Nair",
+      "name": "Priya Nair",
+      "upn": "priya.nair@contoso-labs.example",
+      "sam": "pnair",
+      "department": "Finance",
+      "title": "Senior Accountant",
+      "role": "finance",
+      "site": "hq-dallas",
+      "device": "ctl-dal-lt-024",
+      "manager": "cwhitcomb"
+    },
+    {
+      "id": "hkowalski",
+      "first": "Hannah",
+      "last": "Kowalski",
+      "name": "Hannah Kowalski",
+      "upn": "hannah.kowalski@contoso-labs.example",
+      "sam": "hkowalski",
+      "department": "Finance",
+      "title": "Accounts Payable Specialist",
+      "role": "finance",
+      "site": "branch-austin",
+      "device": "ctl-aus-lt-022",
+      "manager": "cwhitcomb"
+    },
+    {
+      "id": "mreyes",
+      "first": "Marcus",
+      "last": "Reyes",
+      "name": "Marcus Reyes",
+      "upn": "marcus.reyes@contoso-labs.example",
+      "sam": "mreyes",
+      "department": "Engineering",
+      "title": "Software Engineer",
+      "role": "engineering",
+      "site": "branch-austin",
+      "device": "ctl-aus-lt-023",
+      "manager": "jwhitcomb"
+    },
+    {
+      "id": "ohaddad",
+      "first": "Omar",
+      "last": "Haddad",
+      "name": "Omar Haddad",
+      "upn": "omar.haddad@contoso-labs.example",
+      "sam": "ohaddad",
+      "department": "Engineering",
+      "title": "DevOps Engineer",
+      "role": "engineering",
+      "site": "remote",
+      "device": "ctl-rw-lt-023",
+      "manager": "jwhitcomb"
+    },
+    {
+      "id": "mtanaka",
+      "first": "Mei",
+      "last": "Tanaka",
+      "name": "Mei Tanaka",
+      "upn": "mei.tanaka@contoso-labs.example",
+      "sam": "mtanaka",
+      "department": "Engineering",
+      "title": "Data Engineer",
+      "role": "engineering",
+      "site": "branch-austin",
+      "device": "ctl-aus-lt-024",
+      "manager": "jwhitcomb"
+    },
+    {
+      "id": "rpatel",
+      "first": "Raj",
+      "last": "Patel",
+      "name": "Raj Patel",
+      "upn": "raj.patel@contoso-labs.example",
+      "sam": "rpatel",
+      "department": "Engineering",
+      "title": "QA Engineer",
+      "role": "engineering",
+      "site": "remote",
+      "device": "ctl-rw-lt-024",
+      "manager": "jwhitcomb"
+    },
+    {
+      "id": "glindqvist",
+      "first": "Grace",
+      "last": "Lindqvist",
+      "name": "Grace Lindqvist",
+      "upn": "grace.lindqvist@contoso-labs.example",
+      "sam": "glindqvist",
+      "department": "Design",
+      "title": "Product Designer",
+      "role": "design",
+      "site": "branch-austin",
+      "device": "ctl-aus-lt-025",
+      "manager": "jwhitcomb"
+    },
+    {
+      "id": "tbrooks",
+      "first": "Tyler",
+      "last": "Brooks",
+      "name": "Tyler Brooks",
+      "upn": "tyler.brooks@contoso-labs.example",
+      "sam": "tbrooks",
+      "department": "Support",
+      "title": "Support Specialist",
+      "role": "support",
+      "site": "hq-dallas",
+      "device": "ctl-dal-lt-025",
+      "manager": "jbrandt"
+    },
+    {
+      "id": "badeyemi",
+      "first": "Ben",
+      "last": "Adeyemi",
+      "name": "Ben Adeyemi",
+      "upn": "ben.adeyemi@contoso-labs.example",
+      "sam": "badeyemi",
+      "department": "Support",
+      "title": "Support Team Lead",
+      "role": "support",
+      "site": "branch-austin",
+      "device": "ctl-aus-lt-026",
+      "manager": "jbrandt"
+    },
+    {
+      "id": "afontaine",
+      "first": "Andre",
+      "last": "Fontaine",
+      "name": "Andre Fontaine",
+      "upn": "andre.fontaine@contoso-labs.example",
+      "sam": "afontaine",
+      "department": "Sales",
+      "title": "Account Executive",
+      "role": "sales",
+      "site": "branch-austin",
+      "device": "ctl-aus-lt-027",
+      "manager": "dcalloway"
+    },
+    {
+      "id": "smoreno",
+      "first": "Sofia",
+      "last": "Moreno",
+      "name": "Sofia Moreno",
+      "upn": "sofia.moreno@contoso-labs.example",
+      "sam": "smoreno",
+      "department": "Operations",
+      "title": "Logistics Coordinator",
+      "role": "operations",
+      "site": "hq-dallas",
+      "device": "ctl-dal-lt-026",
+      "manager": "jbrandt"
+    },
+    {
+      "id": "lortega",
+      "first": "Luis",
+      "last": "Ortega",
+      "name": "Luis Ortega",
+      "upn": "luis.ortega@contoso-labs.example",
+      "sam": "lortega",
+      "department": "Operations",
+      "title": "Facilities Coordinator",
+      "role": "operations",
+      "site": "branch-austin",
+      "device": "ctl-aus-lt-028",
+      "manager": "jbrandt"
+    },
+    {
+      "id": "npetrova",
+      "first": "Nadia",
+      "last": "Petrova",
+      "name": "Nadia Petrova",
+      "upn": "nadia.petrova@contoso-labs.example",
+      "sam": "npetrova",
+      "department": "Marketing",
+      "title": "Marketing Analyst",
+      "role": "marketing",
+      "site": "remote",
+      "device": "ctl-rw-lt-025",
+      "manager": "rcalloway"
+    },
+    {
+      "id": "csutherland",
+      "first": "Chloe",
+      "last": "Sutherland",
+      "name": "Chloe Sutherland",
+      "upn": "chloe.sutherland@contoso-labs.example",
+      "sam": "csutherland",
+      "department": "Legal",
+      "title": "Corporate Counsel",
+      "role": "legal",
+      "site": "hq-dallas",
+      "device": "ctl-dal-lt-027",
+      "manager": "mdelacroix"
+    }
+  ],
+  "devices": [
+    {
+      "id": "target1",
+      "hostname": "TARGET1",
+      "os": "windows11",
+      "kind": "shared-workstation",
+      "site": "hq-dallas",
+      "binding": {
+        "proxmox_vmid": 200,
+        "central_endpoint_id": "auto",
+        "observed_ip": "10.10.20.250",
+        "rotation": "vm200-heroes"
+      },
+      "note": "Real enrolled VM behind the real Sophos Firewall. Hostname is kept as-is."
+    },
+    {
+      "id": "ctl-aus-lt-021",
+      "hostname": "CTL-AUS-LT-021",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "branch-austin",
+      "owner": "lbrandt"
+    },
+    {
+      "id": "ctl-rw-lt-021",
+      "hostname": "CTL-RW-LT-021",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "remote",
+      "owner": "sokafor"
+    },
+    {
+      "id": "ctl-rw-lt-022",
+      "hostname": "CTL-RW-LT-022",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "remote",
+      "owner": "tmarsh"
+    },
+    {
+      "id": "ctl-dal-lt-021",
+      "hostname": "CTL-DAL-LT-021",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "hq-dallas",
+      "owner": "mdelacroix"
+    },
+    {
+      "id": "ctl-dal-lt-022",
+      "hostname": "CTL-DAL-LT-022",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "hq-dallas",
+      "owner": "spruitt"
+    },
+    {
+      "id": "ctl-dal-lt-023",
+      "hostname": "CTL-DAL-LT-023",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "hq-dallas",
+      "owner": "ewhitaker"
+    },
+    {
+      "id": "ctl-dal-lt-024",
+      "hostname": "CTL-DAL-LT-024",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "hq-dallas",
+      "owner": "pnair"
+    },
+    {
+      "id": "ctl-aus-lt-022",
+      "hostname": "CTL-AUS-LT-022",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "branch-austin",
+      "owner": "hkowalski"
+    },
+    {
+      "id": "ctl-aus-lt-023",
+      "hostname": "CTL-AUS-LT-023",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "branch-austin",
+      "owner": "mreyes"
+    },
+    {
+      "id": "ctl-rw-lt-023",
+      "hostname": "CTL-RW-LT-023",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "remote",
+      "owner": "ohaddad"
+    },
+    {
+      "id": "ctl-aus-lt-024",
+      "hostname": "CTL-AUS-LT-024",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "branch-austin",
+      "owner": "mtanaka"
+    },
+    {
+      "id": "ctl-rw-lt-024",
+      "hostname": "CTL-RW-LT-024",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "remote",
+      "owner": "rpatel"
+    },
+    {
+      "id": "ctl-aus-lt-025",
+      "hostname": "CTL-AUS-LT-025",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "branch-austin",
+      "owner": "glindqvist"
+    },
+    {
+      "id": "ctl-dal-lt-025",
+      "hostname": "CTL-DAL-LT-025",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "hq-dallas",
+      "owner": "tbrooks"
+    },
+    {
+      "id": "ctl-aus-lt-026",
+      "hostname": "CTL-AUS-LT-026",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "branch-austin",
+      "owner": "badeyemi"
+    },
+    {
+      "id": "ctl-aus-lt-027",
+      "hostname": "CTL-AUS-LT-027",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "branch-austin",
+      "owner": "afontaine"
+    },
+    {
+      "id": "ctl-dal-lt-026",
+      "hostname": "CTL-DAL-LT-026",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "hq-dallas",
+      "owner": "smoreno"
+    },
+    {
+      "id": "ctl-aus-lt-028",
+      "hostname": "CTL-AUS-LT-028",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "branch-austin",
+      "owner": "lortega"
+    },
+    {
+      "id": "ctl-rw-lt-025",
+      "hostname": "CTL-RW-LT-025",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "remote",
+      "owner": "npetrova"
+    },
+    {
+      "id": "ctl-dal-lt-027",
+      "hostname": "CTL-DAL-LT-027",
+      "os": "windows11",
+      "kind": "laptop",
+      "site": "hq-dallas",
+      "owner": "csutherland"
+    }
+  ],
+  "rotations": {
+    "vm200-heroes": {
+      "device": "target1",
+      "proxmox_vmid": 200,
+      "mode": "sequential-rdp",
+      "members": [
+        "dcalloway",
+        "rcalloway",
+        "jwhitcomb",
+        "cwhitcomb",
+        "jbrandt"
+      ],
+      "session_minutes": [
+        25,
+        40
+      ],
+      "gap_minutes": [
+        3,
+        8
+      ],
+      "cycles_per_day": 2,
+      "window": {
+        "start": "08:30",
+        "end": "17:30"
+      },
+      "logon": "local-account",
+      "note": "Windows 11 allows one interactive session at a time; members sign in one after another.",
+      "launcher_apps": [
+        "copilot",
+        "chatgpt",
+        "perplexity",
+        "character-ai",
+        "deepseek",
+        "claude",
+        "gemini",
+        "poe",
+        "kimi",
+        "elevenlabs",
+        "firefly"
+      ]
+    }
+  },
+  "directory": {
+    "source": "entra-sync",
+    "create_custom_users": false,
+    "assign_logins_from_rotation": true,
+    "groups": [
+      "Executive",
+      "Sales",
+      "Marketing",
+      "Engineering",
+      "Finance",
+      "Operations",
+      "IT",
+      "AI Pilot"
+    ]
+  },
+  "identity": {
+    "entra_tenant": "real-lab",
+    "tenant_domain": "contoso-labs.example",
+    "itdr_license": "installed",
+    "posture_story": {
+      "privileged_user": "spruitt",
+      "vip_target": "mdelacroix",
+      "delegate": "ewhitaker"
+    }
+  },
+  "storylines": {
+    "shadow-ai-adoption": {
+      "enabled": true
+    },
+    "bec-ceo-mailbox": {
+      "enabled": false,
+      "victim": "mdelacroix",
+      "delegate": "ewhitaker",
+      "forward_to": "accounts-payable@external.example",
+      "weekday": 3
+    },
+    "overhelpful-admin": {
+      "enabled": false,
+      "actor": "spruitt",
+      "note": "Sctanley grants himself extra roles, resets MFA for others, signs in from a new country."
+    }
+  },
+  "emission": {
+    "intensity": "normal",
+    "live_jitter_s": [
+      0,
+      4
+    ],
+    "max_records_per_second": 50,
+    "backfill_days_max": 30,
+    "syslog": {
+      "host": "COLLECTOR_IP",
+      "port": 514,
+      "protocol": "udp"
+    }
+  },
+  "single_user": {
+    "id": "demo",
+    "display": "TARGET1 demo user",
+    "windows_login": "TARGET1\\demo",
+    "upn": null,
+    "device": "target1",
+    "note": "The local account already signed in on VM 200 (per VM200-browser-and-Fusion-results). Used for the detections-first pilot, before the 25 Entra users and the hero rotation exist."
+  }
+}

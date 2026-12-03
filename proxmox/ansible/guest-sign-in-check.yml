@@ -1,0 +1,9 @@
+---
+# Signs in to one Windows guest over WinRM and changes nothing.
+# LabOps runs this when an administrator asks it to check a saved sign-in.
+- name: Check that the saved Windows sign-in is accepted
+  hosts: windows
+  gather_facts: false
+  tasks:
+    - name: Sign in
+      ansible.windows.win_ping:

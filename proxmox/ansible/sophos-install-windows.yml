@@ -1,0 +1,35 @@
+---
+# Installs Sophos endpoint protection in one Windows guest.
+#
+# LabOps runs this from the Protection tab of an instance. The installer link comes from the
+# connected Sophos tenant at the moment of the job and carries a registration token, so the task
+# output is never logged. Sophos publishes no checksum for the installer; this checks that the
+# downloaded file has a valid Authenticode signature from Sophos before running it.
+#
+# The installer finishing is not enrollment. LabOps checks Sophos for the device afterwards.
+- name: Install Sophos protection on one explicitly selected Windows lab target
+  hosts: windows
+  gather_facts: false
+  tasks:
+    - name: Download, verify and run the Sophos installer
+      no_log: true
+      ansible.windows.win_shell: |
+        $ErrorActionPreference = 'Stop'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $isServer = (Get-CimInstance Win32_OperatingSystem).ProductType -ne 1
+        $url = if ($isServer) { '{{ sophos_server_url }}' } else { '{{ sophos_computer_url }}' }
+        if (-not $url) { throw 'Sophos offers no installer for this kind of Windows' }
+        $dir = Join-Path $env:SystemRoot 'Temp\LabOpsSophos'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $file = Join-Path $dir 'SophosSetup.exe'
+        try {
+          Invoke-WebRequest -Uri $url -OutFile $file -UseBasicParsing
+          $signature = Get-AuthenticodeSignature -FilePath $file
+          if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Sophos') { throw 'The installer is not signed by Sophos' }
+          $arguments = @('--quiet', '--devicegroup={{ sophos_group }}')
+          if ('{{ sophos_gold_image | bool | lower }}' -eq 'true') { $arguments += '--goldimage' }
+          $process = Start-Process -FilePath $file -ArgumentList $arguments -Wait -PassThru
+          if ($process.ExitCode -ne 0) { throw "The installer exited with code $($process.ExitCode)" }
+        } finally {
+          Remove-Item -Force -ErrorAction SilentlyContinue $file
+        }

@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="light dark">
+  <title>LabOps</title>
+  <link rel="icon" href="assets/icon.png">
+  <link rel="stylesheet" href="shared.css?v=ch2">
+  <script src="ai-event.js" defer></script>
+  <script src="fusion-simulations.js?v=ch1" defer></script>
+  <script src="shared.js?v=mt2" defer></script>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <div class="app">
+    <nav class="rail" aria-label="Main">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span>
+        <span class="wordmark">LabOps</span>
+      </div>
+      <p class="rail-caption">Workspace</p>
+      <div class="rail-links">
+        <button class="nav-link active" type="button" data-view="lab"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="6" cy="7" r="2.2"/><circle cx="6" cy="17" r="2.2"/><path d="M12 7h8M12 17h8"/></svg><span>Lab</span><i id="navLabCount" class="nav-count"></i></button>
+        <button class="nav-link" type="button" data-view="library"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9z"/></svg><span>Library</span><i id="navLibraryCount" class="nav-count"></i></button>
+        <button class="nav-link" type="button" data-view="simulations"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7v10m4-13v16m5-12v8m5-11v14m4-10v6"/></svg><span>Simulations</span></button>
+        <button class="nav-link" type="button" data-view="activity"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg><span>Activity</span><i id="navActivityCount" class="nav-count"></i></button>
+        <button class="nav-link" type="button" data-view="system"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h2M10 17h10"/><circle cx="16" cy="7" r="2"/><circle cx="8" cy="17" r="2"/></svg><span>System</span></button>
+      </div>
+      <div id="railList" class="rail-list" aria-label="Instance switcher"></div>
+      <div class="rail-foot">
+        <span id="modeBadge" class="env-pill"><span class="dot"></span><span>Connecting</span></span>
+        <span id="mutationLabel" class="env-note">Checking access</span>
+      </div>
+    </nav>
+
+    <div class="stage">
+      <header class="top">
+        <div class="top-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">LabOps</span></div>
+        <div class="breadcrumb" aria-label="Current location"><span>Workspace</span><b aria-hidden="true">/</b><strong id="currentPlace">Lab</strong></div>
+        <div title="Generated locally. No Proxmox host is connected." id="demoBanner" class="demo-banner hidden"><strong>Synthetic demo</strong></div>
+        <div class="top-actions">
+          <button id="deployBtn" disabled title="Deploy a machine" class="btn btn-primary rail-deploy" type="button"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Deploy a machine</span></button>
+          <span id="lastUpdated" class="updated">Not loaded</span>
+          <button id="refreshBtn" class="icon-btn" type="button" aria-label="Refresh" title="Refresh"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.6-5.9M20 4v5h-5"/></svg></button>
+          <div class="menu-wrap" id="navWrap">
+            <button class="icon-btn" id="navBtn" type="button" aria-expanded="false" aria-controls="navMenu" aria-label="Account menu"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="3.5"/><path d="M5 20c1.2-3.6 4-5 7-5s5.800 1.400 7 5"/></svg></button>
+            <div class="menu" id="navMenu" hidden>
+              <p id="accountName" class="menu-label"></p>
+              <form id="appearanceForm" class="appearance" aria-label="Appearance" autocomplete="off">
+                <fieldset>
+                  <legend>Skin</legend>
+                  <div class="skin-choices">
+                    <label><input type="radio" name="skin" value="indigo" checked><i class="swatch indigo" aria-hidden="true"></i>Indigo</label>
+                    <label><input type="radio" name="skin" value="sonar"><i class="swatch sonar" aria-hidden="true"></i>Sonar</label>
+                    <label><input type="radio" name="skin" value="pocket-arcade"><i class="swatch arcade" aria-hidden="true"></i>Pocket Arcade</label>
+                    <label><input type="radio" name="skin" value="lava-lamp"><i class="swatch lava" aria-hidden="true"></i>Lava Lamp</label>
+                  </div>
+                </fieldset>
+                <fieldset>
+                  <legend>Color mode</legend>
+                  <div class="mode-choices">
+                    <label><input type="radio" name="mode" value="system" checked>System</label>
+                    <label><input type="radio" name="mode" value="light">Light</label>
+                    <label><input type="radio" name="mode" value="dark">Dark</label>
+                  </div>
+                </fieldset>
+              </form>
+              <button id="changeMyPassword" class="menu-item" type="button">Change my password</button>
+              <button id="lockBtn" class="menu-item" type="button">Sign out</button>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      <main id="main" class="main" tabindex="-1">
+        <section id="lab" class="view active" aria-labelledby="labTitle">
+          <header class="view-head">
+            <div><h1 id="labTitle">Lab overview</h1><p id="labSummary" class="lede">Loading your instances…</p></div>
+          </header>
+          <section id="gettingStarted" class="card getting-started" aria-labelledby="gettingStartedTitle" hidden></section>
+          <div id="attention" class="attention"></div>
+          <div id="nodes" class="capacity" aria-label="Host capacity"></div>
+          <div class="inventory-heading"><h2>Instances</h2><span id="instanceTotal" class="count-tag"></span></div>
+          <div id="inventoryStatus" class="inventory-status" tabindex="-1" hidden><strong id="inventoryWarning" role="status"></strong><span id="inventoryTime"></span><button type="button" class="btn small" id="inventoryRetry" hidden>Retry</button></div>
+          <div id="labToolbar" class="toolbar">
+            <div class="seg" role="group" aria-label="Filter instances">
+              <button type="button" class="seg-btn active" data-lab-filter="all">All</button>
+              <button type="button" class="seg-btn" data-lab-filter="running">Running</button>
+              <button type="button" class="seg-btn" data-lab-filter="stopped">Stopped</button>
+            </div>
+            <label class="search"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><span class="sr-only">Search instances</span><input id="labSearch" type="search" placeholder="Search by name or ID" autocomplete="off"></label>
+            <button id="selectModeBtn" class="btn small" type="button" aria-pressed="false">Select for deletion</button>
+          </div>
+          <p id="bulkHelp" class="footnote hidden">Select stopped instances to delete. Shut down running instances first.</p>
+          <div id="labOverview" class="inst-list" aria-label="Instances"></div>
+          <div id="labListHome"><div id="machineList"><div id="vms" class="inst-list"></div>
+          </div></div>
+          <div id="bulkBar" class="bulk-bar hidden"><span id="bulkCount" role="status">0 selected</span><button id="bulkDeleteBtn" class="btn btn-danger" type="button" disabled>Delete selected</button></div>
+          <div id="labApps"></div>
+          <div id="labHistory"></div>
+          <div id="assignedWorkspace"><header class="view-head"><h1 id="assignedTitle" tabindex="-1">Assigned machines</h1></header><div id="assignedList" class="people-list"></div></div>
+        </section>
+
+        <section id="library" class="view" aria-labelledby="libraryTitle">
+          <header class="view-head"><h1 id="libraryTitle">Library</h1></header>
+          <label class="library-picker">Library section<select id="librarySection"></select></label>
+          <div class="tabs" role="tablist" aria-label="Library sections">
+            <button type="button" id="templatesTab" role="tab" aria-controls="templatesPanel" class="tab active" data-lib-tab="templates">Templates <i id="tabTemplates"></i></button>
+            <button type="button" id="softwareTab" role="tab" aria-controls="softwareCatalog" class="tab" data-lib-tab="software">Software</button>
+            <button type="button" id="signinsTab" role="tab" aria-controls="signinsPanel" class="tab" data-lib-tab="signins">Guest sign-ins</button>
+            <button type="button" id="buildsTab" role="tab" aria-controls="buildsPanel" class="tab" data-lib-tab="builds">Image builds <i id="tabBuilds"></i></button>
+            <button type="button" id="mediaTab" role="tab" aria-controls="mediaPanel" class="tab" data-lib-tab="media">Installer media <i id="tabMedia"></i></button>
+            <button type="button" id="appsTab" role="tab" aria-controls="appsPanel" class="tab" data-lib-tab="apps">Lab services <i id="tabApps"></i></button>
+          </div>
+          <div class="lib-pane" id="templatesPanel" role="tabpanel" aria-labelledby="templatesTab" data-lib-pane="templates">
+            <header class="library-heading"><h2>VM templates</h2><button id="addLibraryBtn" class="btn small" type="button">Add template</button></header>
+            <div class="library-list library-templates">
+              <div id="libraryEntries"></div>
+              <div id="templateList"></div>
+            </div>
+            <p id="librarySourcePolicy" class="footnote">Proxmox keeps each template and its disks. LabOps never deletes them automatically.</p>
+          </div>
+          <div class="lib-pane hidden" id="buildsPanel" role="tabpanel" aria-labelledby="buildsTab" data-lib-pane="builds">
+            <header class="library-heading"><h2>Image builds</h2><button id="createImageBtn" class="btn small" type="button" data-new-build>Build an image</button></header>
+            <div id="imageBuildList"></div>
+          </div>
+          <div id="softwareCatalog" class="lib-pane hidden" role="tabpanel" aria-labelledby="softwareTab" data-lib-pane="software">
+            <header class="library-heading"><h2>Built-in software</h2></header>
+            <div id="chromeCatalog"></div>
+            <section id="librarySophos" hidden></section>
+            <section id="installersCard" aria-labelledby="customInstallersTitle">
+              <header class="library-heading"><h2 id="customInstallersTitle" tabindex="-1">Custom installers</h2></header>
+              <div id="installerList" class="library-list"></div>
+            </section>
+          </div>
+          <div class="lib-pane hidden" id="mediaPanel" role="tabpanel" aria-labelledby="mediaTab" data-lib-pane="media">
+            <div id="imageList"></div>
+            <p class="footnote">To add media, upload the file under ISO Images in Proxmox storage, then refresh LabOps.</p>
+          </div>
+          <div class="lib-pane hidden" id="signinsPanel" role="tabpanel" aria-labelledby="signinsTab" data-lib-pane="signins">
+            <header class="library-heading"><h2>Saved guest sign-ins</h2><button id="newGuestProfile" type="button" class="btn small">Add guest sign-in</button></header>
+            <div id="guestProfileList" class="library-list" aria-live="polite"></div>
+          </div>
+          <div class="lib-pane hidden" id="appsPanel" role="tabpanel" aria-labelledby="appsTab" data-lib-pane="apps">
+            <header class="library-heading"><h2>Lab services</h2></header>
+            <div id="labResourceTargets" class="library-list"></div>
+          </div>
+        </section>
+
+        <section id="simulations" class="view" aria-labelledby="simTitle">
+          <header class="view-head"><div><h1 id="simTitle">Fusion Simulations</h1><p class="lede">Experimental</p></div><details class="sim-help"><summary id="simConnectionTitle">Fusion connection</summary><p id="simConnection"></p><a href="#/system/sophos">Fusion settings</a></details></header>
+          <p id="simMessage" role="status"></p>
+          <div id="simDetectPack"></div>
+        </section>
+        <section id="activity" class="view" aria-labelledby="activityTitle">
+          <header class="view-head">
+            <div><h1 id="activityTitle">Activity</h1></div>
+          </header>
+          <div id="activitySummary" class="activity-summary"></div>
+          <section id="consoleCleanup" class="task-group" aria-label="Console cleanup" hidden></section>
+          <button type="button" id="activityReturn" class="text-link" hidden>Return to Lab</button>
+          <p id="taskRouteStatus" role="status"></p>
+          <div id="taskList"></div>
+        </section>
+
+        <section id="system" class="view" aria-labelledby="systemTitle">
+          <header class="view-head">
+            <div><h1 id="systemTitle">System</h1></div>
+          </header>
+          <div class="system-index" role="tablist" aria-label="System sections">
+            <button type="button" class="tab active" role="tab" id="tab-overview" aria-controls="system-overview" aria-selected="true" tabindex="0" data-system-tab="overview">Overview</button>
+            <button type="button" class="tab" role="tab" id="tab-proxmox" aria-controls="system-proxmox" aria-selected="false" tabindex="-1" data-system-tab="proxmox">Proxmox</button>
+            <button type="button" class="tab" role="tab" id="tab-people" aria-controls="system-people" aria-selected="false" tabindex="-1" data-system-tab="people">People</button>
+            <button type="button" class="tab" role="tab" id="tab-sophos" aria-controls="system-sophos" aria-selected="false" tabindex="-1" data-system-tab="sophos">Sophos Fusion</button>
+          </div>
+          <div id="system-overview" role="tabpanel" aria-labelledby="tab-overview" tabindex="0">
+            <div class="sys-grid" id="healthSection">
+              <div class="card"><h2>Service health</h2><div id="serviceHealth" class="rows"></div></div>
+              <div class="card"><h2>This installation</h2><dl class="facts"><div><dt>Proxmox connection</dt><dd id="settingsConnection">Loading…</dd></div><div><dt>Data</dt><dd id="settingsMode">Loading…</dd></div><div><dt>Changes</dt><dd id="settingsMutations">Loading…</dd></div><div><dt>Remote console</dt><dd id="settingsConsole">Loading…</dd></div></dl></div>
+              <div class="card" id="updatesCard"><h2>Software updates</h2><div id="updatesPanel" class="rows"><p class="muted">Loading…</p></div></div>
+            </div>
+            <div id="permissionAttention" class="permission-attention" hidden></div>
+          </div>
+          <div id="system-proxmox" role="tabpanel" aria-labelledby="tab-proxmox" tabindex="0" hidden>
+            <section id="settings" class="sys-section" aria-labelledby="settingsTitle">
+              <div class="connect-head">
+                <div>
+                  <p id="setupStepLabel" class="setup-step hidden">Step 2 of 3</p>
+                  <div class="connection-heading"><h2 id="settingsTitle" tabindex="-1" class="section-title">Proxmox connection</h2>
+                    <button id="proxmoxHelpBtn" class="help-trigger" aria-label="Proxmox connection help" aria-haspopup="dialog" type="button"><span aria-hidden="true">?</span></button>
+                  </div>
+                  <p id="settingsLede" class="lede">New connections are read-only until you turn on management.</p>
+                </div>
+                <button id="skipConnectBtn" class="btn hidden" type="button">Skip and add later</button>
+              </div>
+              <div id="wizardReview" class="connect-status"></div>
+              <div class="actions"><button id="activateSettingsBtn" class="btn hidden" type="button">Apply saved connection</button></div>
+              <div id="adminSetupCard" class="card step"><div class="step-head"><h3 id="adminSetupTitle">Let LabOps set it up</h3></div>
+                <dl id="connectionFacts" class="facts hidden"></dl>
+                <p id="adminSetupText">Sign in as a Proxmox administrator to create the LabOps user, role and API token.</p>
+                <div class="actions"><button id="proxmoxAdminBtn" class="btn btn-primary" type="button">Set up Proxmox for me</button><button id="changeConnectionBtn" class="btn hidden" type="button" aria-expanded="false" aria-controls="connectionEditor">Change connection</button><button id="proxmoxAdminForget" class="btn btn-quiet hidden" type="button">Forget the sign-in</button></div>
+              </div>
+              <div id="connectionEditor">
+              <details id="tokenHelp" class="card disclosure"><summary>I’d rather create the token myself</summary><div class="prose">
+                <p>Open a shell on your Proxmox host (in the Proxmox web interface, select the node, then <strong>Shell</strong>) and paste these four lines. They create a user that can only read, and a token for it.</p>
+                <pre id="tokenScript" class="script" tabindex="0" aria-label="Commands to create a read-only Proxmox token">pveum role add LabOpsReadOnly --privs "Sys.Audit VM.Audit Datastore.Audit"
+pveum user add labops@pve --comment "LabOps read-only"
+pveum acl modify / --users labops@pve --roles LabOpsReadOnly
+pveum user token add labops@pve labops --privsep 0</pre>
+                <div class="actions"><button id="copyTokenScript" class="btn small" type="button">Copy commands</button></div>
+                <p>The last line prints a table. Copy <strong>full-tokenid</strong> and <strong>value</strong> into the form below. Proxmox shows the value only once.</p>
+              </div></details>
+              <div class="card step"><div class="step-head"><span class="step-num">1</span><h3>Address and token</h3><span id="wizardConnectionBadge" class="chip">Not saved</span></div>
+                <form id="proxmoxConnectionForm" class="form">
+                  <label>Proxmox address<input id="proxmoxEndpoint" type="text" inputmode="url" placeholder="10.0.0.10" autocomplete="off" autocapitalize="off" spellcheck="false" required></label>
+                  <div class="field-grid two"><label>Dedicated API token ID<input id="proxmoxTokenId" type="text" placeholder="labops@pve!labops" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><label>Token secret <small>sent once; never returned</small><input id="proxmoxTokenSecret" type="password" autocomplete="new-password" minlength="16" maxlength="512" required></label></div>
+                  <p class="hint"><strong>Use a dedicated token here.</strong> Do not enter a root password.</p>
+                  <p id="wizardConnectionError" class="form-error" role="alert"></p>
+                  <div class="actions"><button id="saveConnectionBtn" class="btn btn-primary" type="submit">Connect</button><button id="testConnectionBtn" class="btn" type="button" disabled>Check again</button></div>
+                </form>
+                <div id="connectionDiagnostics" class="connect-result" aria-live="polite"></div>
+              </div>
+              <div id="scopeCard" class="card step hidden"><div class="step-head"><span class="step-num">2</span><h3>Choose what LabOps can see</h3><span id="wizardActivationBadge" class="chip">Not connected</span></div>
+                <form id="scopeForm" class="form"><p>Choose what LabOps can see. Select at least one host.</p><div id="scopeChoices" class="scope-choices"></div><p id="scopeError" class="form-error" role="alert"></p><div class="actions"><button id="scopeSubmit" class="btn btn-primary" type="submit">Save and connect</button></div></form>
+              </div>
+              </div>
+            </section>
+
+
+            <details id="permissionsSection" class="card disclosure">
+              <summary id="permissionsTitle">Proxmox permissions</summary>
+              <div class="permission-workspace">
+                <div class="permission-toolbar">
+                  <div id="permissionSelector"></div>
+                  <button type="button" class="btn small" id="refreshPermissions" hidden>Check again</button>
+                </div>
+                <div id="vmPermissions" class="permission-report"></div>
+                <p id="permissionMessage" class="permission-message" role="status"></p>
+                <button id="manualTokenRepair" class="btn small" type="button" hidden>Review token repair</button>
+              </div>
+            </details>
+            <div class="card" id="storageCard"><h2>Storage</h2><div id="storageList" class="table-wrap"></div></div>
+          </div>
+          <div id="system-people" role="tabpanel" aria-labelledby="tab-people" tabindex="0" hidden>
+            <section id="peopleSection" class="sys-section" aria-labelledby="peopleTitle">
+              <div class="sub-head"><h2 id="peopleTitle">People</h2><button type="button" class="btn small btn-primary" id="addPerson"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add user</button></div>
+              <p class="lede">LabOps accounts and machine access.</p>
+              <div id="peopleList" class="people-list"></div>
+              <details id="peopleHistory" hidden><summary>Recent account changes</summary><ul id="peopleChanges"></ul></details>
+            </section>
+          </div>
+          <div id="system-sophos" role="tabpanel" aria-labelledby="tab-sophos" tabindex="0" hidden>
+            <div id="sophosSetupHead" class="connect-head setup-only">
+              <div><p class="setup-step">Step 3 of 3</p><h2 id="sophosSetupTitle" class="section-title" tabindex="-1">Connect Sophos Fusion (optional)</h2>
+                <p class="lede">Connect a Sophos Central / Fusion tenant to see protection status and send simulations. Everything else works without it, and you can add it later under System → Sophos Fusion.</p></div>
+              <div class="actions"><button id="skipSophosBtn" class="btn" type="button">Skip and add later</button><button id="finishSetupBtn" class="btn btn-primary" type="button">Finish setup</button></div>
+            </div>
+            <div class="card" id="sophosCard"><h2 tabindex="-1">Sophos Fusion <small>formerly Sophos Central</small></h2><div id="sophosStatus"></div></div>
+            <section class="card" id="aiPilotCard" aria-labelledby="aiPilotHeading">
+              <h2 id="aiPilotHeading">AI Defense event simulation</h2>
+              <p class="muted">Configure HTTP Ingest once for the connected test tenant. Preview the synthetic firewall event before sending it.</p>
+              <div class="actions"><button class="btn small" id="aiAuthorizeTenant" type="button" hidden>Configure HTTP Ingest</button><button class="btn small" data-view="simulations" type="button">Open simulations</button><button class="btn small" id="previewAiEvent" type="button">Preview ChatGPT event</button></div>
+            </section>
+          </div>
+        </section>
+      </main>
+    </div>
+  </div>
+
+  <div id="sheetScrim" class="scrim hidden"></div>
+  <aside id="sheet" class="sheet" aria-labelledby="sheetTitle" aria-hidden="true" tabindex="-1">
+    <div id="sheetBody" class="sheet-body"></div>
+  </aside>
+
+  <div id="notice" class="toast hidden" role="status" aria-live="polite"></div>
+
+  <dialog id="personDialog" class="modal" aria-labelledby="personTitle">
+    <form id="personForm" method="dialog" autocomplete="off">
+      <h2 id="personTitle">Add user</h2>
+      <label id="personNameField">Username<input id="personName" minlength="3" maxlength="63" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{2,62}" autocapitalize="none" spellcheck="false"></label>
+      <label id="personActionField">Account action<select id="personAction"></select></label>
+      <div id="personAccess">
+        <label>Role<select id="personRole"><option value="operator">Operator · assigned machines</option><option value="owner">Owner · all machines and settings</option></select></label>
+        <fieldset id="personMachines"><legend>Assigned machines</legend><div id="personVmChoices"></div><div id="personAssignmentStatus" role="status"></div></fieldset>
+      </div>
+      <label id="personTempField">Temporary password<input id="personTemp" type="password" minlength="12" maxlength="128" autocomplete="new-password"><small>Share privately. This person chooses their own password at first sign-in.</small></label>
+      <p id="personEffect" class="muted"></p>
+      <label>Your owner password<input id="personOwnerPassword" type="password" maxlength="128" autocomplete="current-password" required></label>
+      <p id="personError" class="form-error" role="alert"></p>
+      <div class="actions end"><button class="btn btn-quiet" value="cancel" formnovalidate>Cancel</button><button id="savePerson" class="btn btn-primary">Create user</button></div>
+    </form>
+  </dialog>
+  <dialog id="ownPasswordDialog" class="modal" aria-labelledby="ownPasswordTitle">
+    <form method="dialog" id="ownPasswordForm">
+      <h2 id="ownPasswordTitle">Change your password</h2><p id="passwordReason"></p>
+      <label>Current password<input id="currentPersonalPassword" type="password" autocomplete="current-password" maxlength="128" required></label>
+      <label>New password<input id="newPersonalPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+      <label>Confirm new password<input id="confirmPersonalPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label>
+      <p id="ownPasswordError" class="form-error" role="alert"></p>
+      <div class="actions end"><button id="passwordBack" type="button" class="btn btn-quiet">Cancel</button><button id="ownPasswordSave" class="btn btn-primary">Change password</button></div>
+    </form>
+  </dialog>
+  <dialog id="authDialog" class="modal auth-modal" aria-labelledby="authTitle">
+    <div id="loginPanel"><form method="dialog" id="authForm"><div class="modal-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">LabOps</span></div><h2 id="authTitle">Sign in to LabOps</h2><label>Username<input id="username" type="text" autocomplete="username" minlength="3" maxlength="63" required autofocus></label><label>Password<input id="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></label><p id="loginStatus" class="hidden" role="status"></p><p id="authError" class="form-error" role="alert"></p><button id="loginButton" value="default" class="btn btn-primary full">Sign in</button></form></div>
+    <div id="setupPanel" class="hidden"><form method="dialog" id="setupForm"><div class="modal-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">LabOps</span></div><h2>Create your LabOps administrator</h2><p>Use a new password for this LabOps account.</p><div id="setupModeNote" class="hint"></div><label>Administrator username<input id="setupUsername" type="text" autocomplete="username" minlength="3" maxlength="63" pattern="[A-Za-z0-9](?:[A-Za-z0-9._]|-){2,62}" required></label><label>Password <small>12–128 characters</small><input id="setupPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><label>Confirm password<input id="setupConfirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><p id="setupError" class="form-error" role="alert"></p><button id="setupButton" value="default" class="btn btn-primary full">Create administrator</button><p class="recovery-note">Recovery: <code>make setup-admin</code></p></form></div>
+    <div id="setupSuccess" class="hidden setup-success" role="status"><span class="success-mark">✓</span><h2>Account created</h2><div id="setupNextStep" class="hint"></div><button id="continueToLogin" type="button" class="btn btn-primary full">Continue to sign in</button></div>
+    <div id="pairingPanel" class="hidden"><form method="dialog" id="pairingForm"><div class="modal-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">LabOps</span></div><h2>Pair with the local owner</h2><p>On the LabOps machine, the owner runs <code>make lan-pairing</code>. Enter the short-lived one-use code here before creating the first account.</p><label>Pairing code<input id="pairingCode" type="text" autocomplete="one-time-code" maxlength="32" required></label><p id="pairingError" class="form-error" role="alert"></p><button id="pairingButton" class="btn btn-primary full">Pair this browser</button></form></div>
+    <div id="setupUnavailable" class="hidden"><h2>Finish setup on this machine</h2><p>Open the approved loopback URL, or use <code>make setup-admin</code>.</p></div>
+  </dialog>
+
+  <dialog id="simApps" class="modal sim-dialog" aria-labelledby="simAppsTitle"><h2 id="simAppsTitle">Choose AI apps</h2>
+    <label>Find an app<input id="simSearch" type="search" placeholder="Search by app or group"></label>
+    <div id="simOptions"></div><p id="simMatches" hidden>No matching apps.</p>
+    <div class="actions"><span id="simAppCount" role="status"></span><button id="simClear" class="btn btn-quiet" type="button">Clear apps</button><button id="simDone" class="btn btn-primary" type="button">Done</button></div></dialog>
+  <dialog id="simReviewDialog" class="modal sim-dialog" aria-labelledby="simReviewTitle"><h2 id="simReviewTitle">Review simulation</h2>
+    <p id="simReviewTarget"></p><p id="simReviewTiming"></p><ul id="simReviewList"></ul>
+    <details id="simSample"><summary>ChatGPT firewall record</summary><pre id="simRaw"></pre></details>
+    <div id="simPilots"></div>
+    <template id="simPilotTemplate"><details class="sim-pilot">
+      <summary data-title></summary><p data-actor></p><p data-source-name></p><ol data-timeline></ol>
+      <p><span data-trace-label></span> <code data-trace></code></p>
+      <details><summary data-format>Raw source records (JSON Lines)</summary><pre data-source></pre></details>
+    </details></template>
+    <p id="simConsequence"></p><label id="simConsentLabel"><input id="simConsent" type="checkbox"> I confirm this is my test tenant.</label>
+    <p id="simError" role="status"></p><div class="actions"><button id="simBack" class="btn" type="button">Back to editing</button><button id="simSaveDraft" class="btn" type="button">Save preview draft</button><button id="simEnable" class="btn btn-primary" type="button"></button></div></dialog>
+  <dialog id="aiEventDialog" class="modal" aria-labelledby="aiEventTitle">
+    <div class="ai-pilot-body">
+      <header><h2 id="aiEventTitle" tabindex="-1" autofocus>ChatGPT firewall event</h2>
+        <p id="aiFileSize"></p>
+      </header>
+      <dl class="facts" id="aiEventFacts"></dl>
+      <details class="explain" id="aiEventDetails">
+        <summary>Raw firewall event</summary>
+        <p>The source IP identifies the workstation in this log. The workstation name is a label in LabOps.</p>
+        <pre id="aiEventRaw" class="script"></pre>
+      </details>
+      <section class="ai-pilot-upload" aria-labelledby="aiUploadTitle">
+        <h3 id="aiUploadTitle" tabindex="-1">Event delivery</h3>
+        <dl id="aiPilotReceipt" class="facts" aria-live="polite" aria-atomic="true"></dl>
+        <p id="aiPilotStatus" role="status"></p>
+        <div class="actions" id="aiPilotActions">
+          <button class="btn small" id="aiPrepare" type="button" hidden>Configure HTTP Ingest</button>
+          <button class="btn small" id="aiCheck" type="button" hidden>Check Fusion activity</button>
+          <button class="btn small" id="aiRefresh" type="button" hidden>Refresh upload status</button>
+        </div>
+        <form id="aiSendForm" autocomplete="off" hidden>
+          <label class="check-line"><input id="aiConfirm" type="checkbox" required> I confirm the connected Fusion tenant is my test tenant.</label>
+          <div class="actions">
+            <button class="btn btn-primary" id="aiSend" type="submit">Send one event</button>
+          </div>
+        </form>
+      </section>
+      <div class="actions end">
+        <a id="downloadAiEvent" class="btn">Download .log</a>
+        <button id="aiDone" class="btn" type="button">Done</button>
+      </div>
+    </div>
+  </dialog>
+
+  <dialog id="profileDialog" class="modal" aria-labelledby="profileTitle">
+    <form method="dialog" id="profileForm">
+      <button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button>
+      <h2 id="profileTitle">Add guest sign-in</h2>
+      <label>Name<input id="profileLabel" maxlength="80" placeholder="Windows demo user" required></label>
+      <label>Guest platform<select id="profilePlatform"><option>Windows</option><option>Linux</option><option>Other</option></select></label>
+      <label>Guest username<input id="profileUsername" maxlength="128" autocomplete="off" required></label>
+      <label id="profileDomainField">Windows domain <small>optional</small><input id="profileDomain" maxlength="128" autocomplete="off"></label>
+      <label>Password<input id="profilePassword" type="password" maxlength="512" autocomplete="new-password" required></label>
+      <p class="hint" id="profileHelp"></p><p class="form-error" id="profileError" role="alert"></p>
+      <div class="actions end"><button value="cancel" formnovalidate class="btn btn-quiet">Cancel</button><button class="btn btn-primary" id="saveGuestProfile" type="submit">Save sign-in</button></div>
+    </form>
+  </dialog>
+  <dialog id="credentialDialog" class="modal" aria-labelledby="credentialTitle">
+    <form method="dialog" id="credentialForm">
+      <button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button>
+      <h2 id="credentialTitle">Guest sign-in</h2><p id="credentialTarget" class="modal-sub"></p>
+      <p id="credentialState" class="credential-state">Not configured</p>
+      <input id="credentialKind" type="hidden"><input id="credentialId" type="hidden">
+      <label id="credentialSourceField" hidden>Use sign-in<select id="credentialSource"><option value="">Enter a sign-in for this target</option></select></label>
+      <fieldset id="credentialManual" class="guest-signin-fields">
+        <label>Username<input id="credentialUsername" type="text" autocomplete="username" maxlength="128" required></label>
+        <label>Windows domain <small>optional</small><input id="credentialDomain" type="text" autocomplete="organization" maxlength="128"></label>
+        <label>Password <small>write only · never shown again</small><input id="credentialPassword" type="password" autocomplete="new-password" maxlength="512" required></label>
+      </fieldset>
+      <p class="hint">Saved encrypted for this target. Verify the sign-in separately in its management settings.</p>
+      <p id="credentialError" class="form-error" role="alert"></p><div class="actions end"><button value="cancel" formnovalidate class="btn btn-quiet">Cancel</button><button id="saveCredentialBtn" value="default" class="btn btn-primary">Save credential</button></div>
+    </form>
+  </dialog>
+
+  <dialog id="consoleDialog" class="modal" aria-labelledby="consoleDialogTitle">
+    <form method="dialog" id="consoleForm">
+      <button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button>
+      <p id="consoleTarget" class="modal-kicker"></p><h2 id="consoleDialogTitle">Set up remote desktop</h2>
+      <input id="consoleVmid" type="hidden">
+      <div class="field-grid two"><label>Connect with<select id="consoleProtocol"><option value="rdp">RDP (Windows remote desktop)</option><option value="vnc">VNC</option></select></label>
+        <label>Port <small>optional</small><input id="consolePort" type="number" min="1" max="65535" placeholder="3389"></label></div>
+      <label>Desktop address<input id="consoleHost" type="text" inputmode="url" maxlength="253" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="consoleAddressSource" placeholder="IP address or hostname" required></label>
+      <p class="hint" id="consoleAddressSource"></p>
+      <details id="consoleAddresses" class="explain" hidden><summary>Guest-reported addresses</summary><div class="address-picks"></div></details>
+      <div id="consoleSignIn"><label class="check-line"><input type="checkbox" id="consoleUseSaved"><span id="consoleUseSavedLabel">Use this VM’s saved Windows sign-in</span></label>
+        <p class="hint" id="consoleConsent"></p>
+        <div id="consoleOwnSignIn" class="field-grid two"><label>Desktop username<input id="consoleUsername" type="text" autocomplete="off" maxlength="128"></label><label>Domain <small>optional</small><input id="consoleDomain" type="text" autocomplete="off" maxlength="128"></label></div></div>
+      <label id="consolePasswordLabel">Desktop password <small>write only</small><input id="consolePassword" type="password" autocomplete="new-password" maxlength="512"></label>
+      <details id="consoleCertificate" class="explain"><summary>RDP certificate settings</summary>
+        <label class="check-line"><input type="checkbox" id="consoleAcceptCert">Skip certificate verification for this desktop</label>
+        <p class="hint">Someone on the lab network could intercept the connection and sign-in when verification is skipped.</p></details>
+      <p id="consoleError" class="form-error" role="alert"></p>
+      <div class="actions end"><button value="cancel" formnovalidate class="btn btn-quiet">Cancel</button><button id="saveConsoleBtn" value="default" class="btn btn-primary">Save desktop settings</button></div>
+    </form>
+  </dialog>
+  <dialog id="managementDialog" class="modal" aria-labelledby="managementDialogTitle"><form method="dialog" id="managementConfirmForm"><button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button><h2 id="managementDialogTitle">Turn on management</h2><p id="managementSummary" class="modal-sub"></p><p class="hint">Enabling management grants access. It makes no changes to VMs or guests.</p><label>Your LabOps password<input id="managementPassword" type="password" autocomplete="current-password" maxlength="128" required></label><label>Type <code>enable</code> to confirm<input id="managementPhrase" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" required></label><p id="managementConfirmError" class="form-error" role="alert"></p><div class="actions end"><button value="cancel" formnovalidate class="btn btn-quiet">Cancel</button><button id="managementConfirmBtn" value="default" class="btn btn-primary">Turn on management</button></div></form></dialog>
+  <dialog id="proxmoxHelp" class="modal" aria-labelledby="proxmoxHelpTitle">
+    <form method="dialog">
+      <h2 id="proxmoxHelpTitle">Proxmox connection help</h2>
+      <p>Open <strong>Proxmox permissions</strong> to check access for a machine. If you saved the connection in LabOps, you can also review a token repair there.</p>
+      <a href="proxmox-maintenance.html" target="_blank" rel="noopener">Advanced maintenance guide <small>(new tab)</small></a>
+      <div class="actions end"><button class="btn small" autofocus>Close</button></div>
+    </form>
+  </dialog>
+  <dialog id="proxmoxAdminDialog" class="modal" aria-labelledby="proxmoxAdminTitle"><form method="dialog" id="proxmoxAdminForm" autocomplete="off"><button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button><h2 id="proxmoxAdminTitle">Set up Proxmox for me</h2><p id="proxmoxAdminSub" class="modal-sub"></p><ul id="proxmoxAdminPlan" class="plain-list"></ul><label id="proxmoxAdminAddressRow">Proxmox address<input id="proxmoxAdminAddress" type="text" inputmode="url" placeholder="10.0.0.10" autocomplete="off" autocapitalize="off" spellcheck="false"></label><div id="proxmoxAdminCredentials" class="field-grid two"><label>Proxmox administrator<input id="proxmoxAdminUser" type="text" value="root@pam" autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="97" required></label><label>Password <small>sent only to Proxmox</small><input id="proxmoxAdminPassword" type="password" autocomplete="off" maxlength="512" required></label></div><label id="proxmoxAdminRetention" class="check-line"><input id="proxmoxAdminKeep" type="checkbox"> Save this admin sign-in encrypted on this server for future permission repairs</label><div id="proxmoxAdminResult" aria-live="polite"></div><p id="proxmoxAdminError" class="form-error" role="alert"></p><div class="actions end"><button value="cancel" formnovalidate class="btn btn-quiet">Cancel</button><button id="proxmoxAdminSubmit" value="default" class="btn btn-primary">Sign in and set up</button></div></form></dialog>
+  <dialog id="sophosDialog" class="modal" aria-labelledby="sophosTitle"><form method="dialog" id="sophosForm" autocomplete="off"><button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button><h2 id="sophosTitle">Connect Sophos</h2><p class="modal-sub">Connecting reads tenant data. Installing protection requires write access.</p><details class="explain"><summary>Where to find API credentials</summary><p>In Sophos, open Global Settings → API Credentials Management. Use Read-Only to view devices or Service Principal Management to install protection.</p></details><label>Client ID<input id="sophosClientId" type="text" maxlength="80" autocomplete="off" spellcheck="false" required></label><label>Client secret<input id="sophosClientSecret" type="password" maxlength="512" autocomplete="off" required><span class="field-help">Stored encrypted on the LabOps server.</span></label><label id="sophosTenantLabel" class="hidden">Tenant<select id="sophosTenant"></select><span class="field-help">Choose the tenant that owns your lab devices.</span></label><label>Sophos device group for lab devices<input id="sophosGroup" type="text" value="LabOps" pattern="[A-Za-z0-9][A-Za-z0-9._\-]{0,62}" maxlength="63" autocomplete="off" spellcheck="false" required><span class="field-help">New installs join this group. Sophos creates it if needed.</span></label><label>Your LabOps password<input id="sophosPassword" type="password" autocomplete="current-password" maxlength="128" required></label><p id="sophosError" class="form-error" role="alert"></p><div class="actions end"><button value="cancel" formnovalidate class="btn btn-quiet">Cancel</button><button id="saveSophosBtn" value="default" class="btn btn-primary">Connect</button></div></form></dialog>
+  <dialog id="installerDialog" class="modal" aria-labelledby="installerTitle"><form method="dialog" id="installerForm"><button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button><h2 id="installerTitle">Add an installer</h2><p class="modal-sub">When selected, the guest verifies the checksum and runs the installer as an administrator.</p><input id="installerKind" type="hidden"><label>Download address<input id="installerUrl" type="url" placeholder="https://files.example.lab/installer.msi" maxlength="2048" autocomplete="off" spellcheck="false" required><span class="field-help">An https:// address the guest can reach.</span></label><label>SHA-256 of the file<input id="installerSha" type="text" pattern="[0-9a-fA-F]{64}" maxlength="64" autocomplete="off" spellcheck="false" required><span class="field-help">64 hexadecimal characters.</span></label><details class="explain"><summary>How to find the checksum</summary><p>In PowerShell, run <code>Get-FileHash installer.msi</code> with your installer’s filename.</p></details><label id="installerServerLabel">Server the agent reports to<input id="installerServer" type="url" placeholder="https://agents.example.lab" maxlength="2048" autocomplete="off" spellcheck="false"></label><label>Your LabOps password<input id="installerPassword" type="password" autocomplete="current-password" maxlength="128" required></label><p id="installerError" class="form-error" role="alert"></p><div class="actions end"><button value="cancel" formnovalidate class="btn btn-quiet">Cancel</button><button id="saveInstallerBtn" value="default" class="btn btn-primary">Save installer</button></div></form></dialog>
+  <dialog id="actionDialog" class="modal" aria-labelledby="actionTitle"><form method="dialog" id="actionForm"><button class="modal-close" value="cancel" formnovalidate aria-label="Close">×</button><p id="actionKicker" class="modal-kicker"></p><h2 id="actionTitle"></h2><div id="actionBody" class="prose"></div><div id="confirmBox" class="confirm-box"><label>Type <code id="confirmPhrase"></code> to confirm<input id="confirmation" autocomplete="off" autocapitalize="off" spellcheck="false"></label></div><div id="actionProgress" class="working hidden" role="status"><div class="working-bar" aria-hidden="true"></div><p><span id="actionProgressText"></span> <span id="actionProgressTime" class="muted"></span></p></div><p id="actionError" class="form-error" role="alert"></p><div class="actions end"><button value="cancel" formnovalidate class="btn btn-quiet">Cancel</button><button id="confirmAction" value="default" class="btn btn-danger">Confirm</button></div></form></dialog>
+</body>
+</html>

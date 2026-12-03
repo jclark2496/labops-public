@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.example.labops-pve-forwarder</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/python3</string>
+    <string>/path/to/labops-clean/ops/labops-pve-forwarder.py</string>
+    <string>--listen-host</string><string>127.0.0.1</string>
+    <string>--listen-port</string><string>8006</string>
+    <string>--target-host</string><string>192.0.2.2</string>
+    <string>--target-port</string><string>8006</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>ThrottleInterval</key><integer>10</integer>
+  <key>StandardOutPath</key><string>/path/to/home/Library/Logs/LabOps/pve-forwarder.log</string>
+  <key>StandardErrorPath</key><string>/path/to/home/Library/Logs/LabOps/pve-forwarder.log</string>
+</dict>
+</plist>

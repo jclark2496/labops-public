@@ -1,0 +1,23 @@
+# Local secrets and generated runtime configuration
+.env
+*.log
+*.pid
+.DS_Store
+__pycache__/
+.pytest_cache/
+node_modules/
+coverage/
+data/
+# Optional private CA material
+certs/*
+!certs/.gitkeep
+# Generated remote-console credentials/bootstrap material
+config/console-credentials.json
+config/guest-credentials.json
+config/lab-resources-provider.json
+guacamole/init/02-bootstrap.sql
+# Owner-private operator workflow records
+.labops/
+
+# Site-specific ops values for the TLS renewal helper (template: ops/ops.env.example)
+ops/ops.env

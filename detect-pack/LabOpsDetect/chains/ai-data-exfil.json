@@ -1,0 +1,37 @@
+{
+  "id": "ai-data-exfil",
+  "name": "Data leaving through AI tools",
+  "version": 1,
+  "story": "An insider (or an attacker on a workstation) gathers a folder of sensitive company files, compresses them for staging, then tries to move the data off the network through consumer AI tools and personal cloud storage. The host collects fake 'confidential' documents (documented test card numbers, invalid/test-range SSNs, CONFIDENTIAL project docs), archives them, opens ChatGPT/Claude/Gemini/Copilot to paste the content, and opens a personal file-sharing site to upload it. The firewall records a large outbound transfer and Microsoft 365 records a burst of SharePoint downloads.",
+  "description": "End-to-end AI/cloud data-exfiltration chain on one host in one tight window, so Sophos XDR can correlate collection, staging and the exfil attempts into a single case. Fake test data only; no real data leaves the box and no AI/cloud account is logged into.",
+  "context": {
+    "host": "target VM (same host for every endpoint step)",
+    "user": "the interactive console user for the browser steps; the pack's elevated context for collection/staging",
+    "windowMinutes": 10
+  },
+  "mitre": ["T1083", "T1005", "T1074.001", "T1560.001", "T1567.002", "T1041", "T1213.002"],
+  "sophosShouldShow": {
+    "case": "One XDR case on the target host linking sensitive-file collection, archive staging, GenAI web usage, personal file-sharing usage, a large outbound transfer (firewall) and a SharePoint mass-download (M365)",
+    "detections": [
+      "Bulk collection / discovery of sensitive files on the host (behavioural / Taegis)",
+      "Collect-then-compress data staging (T1074.001 / T1560.001)",
+      "Web Control: Generative AI website category visit (ChatGPT/Claude/Gemini/Copilot) - allow/warn/block, plus firewall AI telemetry / AI Defense activity",
+      "Web Control: personal file-storage / online-storage website category visit - allow/warn/block",
+      "Firewall: large outbound transfer / data exfiltration volume (container lane)",
+      "Microsoft 365: mass SharePoint file download / data staging (container lane)"
+    ],
+    "limitations": [
+      "Sophos endpoint DLP does NOT inspect prompt text pasted or typed into an AI chat box: a prompt is web-page text, which Sophos lists as not scanned (same as webmail/IM message content). Only an actual browser FILE upload of a file matching a SophosLabs CCL (credit card / SSN) is DLP-inspectable.",
+      "This chain intentionally performs NO real upload of the corpus to any external AI/cloud host (safe-lab: no data leaves the box), so a live endpoint-DLP content-rule hit is not expected from the browser steps. The network/cloud exfil signals are provided by the fw-data-exfil and m365-mass-download container lanes.",
+      "The AI/cloud browser steps need an interactive console user and are reachable unauthenticated only up to the login/paste wall; no account is logged into. If nobody is logged on, the step is reported as an error."
+    ]
+  },
+  "steps": [
+    { "id": "collection-discover", "phase": "Collection",     "scenario": "exfil-collect",     "delaySec": 0,  "mitre": ["T1083", "T1005"],   "narrative": "The pack creates a folder of fake confidential docs (fake PII/cards/SSNs, CONFIDENTIAL project text) and enumerates/pattern-matches them." },
+    { "id": "staging-archive",     "phase": "Collection",     "scenario": "exfil-stage",       "delaySec": 15, "mitre": ["T1074.001", "T1560.001"], "narrative": "Compress the fake corpus into a single staged archive, ready to move." },
+    { "id": "exfil-ai-tools",      "phase": "Exfiltration",   "scenario": "exfil-ai-web",      "delaySec": 15, "mitre": ["T1567.002"],        "narrative": "Open ChatGPT/Claude/Gemini/Copilot in the interactive browser and stage the fake sensitive text on the clipboard for pasting (Web Control GenAI category)." },
+    { "id": "exfil-personal-cloud","phase": "Exfiltration",   "scenario": "exfil-cloud-web",   "delaySec": 15, "mitre": ["T1567.002"],        "narrative": "Open a personal file-sharing site to stage a personal-cloud upload (Web Control file-storage category)." },
+    { "id": "exfil-network",       "phase": "Exfiltration",   "logVariant": "fw-data-exfil",   "delaySec": 10, "mitre": ["T1041"],            "narrative": "The firewall records a large outbound transfer / data-exfiltration volume (container lane, sent by LabOps)." },
+    { "id": "exfil-m365",          "phase": "Collection",     "logVariant": "m365-mass-download","delaySec": 10, "mitre": ["T1213.002"],       "narrative": "Microsoft 365 records a burst of SharePoint file downloads, i.e. cloud-side data staging (container lane, sent by LabOps)." }
+  ]
+}

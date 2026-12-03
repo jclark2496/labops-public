@@ -1,0 +1,194 @@
+{
+  "note": "Data-driven AI app list for the 'ai-apps' detection category. Adding an app is a one-line edit here; no new script or manifest change. Each run browses the apps (in parallel batches) and dwells so the firewall records Sophos AI Defense activity. Tune dwellSeconds / batchSize to keep total runtime sane; closeBetweenBatches clears tabs so the VM does not pile up windows.",
+  "dwellSeconds": 90,
+  "batchSize": 5,
+  "closeBetweenBatches": true,
+  "apps": [
+    {
+      "id": "chatgpt",
+      "name": "ChatGPT",
+      "url": "https://chatgpt.com/",
+      "risk": "high"
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini",
+      "url": "https://gemini.google.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "copilot",
+      "name": "Microsoft Copilot",
+      "url": "https://copilot.microsoft.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "claude",
+      "name": "Claude",
+      "url": "https://claude.ai/",
+      "risk": "medium"
+    },
+    {
+      "id": "perplexity",
+      "name": "Perplexity",
+      "url": "https://www.perplexity.ai/",
+      "risk": "medium"
+    },
+    {
+      "id": "deepseek",
+      "name": "DeepSeek",
+      "url": "https://chat.deepseek.com/",
+      "risk": "high"
+    },
+    {
+      "id": "mistral",
+      "name": "Mistral Le Chat",
+      "url": "https://chat.mistral.ai/",
+      "risk": "medium"
+    },
+    {
+      "id": "character-ai",
+      "name": "Character.AI",
+      "url": "https://character.ai/",
+      "risk": "medium"
+    },
+    {
+      "id": "poe",
+      "name": "Poe",
+      "url": "https://poe.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "grok",
+      "name": "Grok",
+      "url": "https://grok.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "meta-ai",
+      "name": "Meta AI",
+      "url": "https://www.meta.ai/",
+      "risk": "medium"
+    },
+    {
+      "id": "huggingchat",
+      "name": "HuggingChat",
+      "url": "https://huggingface.co/chat/",
+      "risk": "medium"
+    },
+    {
+      "id": "you",
+      "name": "You.com",
+      "url": "https://you.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "pi",
+      "name": "Pi",
+      "url": "https://pi.ai/",
+      "risk": "low"
+    },
+    {
+      "id": "jasper",
+      "name": "Jasper",
+      "url": "https://www.jasper.ai/",
+      "risk": "medium"
+    },
+    {
+      "id": "writesonic",
+      "name": "Writesonic",
+      "url": "https://writesonic.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "copy-ai",
+      "name": "Copy.ai",
+      "url": "https://www.copy.ai/",
+      "risk": "medium"
+    },
+    {
+      "id": "kimi",
+      "name": "Kimi",
+      "url": "https://kimi.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "midjourney",
+      "name": "Midjourney",
+      "url": "https://www.midjourney.com/",
+      "risk": "high"
+    },
+    {
+      "id": "leonardo",
+      "name": "Leonardo.Ai",
+      "url": "https://leonardo.ai/",
+      "risk": "high"
+    },
+    {
+      "id": "runway",
+      "name": "Runway",
+      "url": "https://runway.com/",
+      "risk": "high"
+    },
+    {
+      "id": "elevenlabs",
+      "name": "ElevenLabs",
+      "url": "https://elevenlabs.io/",
+      "risk": "high"
+    },
+    {
+      "id": "suno",
+      "name": "Suno",
+      "url": "https://suno.com/",
+      "risk": "high"
+    },
+    {
+      "id": "ideogram",
+      "name": "Ideogram",
+      "url": "https://ideogram.ai/",
+      "risk": "high"
+    },
+    {
+      "id": "cursor",
+      "name": "Cursor",
+      "url": "https://cursor.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "replit",
+      "name": "Replit",
+      "url": "https://replit.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "phind",
+      "name": "Phind",
+      "url": "https://www.phind.com/",
+      "risk": "medium"
+    },
+    {
+      "id": "blackbox",
+      "name": "Blackbox",
+      "url": "https://www.blackbox.ai/",
+      "risk": "high"
+    },
+    {
+      "id": "lovable",
+      "name": "Lovable",
+      "url": "https://lovable.dev/",
+      "risk": "high"
+    },
+    {
+      "id": "notebooklm",
+      "name": "NotebookLM",
+      "url": "https://notebooklm.google.com/",
+      "risk": "low"
+    },
+    {
+      "id": "gamma",
+      "name": "Gamma",
+      "url": "https://gamma.app/",
+      "risk": "medium"
+    }
+  ]
+}

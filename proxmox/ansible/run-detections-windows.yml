@@ -1,0 +1,71 @@
+---
+# Run the LabOps Detection Pack on the selected Windows VM. The pack must already be installed by
+# software-labops-detect-windows.yml. This is the ONLY guest play that runs scenarios, and it only does so
+# when run_test_lab_ack is true (the test-lab acknowledgement). The acting user is the VM's interactive
+# user; the pack self-schedules the interactive work and reports a JSON ledger. Holds no secrets.
+- name: Run LabOps detections on the selected Windows VM
+  hosts: labops-target
+  gather_facts: false
+  vars:
+    labops_detect_root: 'C:\ProgramData\LabOpsDetect'
+    # IMPORTANT: do NOT set run_* defaults here. Play vars beat inventory host vars, and the
+    # runner passes the real verb/chain/step/testLabAck through the inventory. Reading them via
+    # hostvars keeps that contract; the defaults below are only used if a key is missing.
+    run_verb: "{{ hostvars[inventory_hostname].run_verb | default('list') }}"
+    run_scenario: "{{ hostvars[inventory_hostname].run_scenario | default('all') }}"
+    run_id: "{{ hostvars[inventory_hostname].run_id | default('') }}"
+    run_chain: "{{ hostvars[inventory_hostname].run_chain | default('') }}"
+    run_step: "{{ hostvars[inventory_hostname].run_step | default(0) }}"
+    run_from_step: "{{ hostvars[inventory_hostname].run_from_step | default(0) }}"
+    run_test_lab_ack: "{{ hostvars[inventory_hostname].run_test_lab_ack | default(false) }}"
+    run_cleanup_all: "{{ hostvars[inventory_hostname].run_cleanup_all | default(false) }}"
+  tasks:
+    - name: Check the guest connection
+      ansible.windows.win_ping:
+
+    - name: Record the detection-run parameters on the guest (no secrets; for diagnosis)
+      ansible.windows.win_shell: |
+        $dir='C:\ProgramData\LabOpsDetect'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        @(
+          "utc={{ now(utc=true).isoformat() }}"
+          "verb={{ run_verb }}"
+          "scenario={{ run_scenario }}"
+          "runId={{ run_id }}"
+          "chain={{ run_chain }}"
+          "step={{ run_step }}"
+          "fromStep={{ run_from_step }}"
+          "testLabAck={{ run_test_lab_ack }}"
+          "who=$env:USERNAME"
+          "userdomain=$env:USERDOMAIN"
+        ) -join "`n" | Set-Content -LiteralPath (Join-Path $dir 'last-run-params.txt') -Encoding ASCII
+
+    - name: Invoke the Detection Pack CLI and capture its JSON
+      no_log: true
+      ansible.windows.win_powershell:
+        error_action: stop
+        parameters:
+          Verb: "{{ run_verb }}"
+          ScenarioId: "{{ run_scenario }}"
+          RunId: "{{ run_id }}"
+          ChainId: "{{ run_chain }}"
+          Step: "{{ run_step | int }}"
+          FromStep: "{{ run_from_step | int }}"
+          TestLabAck: "{{ run_test_lab_ack | bool }}"
+          All: "{{ run_cleanup_all | bool }}"
+        script: |
+          param([string]$Verb,[string]$ScenarioId,[string]$RunId,[string]$ChainId,[int]$Step,[int]$FromStep,[bool]$TestLabAck,[bool]$All)
+          {{ lookup('ansible.builtin.file', playbook_dir + '/files/labops_detect.ps1') }}
+          if ($Verb -eq 'run' -and -not $TestLabAck) {
+            $report = @{ status = 'blocked'; reason = 'test-lab acknowledgement required for a real run' }
+          } else {
+            $report = Invoke-LabOpsDetectJob -Verb $Verb -ScenarioId $ScenarioId -RunId $RunId -ChainId $ChainId -Step $Step -FromStep $FromStep -TestLabAck:$TestLabAck -All:$All
+          }
+          $Ansible.Result = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 8 -InputObject $report)))
+          $Ansible.Changed = ($Verb -in @('run','cleanup'))
+          if ($report.status -notin @('ok','installed')) { throw ("Detection Pack status=" + $report.status + $(if ($report.error) { ': ' + $report.error } else { '' })) }
+      register: labops_detect_run
+
+    - name: Report Detection Pack run evidence
+      ansible.builtin.debug:
+        msg: "LABOPS_RUN_DETECTIONS_{{ labops_detect_run.result }}"
