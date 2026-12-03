@@ -2413,7 +2413,7 @@ function labBenchOptions(rawTargetVmid) {
         options: [
           option("autologin", "Sign in automatically at startup", "Saves the password in the registry so Windows signs in alone. Lab machines only.", true, guestState, true),
           option("sleep", "Keep the screen awake", "Stops the display sleeping or showing a screensaver during a demo.", true, guestState),
-          option("signed-in", "Always signed in for simulations", "Keeps the lab user on the console so simulations can run any time.", true, guestState, false, { offAction: "signed-in-restore", applied: !!applied["signed-in"] }),
+          option("signed-in", "Always signed in for simulations", "Keeps the lab user on the console so simulations can run any time.", true, guestState, false, { offAction: "signed-in-restore", applied: !!applied["signed-in"], recorded: Object.hasOwn(applied, "signed-in") }),
           option("no-auto-reboot", "No automatic restarts while signed in", "Stops Windows Update restarting while someone is signed in.", true, guestState),
           option("browser-quiet", "Quiet browser first-run prompts", "Hides Chrome/Edge welcome, default-browser, sign-in and sync prompts.", true, guestState),
           option("clean-desktop", "Tidy desktop shortcuts", "Moves desktop shortcuts into a dated folder under Public. Deletes nothing.", true, guestState),

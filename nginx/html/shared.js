@@ -53,7 +53,7 @@ const state = {
   labResources: null,
   labBenchProfile: "unmanaged",
   labBenchOutcomes: new Set(), labBenchDesired: {},
-  benchOpen: new Set(),
+  benchOpen: new Set(["setup", "os"]),
   guestSetup: {},
   installers: null,
   software: null,
@@ -1513,9 +1513,21 @@ function targetSoftwareSection() {
     ${chromeCheckButton(last)}<button type="button" class="text-link" data-software-activity="${esc(last.id)}">View in Activity</button></div>` : "";
   const confirmOs = blocked === CONFIRM_SOFTWARE_OS ? `<button class="btn small" type="button" data-guest-os="windows" data-vmid="${v.vmid}">Confirm Windows</button>` : "";
   const installAction = blocked ? `<p class="software-mode">${esc(blocked)}</p>${confirmOs}` : '<button type="button" class="btn" data-review-software>Review installation</button>';
+  const chrome = pkg ? `<div class="software-mini">${softwareMark}<div><strong>${esc(pkg.name)}</strong><small>${esc(pkg.platform)} · Built-in package</small></div></div>` : "";
+  if (!image) {
+    const osName = state.guestSetup[v.vmid]?.os?.value, running = v.status === "running";
+    const mine = (state.installers?.items || []).filter((item) => item.os === "any" || item.os === osName);
+    const rows = [chrome && osName !== "linux" ? `<div class="soft-row">${chrome}${chromeInstalled ? '<span class="chip ok">Installed</span>' : blocked ? "" : '<button type="button" class="btn small" data-review-software>Install…</button>'}</div>` : "",
+      ...mine.map((item) => `<div class="soft-row"><div class="software-mini"><div><strong>${esc(item.name)}</strong><small>${esc({ windows: "Windows", linux: "Linux", any: "Any system" }[item.os] || item.os)} · Your installer</small></div></div><button type="button" class="btn small" data-install-on="${esc(item.id)}" data-vmid="${v.vmid}" ${running && state.role === "owner" ? "" : "disabled"}>Install…</button></div>`)].join("");
+    return `<section class="sheet-section manage-section software-section" id="targetSoftware" tabindex="-1" aria-labelledby="targetSoftwareTitle"><div class="section-head"><h3 id="targetSoftwareTitle">Software</h3><p>Install on this machine. LabOps downloads each one inside it and checks its checksum first.</p></div>
+      ${blocked ? `<p class="software-mode">${esc(blocked)}</p>${confirmOs}` : ""}
+      <div class="soft-rows">${rows}</div>
+      <p class="soft-foot">${mine.length ? "" : "No installers of your own yet. "}<button class="text-link" type="button" data-add-installer>Add an installer</button> to run any file on any machine.</p>
+      ${result}</section>`;
+  }
   return `<section class="sheet-section software-section" id="targetSoftware" tabindex="-1" aria-labelledby="targetSoftwareTitle"><h3 id="targetSoftwareTitle">Software</h3>
-    <p class="software-target-name">${esc(v.name)} · ${image ? "Image" : "VM"} ${v.vmid}</p>
-    ${pkg ? `<div class="software-mini">${softwareMark}<div><strong>${esc(pkg.name)}</strong><small>${esc(pkg.platform)} · Built-in package</small></div></div>` : ""}
+    <p class="software-target-name">${esc(v.name)} · Image ${v.vmid}</p>
+    ${chrome}
     ${image && pkg && !chromeInstalled ? "<p>Future clones made from this image will include Chrome after installation.</p>" : ""}
     ${chromeInstalled ? "" : installAction}
     ${result}</section>`;
@@ -3053,7 +3065,7 @@ function closeSheet() {
   document.body.classList.remove("docked");
   markCurrent();
   if (state.labBenchFor) { state.labBenchFor = null; state.labBenchOutcomes = new Set(); state.labBenchDesired = {}; }
-  state.benchOpen = new Set();
+  state.benchOpen = new Set(["setup", "os"]);
   $("#sheet").classList.remove("open");
   $("#sheet").setAttribute("aria-hidden", "true");
   $("#sheetScrim").classList.add("hidden");
@@ -4633,7 +4645,7 @@ function turnOnWinrmModal(id) {
   });
 }
 function guestStep(id, done, title, detail, action = "", extra = "") {
-  return `<div class="row step" data-step="${id}" data-done="${done}"><span class="mark ${done ? "yes" : "no"}" aria-hidden="true">${done ? "✓" : "•"}</span><div class="grow"><strong>${title}</strong>${detail ? `<small>${detail}</small>` : ""}${extra}</div>${action}</div>`;
+  return `<div class="row step" data-step="${id}" data-done="${done}"><div class="grow"><strong>${title}</strong>${detail ? `<small>${detail}</small>` : ""}${extra}</div>${action}</div>`;
 }
 const SSH_SETUP = `sudo apt-get install -y openssh-server || sudo dnf install -y openssh-server
 sudo systemctl enable --now ssh || sudo systemctl enable --now sshd`;
@@ -4734,8 +4746,7 @@ function guestSteps(v, r) {
     : r.signIn.state !== "saved" ? guestStep("sign-in", false, `Save a ${osName} sign-in`,
     "Choose a saved Library sign-in or enter one for this VM. Saving it does not sign in.", credentialButton("Choose sign-in"))
     : guestStep("sign-in", attempted, title, detail, credentialButton("Edit sign-in"));
-  const kind = guestStep("os", true, `${osName} guest`, `${r.os?.source === "proxmox" ? "Reported by Proxmox." : r.os?.source === "chosen" ? "As set here." : "Assumed. Proxmox doesn’t say which it is."} LabOps reaches ${linux ? "Linux over SSH" : "Windows over WinRM"}.`, `<button class="btn small btn-quiet" type="button" data-guest-os="${linux ? "windows" : "linux"}" data-vmid="${id}">It’s ${linux ? "Windows" : "Linux"}</button>`);
-  return { authorization, running, os:kind, address, connection:guestConnectionStep(v, r), signIn };
+  return { authorization, running, address, connection:guestConnectionStep(v, r), signIn };
 }
 const ACCOUNT_ACTIONS = {
   create: { label: "Create local user", phrase: "CREATE USER" },
@@ -4939,64 +4950,130 @@ function windowsVerifyStep(v, setup) {
     <button class="btn ${verified ? "" : "btn-primary"} small" data-verify-windows="${v.vmid}" ${!setup.reviewToken || verifying ? "disabled" : ""}>${verifying ? "Verifying…" : verified ? "Verify again" : "Verify Windows sign-in"}</button>
     ${rejected ? `<button class="btn small" data-credential-kind="vms" data-credential-id="${v.vmid}" data-credential-label="${esc(v.name)}">Edit saved sign-in</button>` : ""}</div>`;
 }
+/* ---------- Manage tab ----------
+   Order: one status card (what to do next, if anything), then Settings, Software, Accounts.
+   The checklist is not drawn when everything is fine. Only the step that blocks is shown, and the
+   facts behind it sit under "Connection details". */
+const STATUS_HEAD = {
+  authorization: (r) => ({ "management-off": "Management is off", "review-needed": "Guest setup isn’t allowed yet", "server-disabled": "Guest setup is turned off", "target-denied": "Not on the guest setup list" })[r.authorization?.state] || "Guest setup isn’t available",
+  running: () => "Machine is stopped",
+  address: () => "No address yet",
+  connection: (r) => r.winrmSetupRunning ? "Setting up Windows management"
+    : ["certificate-unconfirmed", "certificate-changed"].includes(r.lastCheck?.connection?.state) ? "Certificate needs confirming"
+    : r.lastCheck?.connection?.state === "failed" ? "Can’t connect" : "Not connected yet",
+  signIn: (r) => r.signIn.state === "review-required" ? "Sign-in needs review" : "No sign-in saved",
+};
+function guestOsLine(r, id) {
+  const linux = r.os?.value === "linux", other = linux ? "Windows" : "Linux";
+  const how = linux ? "SSH" : "WinRM", assumed = r.os?.source === "default";
+  return `${linux ? "Linux" : "Windows"}${assumed ? " (assumed)" : ""} · reached over ${how}${r.address?.state === "resolved" ? ` · ${esc(r.address.value)}` : ""}
+    <button class="text-link" type="button" data-guest-os="${linux ? "windows" : "linux"}" data-vmid="${id}">Wrong OS? Use ${other}</button>`;
+}
+function guestConnectionFacts(v, r, steps) {
+  const id = v.vmid, linux = r.os?.value === "linux", a = r.address, canCheck = r.running && a.state === "resolved";
+  const quiet = (attrs, label) => `<button class="btn small btn-quiet" type="button" ${attrs}>${label}</button>`;
+  const row = (label, value, actions = "") => `<div><dt>${label}</dt><dd>${value}</dd><dd class="conn-actions">${actions}</dd></div>`;
+  const osSource = { proxmox: "reported by Proxmox", chosen: "set by you" }[r.os?.source] || "assumed, because Proxmox doesn’t say";
+  const sources = { "guest-agent": "reported by the guest", console: "saved for its remote console" };
+  const picks = a.state === "resolved" ? a.candidates.filter((c) => c.value !== a.value).map((c) => quiet(`data-guest-address="${esc(c.value)}" data-vmid="${id}"`, `Use ${esc(c.value)}`)).join("") : "";
+  const mode = r.trust.mode;
+  const trustValue = mode === "none" ? "Not confirmed yet"
+    : mode === "certificate-authority" ? "Checked against this server’s certificate authority"
+    : `Confirmed ${accountTime(r.trust.confirmedAt)}${r.trust.ssh ? ` · <code class="fingerprint">${esc(r.trust.ssh)}</code>` : r.trust.fingerprint ? ` · <code class="fingerprint">${esc(fingerprintText(r.trust.fingerprint).slice(0, 23))}…</code>` : ""}`;
+  const trustActions = (["confirmed-certificate", "ssh-host-key"].includes(mode) ? quiet(`data-guest-forget="${id}"`, linux ? "Forget host key" : "Forget certificate") : "")
+    + (canCheck ? quiet(`data-guest-check="${id}"`, "Check connection") : "");
+  const verified = linux ? r.lastCheck?.signIn?.state === "accepted" : r.verification?.state === "verified";
+  const rejected = linux ? r.lastCheck?.signIn?.state === "rejected" : r.verification?.state === "rejected";
+  const signValue = r.signIn.state === "saved" ? `Saved ${accountTime(r.signIn.updatedAt)} · ${verified ? `accepted by ${linux ? "Linux" : "Windows"}` : rejected ? "rejected by the guest" : "not verified yet"}`
+    : r.signIn.state === "review-required" ? "Saved for a different machine" : "None saved";
+  const signActions = `<button class="btn small btn-quiet" type="button" data-credential-kind="vms" data-credential-id="${id}" data-credential-label="${esc(v.name)}">${r.signIn.state === "saved" ? "Edit sign-in" : "Add sign-in"}</button>`
+    + (!linux && r.signIn.state === "saved" && r.reviewToken && r.machineIdentified !== false && r.running ? quiet(`data-verify-windows="${id}"`, verified ? "Verify again" : "Verify sign-in") : "");
+  return `<dl class="conn-facts">
+    ${row("Management", r.authorization?.state === "authorized" ? "Covers this instance" : "Not turned on for this instance")}
+    ${row("System", `${linux ? "Linux" : "Windows"}, ${osSource}. LabOps reaches it over ${linux ? "SSH (port 22)" : "WinRM (HTTPS, port 5986)"}.`, quiet(`data-guest-os="${linux ? "windows" : "linux"}" data-vmid="${id}"`, `Wrong OS? Use ${linux ? "Windows" : "Linux"}`))}
+    ${row("Address", a.state === "resolved" ? `${esc(a.value)}, ${sources[a.source] || ""}` : "Not known yet", picks)}
+    ${row(linux ? "Host key" : "Certificate", trustValue, trustActions)}
+    ${row("Sign-in", signValue, signActions)}
+  </dl>`;
+}
+/* What LabOps knows about one setting. It can't read the guest back, so this is the last thing it
+   applied or the state it recorded, and "Not checked yet" when it has neither. */
+function benchOptionState(option, vmid) {
+  if (option.offAction && (option.recorded ?? option.applied)) return option.applied ? { tone: "ok", text: "On" } : { tone: "", text: "Off" };
+  if (!option.offAction) {
+    const runs = (state.tasks || []).filter((t) => t.operation === "lab-bench-configure" && t.vmid === vmid && t.state === "complete" && (t.selectedOptions || []).includes(option.id));
+    runs.sort((x, y) => new Date(y.updatedAt || y.createdAt) - new Date(x.updatedAt || x.createdAt));
+    const t = runs[0];
+    if (t) return ["ok", "runner-ok"].includes(t.outcome) ? { tone: "ok", text: `Applied ${ago(t.updatedAt || t.createdAt)}` } : { tone: "failed", text: "Last run failed" };
+  }
+  return { tone: "", text: "Not checked yet" };
+}
+const BENCH_SECTIONS = {
+  "agent-setup": ["setup", "Setup", "Agent, protection and wallpaper"],
+  "os-essentials": ["os", "OS settings", "Remote desktop, firewall, Defender and updates"],
+  "attack-readiness": ["attack", "Attack readiness", "Lowers defences. For disposable lab machines only."],
+  "demo-polish": ["demo", "Demo polish", "Sign-in, power, desktop and browser"],
+};
+function manageSettings(v, r, data, locked) {
+  const optionRow = (option) => {
+    const kind = INSTALLER_FOR[option.id];
+    let sophos = "";
+    if (kind === "endpoint" && state.sophos?.connected) {
+      sophos = `<div class="toggle setting needs-installer" data-sophos-row><span class="grow"><strong>Install Sophos protection</strong><small>Uses the connected Sophos tenant and checks that the device enrolls.</small></span><button class="btn small" type="button" data-sheet-tab="protection" ${locked ? "disabled" : ""}>Open Protection</button></div>`;
+      if (!state.installers?.installers?.some((item) => item.kind === "endpoint" && item.configured)) return sophos;
+    }
+    if (option.state === "provider-unconfigured" && kind)
+      return sophos + `<div class="toggle setting needs-installer" data-needs-installer="${kind}"><span class="grow"><strong>${esc(option.name)}</strong><small>${esc(option.detail)}</small><em>Needs an installer first.</em></span>${state.installers ? `<button class="btn small" type="button" data-installer="${kind}">Add installer</button>` : ""}</div>`;
+    const label = sophos ? "Custom endpoint software" : option.name;
+    const reversible = Boolean(option.offAction), known = benchOptionState(option, v.vmid);
+    const checked = reversible ? !!state.labBenchDesired[option.id] : state.labBenchOutcomes.has(option.id);
+    const off = locked || !option.selectable ? "disabled" : "";
+    const input = reversible ? `<input type="checkbox" data-bench-desired="${esc(option.id)}" ${checked ? "checked" : ""} ${off}>` : `<input type="checkbox" data-bench-outcome="${esc(option.id)}" ${checked ? "checked" : ""} ${off}>`;
+    return sophos + `<div class="toggle setting${option.highImpact ? " high-impact" : ""}"><label class="toggle-main"><span class="grow"><strong>${esc(label)}</strong>${option.highImpact ? '<span class="tag-risk">Lowers security</span>' : ""}<small>${esc(sophos ? "Uses the separately configured download and checksum." : option.detail)}</small></span><span class="chip setting-state ${known.tone}" data-setting-state="${esc(option.id)}">${esc(known.text)}</span><span class="switch">${input}<i></i></span></label></div>`;
+  };
+  const section = (group) => {
+    const [key, title, note] = BENCH_SECTIONS[group.id] || [group.id, group.name, ""];
+    const ids = group.options.map((o) => esc(o.id)).join(" ");
+    return `<details class="fold setting-group" data-bench-group="${key}"${state.benchOpen.has(key) ? " open" : ""}><summary><span class="grow"><h4>${esc(title)}</h4><small>${esc(note)}</small></span><span class="fold-count" data-group-count="${ids}"></span></summary>${group.options.map(optionRow).join("")}</details>`;
+  };
+  return `<div class="fold-group setting-groups${locked ? " locked-settings" : ""}" ${locked ? 'aria-disabled="true"' : ""}>${data.groups.map(section).join("")}</div>
+    ${locked ? "" : `<div class="apply-bar" role="group" aria-label="Apply selected settings"><span id="labBenchReviewDetail" class="grow" role="status"></span>
+      <div class="seg" role="group" aria-label="Activity label"><span class="seg-label">Label</span>${data.profiles.map((profile) => `<button class="seg-btn${state.labBenchProfile === profile.id ? " active" : ""}" type="button" data-bench-profile="${esc(profile.id)}" aria-pressed="${state.labBenchProfile === profile.id}" title="${esc(profile.summary)}">${esc(profile.name)}</button>`).join("")}</div>
+      <button class="btn btn-quiet small" type="button" data-bench-clear>Clear</button>
+      <button id="labBenchDeploy" class="btn btn-primary" type="button" disabled>Apply selected</button></div>`}`;
+}
 function guestTab(v) {
   const r = state.guestSetup[v.vmid];
   if (!r) { loadGuestSetup(v.vmid); return loading(); }
   if (r.error) return `<div class="sheet-section"><h3>Guest management unavailable</h3><p class="form-error">${esc(r.error)}</p><button type="button" class="btn small" data-software-refresh-guest>Retry guest setup</button></div>` + targetSoftwareSection();
   const linux = r.os?.value === "linux", steps = guestSteps(v, r);
   const next = nextGuestStep(r);
-  const status = !next && r.verification?.state === "verified" ? "Windows sign-in verified" : managementName(r);
-  const primary = next ? steps[next] : linux ? steps.connection : windowsVerifyStep(v, r);
-  const head = `<section class="sheet-section" id="guestSetupSteps" data-ready="${r.ready}"><h3>${status}</h3>
-    <div class="rows guest-steps">${primary}</div>
+  const rejected = !next && !linux && r.verification?.state === "rejected";
+  const verifyNeeded = !next && !linux && r.verification?.state !== "verified";
+  const needs = Boolean(next || verifyNeeded), locked = !r.ready || rejected;
+  const headline = next ? STATUS_HEAD[next](r) : rejected ? "Sign-in rejected" : verifyNeeded ? "Sign-in not verified" : "Ready to manage";
+  const action = next ? steps[next] : verifyNeeded ? windowsVerifyStep(v, r) : "";
+  const tone = !needs ? "ok" : (next === "running" || next === "signIn" || next === "address" || verifyNeeded && !rejected) ? "warn" : "bad";
+  const verifiedLine = !needs && !linux && r.verification?.state === "verified" ? ` · sign-in verified ${accountTime(r.verification.at || r.lastCheck?.at)}` : "";
+  const status = `<section class="manage-status ${tone}" id="guestSetupSteps" data-ready="${r.ready}" data-state="${needs ? "needs" : "ready"}" aria-labelledby="guestStatusTitle">
+    <div class="status-head"><span class="status-dot" aria-hidden="true"></span><div class="grow"><h3 id="guestStatusTitle">${headline}</h3><p class="status-line">${guestOsLine(r, v.vmid)}</p></div></div>
+    ${action ? `<div class="rows guest-steps status-action">${action}</div>` : ""}
+    ${locked ? `<p class="status-lock">Settings and software below unlock once this machine is connected.</p>` : ""}
     <p id="guestSetupError" class="form-error" role="alert"></p>
-    <details id="guestConnectionDetails" class="more"><summary>Connection details</summary><div class="rows guest-steps">
-    ${Object.entries(steps).filter(([key]) => key !== (next || (linux ? "connection" : null))).map(([, row]) => row).join("")}</div></details></section>
-    ${vmAccountsSection(v, r)}${targetSoftwareSection()}`;
+    <details id="guestConnectionDetails" class="conn-details"><summary>Connection details</summary>${guestConnectionFacts(v, r, steps)}</details></section>`;
   const data = state.labBench;
-  if (!data || state.labBenchFor !== v.vmid) {
-    if (state.sheet.optionsError) return head + `<div class="sheet-section"><p class="form-error">Guest options unavailable. ${esc(state.sheet.optionsError)}</p><button class="btn small" data-retry-guest-options>Retry guest options</button></div>`;
-    loadLabBenchCapability(state.sheet);
-    return head;
-  }
-  if (linux)
-    return head + (r.ready ? `<div class="locked ok"><div class="grow"><strong>Linux endpoint protection</strong><small>${state.sophos?.connected ? "Install Sophos protection from the Protection tab." : "Connect Sophos under System to install protection on it."}</small></div>${state.sophos?.connected ? '<button class="btn btn-primary small" type="button" data-sheet-tab="protection">Open Protection</button>' : ""}</div>` : "");
-  if (!r.ready)
-    return head + `<details class="more"><summary>What you’ll be able to change</summary><div class="prose">${data.groups.map((group) => `<p><strong>${esc(group.name)}.</strong> ${group.options.map((option) => esc(option.name)).join(", ")}.</p>`).join("")}</div></details>`;
-  const optionTip = (option, label) => helpButton("bench-tip-" + option.id, "About " + label, option.detail);
-  const optionRow = (option) => {
-    const kind = INSTALLER_FOR[option.id];
-    let sophos = "";
-    if (kind === "endpoint" && state.sophos?.connected) {
-      sophos = `<div class="toggle needs-installer" data-sophos-row><span class="grow"><strong>Install Sophos protection</strong>${helpButton("bench-tip-sophos", "About Sophos protection", "Uses the connected Sophos tenant and checks that the device enrolls.")}</span><button class="btn small" type="button" data-sheet-tab="protection">Open Protection</button></div>`;
-      if (!state.installers?.installers?.some(item => item.kind === "endpoint" && item.configured)) return sophos;
-    }
-    if (option.state === "provider-unconfigured" && kind)
-      return `<div class="toggle needs-installer" data-needs-installer="${kind}"><span class="grow"><strong>${esc(option.name)}</strong>${optionTip(option, option.name)}<em>Installer required.</em></span>${state.installers ? `<button class="btn small" type="button" data-installer="${kind}">Add installer</button>` : ""}</div>`;
-    const label = sophos ? "Custom endpoint software" : option.name;
-    const tip = sophos ? helpButton("bench-tip-endpoint-custom", "About custom endpoint software", "Uses the separately configured download and checksum.") : optionTip(option, label);
-    const reversible = Boolean(option.offAction);
-    const checked = reversible ? !!state.labBenchDesired[option.id] : state.labBenchOutcomes.has(option.id);
-    const input = reversible
-      ? `<input type="checkbox" data-bench-desired="${esc(option.id)}" ${checked ? "checked" : ""} ${option.selectable ? "" : "disabled"}>`
-      : `<input type="checkbox" data-bench-outcome="${esc(option.id)}" ${checked ? "checked" : ""} ${option.selectable ? "" : "disabled"}>`;
-    return sophos + `<div class="toggle${option.highImpact ? " high-impact" : ""}"><label class="toggle-main"><span class="grow"><strong>${esc(label)}</strong></span><span class="switch">${input}<i></i></span></label>${tip}</div>`;
-  };
-
-  // Shown by what a change does, not by the server's grouping: software to install, ordinary
-  // settings, and the ones that make the guest easier to attack, which carry one shared warning.
-  const options = data.groups.flatMap((group) => group.options);
-  // Each group is one line until it is opened, so the panel fits on a screen and the review button stays in view.
-  const section = (key, title, note, list, extra = "") => list.length ? `<details class="sheet-section fold${extra}" data-bench-group="${key}"${state.benchOpen.has(key) ? " open" : ""}><summary><span class="grow"><h3>${title}</h3><small>${note}</small></span><span class="fold-count" data-group-count="${list.map((o) => esc(o.id)).join(" ")}"></span></summary>${list.map(optionRow).join("")}</details>` : "";
-  const software = options.filter((o) => INSTALLER_FOR[o.id]);
-  const settingsRows = options.filter((o) => !INSTALLER_FOR[o.id] && !o.highImpact);
-  const defenceRows = options.filter((o) => !INSTALLER_FOR[o.id] && o.highImpact);
-  return head + `<div class="fold-group">` + section("software", "Install software", "Agent, protection, browser", software)
-    + section("settings", "Windows settings", "Remote desktop, sign-in, power, desktop", settingsRows)
-    + section("defences", "Lower defences for attack testing", "For disposable lab machines only.", defenceRows)
-    + `</div><div class="review-box"><strong id="labBenchReviewTitle"></strong><p id="labBenchReviewDetail"></p><ul id="labBenchReviewList" class="review-list"></ul>
-      <div class="label-row" role="group" aria-label="Label for this run"><span>Activity label ${helpButton("runLabelHelp", "About the activity label", "Identifies this run in Activity. The label selects nothing and checks nothing.")}</span><div class="seg">${data.profiles.map((profile) => `<button class="seg-btn${state.labBenchProfile === profile.id ? " active" : ""}" type="button" data-bench-profile="${esc(profile.id)}" aria-pressed="${state.labBenchProfile === profile.id}" title="${esc(profile.summary)}">${esc(profile.name)}</button>`).join("")}</div></div>
-      <div class="actions"><button id="labBenchDeploy" class="btn btn-primary" type="button" disabled>Review changes</button></div></div>`;
+  let settings;
+  if (linux) {
+    settings = `<div class="toggle setting"><span class="grow"><strong>Endpoint protection</strong><small>${state.sophos?.connected ? "Install Sophos protection from the Protection tab." : "Connect Sophos under System to install protection on this machine."}</small></span>${state.sophos?.connected ? `<button class="btn small" type="button" data-sheet-tab="protection" ${locked ? "disabled" : ""}>Open Protection</button>` : ""}</div>
+      <p class="muted setting-note">The Windows settings (remote desktop, firewall, Defender, demo polish) don’t apply to a Linux machine.</p>`;
+  } else if (!data || state.labBenchFor !== v.vmid) {
+    if (state.sheet.optionsError) settings = `<p class="form-error">Settings unavailable. ${esc(state.sheet.optionsError)}</p><button class="btn small" data-retry-guest-options>Retry</button>`;
+    else { loadLabBenchCapability(state.sheet); settings = '<p class="muted" role="status">Loading settings…</p>'; }
+  } else settings = manageSettings(v, r, data, locked);
+  return `${status}
+    <section class="manage-section" id="guestSettings" aria-labelledby="guestSettingsTitle"><div class="section-head"><h3 id="guestSettingsTitle">Settings</h3>${linux ? "" : "<p>Choose what to change, then apply the selection in one go. LabOps can’t read these back from the guest, so it shows what it last applied.</p>"}</div>${settings}</section>
+    ${targetSoftwareSection()}
+    ${vmAccountsSection(v, r)}`;
 }
 SHEETS.instance.bind = (sheet) => {
   const refresh = $("[data-refresh-vm-permissions]");
@@ -5051,20 +5128,20 @@ function updateLabBenchReview() {
   if (!state.labBench || !$("#labBenchDeploy")) return;
   const vm = vmById(state.sheet?.id);
   const selectedOptions = labBenchPendingChanges();
-  $("#labBenchReviewTitle").textContent = vm ? `${vm.name}` : "Guest setup";
+  const count = selectedOptions.length;
   $("#labBenchReviewDetail").textContent = !state.labBench.deployment.available ? (state.labBench.deployment.reason || "Guest setup is not available.")
-    : selectedOptions.length ? `${selectedOptions.length} change${selectedOptions.length === 1 ? "" : "s"} ready to review.` : "Choose at least one change to review.";
-  $("#labBenchReviewList").innerHTML = selectedOptions.map(option => `<li class="${option.highImpact ? "high-impact" : ""}">${esc(option.name)}</li>`).join("");
+    : vm && vm.status !== "running" ? "Start the machine to apply changes."
+    : count ? `${plural(count, "setting")} selected` : "Nothing selected yet";
+  $("#labBenchDeploy").textContent = count ? `Apply selected (${count})` : "Apply selected";
+  const clear = $("[data-bench-clear]");
+  if (clear) clear.disabled = !count;
+  const pending = new Set(state.labBench.groups.flatMap((g) => g.options).filter((o) => o.offAction ? !!state.labBenchDesired[o.id] !== !!o.applied : state.labBenchOutcomes.has(o.id)).map((o) => o.id));
   $$("[data-group-count]").forEach((el) => {
-    const ids = el.dataset.groupCount.split(" ").filter(Boolean);
-    const checked = ids.filter((id) => {
-      const option = state.labBench.groups.flatMap(g => g.options).find(o => o.id === id);
-      return option?.offAction ? !!state.labBenchDesired[id] : state.labBenchOutcomes.has(id);
-    }).length;
-    el.textContent = checked ? `${checked} on` : "";
-    el.classList.toggle("on", checked > 0);
+    const n = el.dataset.groupCount.split(" ").filter((id) => pending.has(id)).length;
+    el.textContent = n ? `${n} selected` : "";
+    el.classList.toggle("on", n > 0);
   });
-  $("#labBenchDeploy").disabled = !(vm && vm.status === "running" && selectedOptions.length && state.labBench.deployment.available);
+  $("#labBenchDeploy").disabled = !(vm && vm.status === "running" && count && state.labBench.deployment.available);
 }
 
 function openLabBenchReview() {
@@ -6437,6 +6514,12 @@ document.addEventListener("click", (event) => {
   if (hit("data-new-image-sign-in")) { openGuestProfile(); $("#profilePlatform").value = state.sheet.userSetup.os.value === "linux" ? "Linux" : "Windows"; $("#profilePlatform").dispatchEvent(new Event("change")); return; }
   if ((el = hit("data-open-build"))) return openSheet({ type: "build", id: Number(el.dataset.openBuild) });
   if ((el = hit("data-bench-profile"))) { state.labBenchProfile = el.dataset.benchProfile; return renderSheet(); }
+  if (hit("data-bench-clear")) {
+    state.labBenchOutcomes = new Set();
+    for (const option of state.labBench?.groups.flatMap((g) => g.options) || []) if (option.offAction) state.labBenchDesired[option.id] = !!option.applied;
+    return renderSheet();
+  }
+  if ((el = hit("data-install-on"))) return openSheet({ type: "installerItem", id: el.dataset.installOn, installDraft: { machine: el.dataset.vmid } });
   if ((el = hit("data-prep-profile"))) { state.prepProfile = el.dataset.prepProfile; return renderSheet(); }
   if ((el = hit("data-prepare-profile"))) return prepareTemplateModal(el.dataset.prepareProfile);
 });

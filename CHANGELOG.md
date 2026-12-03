@@ -3,6 +3,23 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 0.9.2
+
+### A calmer Manage tab
+- **One status card instead of a wall of checks.** The top of a machine's **Manage** tab says **Ready to manage**, or names the one thing in the way (for example *Machine is stopped* or *No sign-in saved*) with the button that fixes it. Steps that are fine are no longer listed with green ticks.
+- **Connection details when you want them.** A small **Connection details** link shows management, system, address, certificate or host key, and sign-in as plain facts. **Edit sign-in**, **Forget certificate** (or **Forget host key**), **Check connection** and **Verify again** are there, quietly.
+- **The operating system, plainly.** The card says what LabOps found, for example *Linux · reached over SSH*, with a small **Wrong OS? Use Windows** if it guessed wrong. The old row that showed *Windows guest* with a tick beside **It's Linux** is gone, and the wording follows the system: SSH and port 22 for Linux, WinRM and port 5986 for Windows.
+
+### Settings you can read and apply together
+- **Real settings, in four sections.** Setup, OS settings, Attack readiness and Demo polish replace the *What you'll be able to change* list. Each setting is a row with its switch and what LabOps knows about it.
+- **What a row can say.** *On* or *Off* for a setting LabOps switched itself (**Always signed in**), *Applied* with when for the last successful run, *Last run failed*, or *Not checked yet*. LabOps can't read these settings back from the guest, so it doesn't pretend to.
+- **Select several, apply once.** Switch on what you want and press **Apply selected (n)**. **Clear** drops the selection. The confirm step and the guest job are unchanged.
+- **Locked, with a reason.** If the machine is stopped, has no sign-in, or can't be reached, the sections are greyed out and the status card explains why and offers **Start** or **Choose sign-in**.
+- **Linux machines** show only what applies to them (endpoint protection) instead of Windows settings.
+
+### Software and accounts, in order
+- **Status, then Settings, then Software, then Accounts.** Software lists Chrome and your own installers for this machine's operating system, each with **Install…**. It opens the installer with this machine already chosen. **Add an installer** is at the bottom.
+
 ## 0.9.1
 
 ### Every Library row opens
