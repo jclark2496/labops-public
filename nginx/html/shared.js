@@ -5038,7 +5038,7 @@ function manageSettings(v, r, data, locked) {
   };
   return `<div class="fold-group setting-groups${locked ? " locked-settings" : ""}" ${locked ? 'aria-disabled="true"' : ""}>${data.groups.map(section).join("")}</div>
     ${locked ? "" : `<div class="apply-bar" role="group" aria-label="Apply selected settings"><span id="labBenchReviewDetail" class="grow" role="status"></span>
-      <div class="seg" role="group" aria-label="Activity label"><span class="seg-label">Label</span>${data.profiles.map((profile) => `<button class="seg-btn${state.labBenchProfile === profile.id ? " active" : ""}" type="button" data-bench-profile="${esc(profile.id)}" aria-pressed="${state.labBenchProfile === profile.id}" title="${esc(profile.summary)}">${esc(profile.name)}</button>`).join("")}</div>
+      <div class="seg" role="group" aria-label="Activity label"><span class="seg-label">Label</span>${data.profiles.map((profile) => `<button class="seg-btn${state.labBenchProfile === profile.id ? " active" : ""}" type="button" data-bench-profile="${esc(profile.id)}" aria-pressed="${state.labBenchProfile === profile.id}" title="${esc(profile.summary)}">${esc(profile.name)}</button>`).join("")}</div>${helpButton("runLabelHelp", "About the activity label", "Identifies this run in Activity. The label selects nothing and checks nothing.")}
       <button class="btn btn-quiet small" type="button" data-bench-clear>Clear</button>
       <button id="labBenchDeploy" class="btn btn-primary" type="button" disabled>Apply selected</button></div>`}`;
 }
