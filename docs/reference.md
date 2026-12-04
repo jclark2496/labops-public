@@ -120,7 +120,7 @@ LabOps follows [semantic versioning](https://semver.org). The running version is
 Software updates**, and returned by `GET /api/version`:
 
 ```json
-{ "name": "LabOps", "version": "1.0.0", "packVersion": "0.6.1",
+{ "name": "LabOps", "version": "1.0.1", "packVersion": "0.6.1",
   "channel": "stable", "image": "ghcr.io/jclark2496/labops", "repo": "jclark2496/labops-public" }
 ```
 
@@ -135,7 +135,7 @@ to `main` publishes a `:beta` image for the beta channel. The workflow uses only
 Cut a release by bumping `VERSION`, adding its `## <version>` section to `CHANGELOG.md` (the release fails without one), committing, then:
 
 ```bash
-git tag v1.0.0 && git push origin v1.0.0   # tag must match the VERSION file
+git tag v1.0.1 && git push origin v1.0.1   # tag must match the VERSION file
 ```
 
 ## Run a Fusion validation from the terminal

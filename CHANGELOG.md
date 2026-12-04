@@ -3,6 +3,14 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 1.0.1
+
+### A smaller Check results in Fusion button
+- On a product page, Check results in Fusion is now a compact button in the header, the same size as the other buttons on that row.
+
+### Licence status from the tenant, not a guess
+- Simulations no longer shows “Probably licensed”. LabOps reads the tenant’s licence list from Sophos (read-only) and shows Licensed when a product is on that list, or Not licensed when it is not. If LabOps cannot read the list, the chip is hidden rather than guessed.
+
 ## 1.0.0
 
 ### Simulations organized by Sophos product
