@@ -52,7 +52,7 @@ class ApiProcess:
             'LABOPS_TEST_FAIL_OPERATIONS': failures,
             'LABOPS_STATE_FILE': str(self.state_file),
         }
-        for name in ('PROXMOX_URL', 'PROXMOX_TOKEN_ID', 'PROXMOX_TOKEN_SECRET', 'PROXMOX_CA_FILE'):
+        for name in ('PROXMOX_URL', 'PROXMOX_TOKEN_ID', 'PROXMOX_TOKEN_SECRET', 'PROXMOX_CA_FILE', 'LABOPS_GUEST_JOBS_ENABLED'):
             env.pop(name, None)
         self.process = subprocess.Popen(
             ['node', str(ROOT / 'api/server.js')], env=env,
@@ -737,14 +737,14 @@ class OperationsApiTests(unittest.TestCase):
         self.assertGreaterEqual(len(templates['templates']), 2)
         self.assertGreaterEqual(len(storage['storages']), 2)
 
-    def test_lab_bench_options_are_authenticated_explicit_default_off_and_provider_safe(self):
+    def test_lab_bench_options_are_authenticated_default_on_until_a_vm_is_chosen_and_provider_safe(self):
         status, result = self.api.request('/lab-bench/options', auth=False)
         self.assertEqual((status, result['error']), (401, 'Unauthorized'))
         status, result = self.api.request('/lab-bench/options')
         self.assertEqual(status, 200)
         self.assertEqual([item['name'] for item in result['profiles']], ['Unmanaged', 'Managed'])
         self.assertFalse(result['deployment']['available'])
-        self.assertIn('server encryption key', result['deployment']['reason'])
+        self.assertIn('guest-job allowlist', result['deployment']['reason'])
         options = [item for group in result['groups'] for item in group['options']]
         self.assertEqual(len(options), 18)
         self.assertTrue(all(not item['selectable'] for item in options))
