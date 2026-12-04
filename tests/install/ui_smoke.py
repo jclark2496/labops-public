@@ -65,21 +65,27 @@ def main():
                 page.screenshot(path=str(shots / f"{view}.png"), full_page=True)
             print(f"ok  {view} page renders ({len(body.strip())} chars)")
             if view == "simulations":
-                # Nothing is connected, yet the Detect pack catalog must still be browsable.
+                # Nothing is connected, yet the product rail and overview must still be browsable.
                 try:
-                    page.wait_for_selector("#simDpCard .dp-card-item, #simDpCard [data-cat]", timeout=15000)
-                    print("ok  simulations catalog is browsable with nothing connected")
+                    page.wait_for_selector("#simDpRail a", timeout=15000)
+                    print("ok  simulations product rail is browsable with nothing connected")
                 except Exception:
-                    errors.append("simulations: the Detect pack catalog did not render with nothing connected")
+                    errors.append("simulations: the product rail did not render with nothing connected")
                 else:
                     try:
-                        page.locator("#simDpCard .dp-card-item, #simDpCard [data-cat]").nth(1).click()
-                        page.wait_for_selector("#simDpDrawer", state="visible", timeout=5000)
-                        page.keyboard.press("Escape")
-                        page.wait_for_selector("#simDpDrawer", state="hidden", timeout=5000)
-                        print("ok  a detection drawer opens and Escape closes it")
+                        # Endpoint is the first product in the rail (Overview is above it).
+                        page.locator('#simDpRail a[href="#/simulations/endpoint"]').click()
+                        page.wait_for_function(
+                            "location.hash.indexOf('/simulations/endpoint') !== -1 && "
+                            "!!document.querySelector('#simDpMain h2')",
+                            timeout=8000,
+                        )
+                        title = page.locator("#simDpMain h2").inner_text()
+                        if "Endpoint" not in title:
+                            raise RuntimeError("product page title was: " + title)
+                        print("ok  a product page opens from the rail")
                     except Exception as error:
-                        errors.append(f"simulations: drawer did not open and close with Escape ({error})")
+                        errors.append(f"simulations: a product page did not open from the rail ({error})")
         browser.close()
     if errors:
         print("FAIL:\n  " + "\n  ".join(errors))
