@@ -65,27 +65,36 @@ def main():
                 page.screenshot(path=str(shots / f"{view}.png"), full_page=True)
             print(f"ok  {view} page renders ({len(body.strip())} chars)")
             if view == "simulations":
-                # Nothing is connected, yet the product rail and overview must still be browsable.
+                # Nothing is connected, yet Demo data (the landing page) must still render and the product view
+                # must still be browsable under Customize.
                 try:
-                    page.wait_for_selector("#simDpRail a", timeout=15000)
-                    print("ok  simulations product rail is browsable with nothing connected")
+                    page.wait_for_selector("#simHomeHero", timeout=15000)
+                    page.wait_for_selector("#simHomeCov .hm-cov", timeout=15000)
+                    print("ok  simulations opens on Demo data with nothing connected")
                 except Exception:
-                    errors.append("simulations: the product rail did not render with nothing connected")
+                    errors.append("simulations: Demo data did not render with nothing connected")
                 else:
                     try:
-                        # Endpoint is the first product in the rail (Overview is above it).
+                        page.locator('#simDpRail a[href="#/simulations/live"]').click()
+                        page.wait_for_selector(".hm-banner", timeout=8000)
+                        print("ok  Live attacks renders with nothing connected")
+                        page.locator('#simDpRail a[href="#/simulations/customize"]').click()
+                        page.wait_for_selector('#simDpRail a[href="#/simulations/endpoint"]', timeout=8000)
+                        print("ok  simulations product view is browsable under Customize")
+                        # Endpoint is the first product under Customize.
                         page.locator('#simDpRail a[href="#/simulations/endpoint"]').click()
                         page.wait_for_function(
                             "location.hash.indexOf('/simulations/endpoint') !== -1 && "
-                            "!!document.querySelector('#simDpMain h2')",
+                            "!!document.querySelector('#simDpMain h2') && "
+                            "/Endpoint/.test(document.querySelector('#simDpMain h2').textContent)",
                             timeout=8000,
                         )
-                        title = page.locator("#simDpMain h2").inner_text()
+                        title = page.locator("#simDpMain h2").first.inner_text()
                         if "Endpoint" not in title:
                             raise RuntimeError("product page title was: " + title)
                         print("ok  a product page opens from the rail")
                     except Exception as error:
-                        errors.append(f"simulations: a product page did not open from the rail ({error})")
+                        errors.append(f"simulations: Live attacks or the Customize product view did not open ({error})")
         browser.close()
     if errors:
         print("FAIL:\n  " + "\n  ".join(errors))

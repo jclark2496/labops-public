@@ -6504,9 +6504,9 @@ function go(route, push = true, keepScroll = false) {
   if (view === "system" && state.systemTab === "sophos") window.fusionOrganization?.load();
   if (attackTools) requestAnimationFrame(() => $("#labApps")?.scrollIntoView({ block: "start" }));
   if (view === "simulations") {
-    const simSections = ["endpoint", "xdr", "itdr", "ai-defense", "firewall", "email", "ndr", "chains", "setup"];
-    const simSection = simSections.includes(section) ? section : "overview";
-    if (simSection !== "overview") path += "/" + simSection;
+    const simSections = ["live", "customize", "endpoint", "xdr", "itdr", "ai-defense", "firewall", "email", "ndr", "chains", "setup"];
+    const simSection = simSections.includes(section) ? section : "demo"; // Demo data is the landing page
+    if (simSection !== "demo") path += "/" + simSection;
     simulationUI.setSection?.(simSection);
     if (simSection === "setup") { try { localStorage.setItem("labops.simSetupSeen", "1"); } catch {} }
   }

@@ -94,7 +94,7 @@ class Lab094Tests(MediaBrowserTests):
     def test_simulations_search_is_compact_and_inline_with_chips(self):
         with sync_playwright() as playwright:
             browser, page = self.login(playwright)
-            page.goto(self.origin + "/#/simulations")
+            page.goto(self.origin + "/#/simulations/customize")  # the product view lives under Customize
             # Simulations IA v2 replaced the category search and filter chips with the product rail.
             rail = page.locator("#simDpRail")
             page.locator("#simDpRail a").first.wait_for()
