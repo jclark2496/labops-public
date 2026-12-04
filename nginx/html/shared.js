@@ -1049,32 +1049,32 @@ const labopsTip = (() => {
   function bind() {
     if (bind.ready) return; bind.ready = true;
     document.addEventListener("pointerover", (event) => {
-      const t = event.target.closest?.(".help-trigger");
+      const t = event.target.closest?.(".help-trigger,[data-tip]");
       if (!t || event.pointerType === "touch") return;
       clearTimeout(hideTimer);
       if (active === t && !panel?.hidden) return;
       scheduleShow(t);
     });
     document.addEventListener("pointerout", (event) => {
-      const t = event.target.closest?.(".help-trigger");
+      const t = event.target.closest?.(".help-trigger,[data-tip]");
       if (!t) return;
       const to = event.relatedTarget;
       if (to && (t.contains(to) || panel?.contains(to))) return;
       scheduleHide();
     });
     document.addEventListener("focusin", (event) => {
-      const t = event.target.closest?.(".help-trigger");
+      const t = event.target.closest?.(".help-trigger,[data-tip]");
       if (t) show(t);
     });
     document.addEventListener("focusout", (event) => {
-      const t = event.target.closest?.(".help-trigger");
+      const t = event.target.closest?.(".help-trigger,[data-tip]");
       if (!t) return;
       const to = event.relatedTarget;
-      if (to && (t.contains(to) || to.closest?.(".help-trigger") === t)) return;
+      if (to && (t.contains(to) || to.closest?.(".help-trigger,[data-tip]") === t)) return;
       scheduleHide();
     });
     document.addEventListener("pointerdown", (event) => {
-      const t = event.target.closest?.(".help-trigger");
+      const t = event.target.closest?.(".help-trigger,[data-tip]");
       if (t) {
         event.preventDefault();
         event.stopPropagation();
@@ -1580,6 +1580,71 @@ function softwareBlocker({ sheet, image, v, setup, chromeInstalled }) {
   }
   return "";
 }
+/* Detection Pack row in a VM's Software list: version chip + Install / Update, owner only. */
+const detectPackCache = new Map(); // vmid -> view
+const detectPackPolling = new Set();
+function detectPackChip(view) {
+  const state = view.packBusy ? "busy" : view.packState;
+  const label = view.packBusy ? (view.packBusy === "install" ? "Installing…" : "Checking…") : (view.packLabel || "Not checked");
+  const tone = state === "installed" ? "ok" : state === "outdated" || state === "missing" ? "attention" : "";
+  return `<span class="chip ${tone}" data-detect-pack-chip="${esc(state)}">${esc(label)}</span>`;
+}
+function detectPackRow(v, osName) {
+  const view = detectPackCache.get(v.vmid);
+  const linux = osName === "linux" || Boolean(view && view.os === "linux");
+  const owner = state.role === "owner", running = v.status === "running";
+  const name = `<div class="software-mini"><div><strong>Detection Pack ${helpButton("detectPackVm" + v.vmid, "About the Detection Pack", "Benign Sophos detection scenarios that Simulations runs on this Windows VM. LabOps copies the pack bundled with this version.")}</strong><small>Windows · For Simulations</small></div></div>`;
+  if (linux) return `<div class="soft-row" data-detect-pack-row="${v.vmid}">${name}<span class="chip" title="The Detection Pack runs on Windows only.">Windows only</span></div>`;
+  if (!view) { loadDetectPack(v.vmid); return `<div class="soft-row" data-detect-pack-row="${v.vmid}">${name}<span class="chip">Checking…</span></div>`; }
+  const needs = ["missing", "outdated", "unknown"].includes(view.packState) && !view.packBusy;
+  const label = view.packState === "outdated" ? "Update" : view.packState === "installed" ? "" : "Install";
+  const why = !owner ? "Only an owner can install the Detection Pack" : !running ? "Start the machine before installing the Detection Pack" : "";
+  const action = label ? `<button type="button" class="btn small" data-detect-pack-install="${v.vmid}" ${why || view.packBusy ? "disabled" : ""} ${why ? `title="${esc(why)}"` : ""}>${label}</button>` : "";
+  const recheck = `<button type="button" class="btn small btn-quiet" data-detect-pack-probe="${v.vmid}" ${!owner || !running || view.packBusy ? "disabled" : ""} title="Check which Detection Pack version is on this VM">Check</button>`;
+  return `<div class="soft-row" data-detect-pack-row="${v.vmid}">${name}<div class="soft-row-actions">${detectPackChip(view)}${action}${recheck}</div></div>`;
+}
+async function loadDetectPack(vmid, { probe = false } = {}) {
+  if (detectPackPolling.has(vmid)) return;
+  detectPackPolling.add(vmid);
+  try {
+    const view = await api(`/sophos/simulations/detect-pack/vms/${vmid}`);
+    detectPackCache.set(vmid, view);
+    renderSheet();
+    if (probe && view.os !== "linux" && view.running && state.role === "owner") {
+      await api("/sophos/simulations/detect-pack/probe", { method: "POST", body: JSON.stringify({ targets: [vmid] }) });
+      pollDetectPack(vmid);
+    } else if (view.packBusy) pollDetectPack(vmid);
+  } catch (e) {
+    detectPackCache.set(vmid, { packState: "unknown", packLabel: "Not checked", packReason: e.message });
+    renderSheet();
+  } finally { detectPackPolling.delete(vmid); }
+}
+async function installDetectPackOnVm(vmid) {
+  const view = detectPackCache.get(vmid) || {};
+  detectPackCache.set(vmid, { ...view, packBusy: "install" });
+  renderSheet();
+  try { await api("/sophos/simulations/detect-pack/install", { method: "POST", body: JSON.stringify({ targets: [vmid] }) }); pollDetectPack(vmid); }
+  catch (e) { detectPackCache.set(vmid, { ...view, packBusy: null, packReason: e.message }); renderSheet(); notice(e.message); }
+}
+async function probeDetectPackOnVm(vmid) {
+  const view = detectPackCache.get(vmid) || {};
+  detectPackCache.set(vmid, { ...view, packBusy: "probe" });
+  renderSheet();
+  try { await api("/sophos/simulations/detect-pack/probe", { method: "POST", body: JSON.stringify({ targets: [vmid] }) }); pollDetectPack(vmid); }
+  catch (e) { detectPackCache.set(vmid, { ...view, packBusy: null }); renderSheet(); notice(e.message); }
+}
+function pollDetectPack(vmid) {
+  const started = Date.now();
+  const tick = async () => {
+    try {
+      const view = await api(`/sophos/simulations/detect-pack/vms/${vmid}`);
+      detectPackCache.set(vmid, view);
+      renderSheet();
+      if (view.packBusy && Date.now() - started < 15 * 60 * 1000) setTimeout(tick, 2500);
+    } catch { /* leave the last saved state */ }
+  };
+  setTimeout(tick, 2000);
+}
 function targetSoftwareSection() {
   const ctx = softwareContext();
   if (!ctx || state.role !== "owner") return "";
@@ -1596,6 +1661,7 @@ function targetSoftwareSection() {
     const osName = state.guestSetup[v.vmid]?.os?.value, running = v.status === "running";
     const mine = (state.installers?.items || []).filter((item) => item.os === "any" || item.os === osName);
     const rows = [chrome && osName !== "linux" ? `<div class="soft-row">${chrome}${chromeInstalled ? '<span class="chip ok">Installed</span>' : blocked ? "" : '<button type="button" class="btn small" data-review-software>Install…</button>'}</div>` : "",
+      detectPackRow(v, osName),
       ...mine.map((item) => `<div class="soft-row"><div class="software-mini"><div><strong>${esc(item.name)}</strong><small>${esc({ windows: "Windows", linux: "Linux", any: "Any system" }[item.os] || item.os)} · Your installer</small></div></div><button type="button" class="btn small" data-install-on="${esc(item.id)}" data-vmid="${v.vmid}" ${running && state.role === "owner" ? "" : "disabled"}>Install…</button></div>`)].join("");
     return `<section class="sheet-section manage-section software-section" id="targetSoftware" tabindex="-1" aria-labelledby="targetSoftwareTitle"><div class="section-head"><h3 id="targetSoftwareTitle">Software</h3><p>Install on this machine. LabOps downloads each one inside it and checks its checksum first.</p></div>
       ${blocked ? `<p class="software-mode">${esc(blocked)}</p>${confirmOs}` : ""}
@@ -6623,6 +6689,8 @@ document.addEventListener("click", (event) => {
     return renderSheet();
   }
   if ((el = hit("data-install-on"))) return openSheet({ type: "installerItem", id: el.dataset.installOn, installDraft: { machine: el.dataset.vmid } });
+  if ((el = hit("data-detect-pack-install"))) return installDetectPackOnVm(Number(el.dataset.detectPackInstall));
+  if ((el = hit("data-detect-pack-probe"))) return probeDetectPackOnVm(Number(el.dataset.detectPackProbe));
   if ((el = hit("data-prep-profile"))) { state.prepProfile = el.dataset.prepProfile; return renderSheet(); }
   if ((el = hit("data-prepare-profile"))) return prepareTemplateModal(el.dataset.prepareProfile);
 });

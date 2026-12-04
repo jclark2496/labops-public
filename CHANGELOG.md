@@ -3,6 +3,14 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 0.9.6
+
+### Install the Detection Pack from LabOps
+- **See which VMs have the pack.** Each Windows VM in the Simulations target picker, and the **Detection Pack** row in a VM's Manage → Software list, shows a chip: **vX** when the bundled version is installed, **Update to vX** when the VM has an older one, **Not installed**, or **Not checked**. LabOps asks each Windows VM for its pack version when you open Simulations, and you can check one VM again with **Check**.
+- **Install or update in one click.** **Install** (or **Update**) on the VM's Software row, or **Install on selected (n)** in Simulations, copies the Detection Pack bundled with this LabOps to the VM. Only an owner can do this.
+- **Run tells you when the pack is missing.** Running detections or an attack chain on a VM without the pack stops with **The Detection Pack isn’t installed on …** and an **Install detection pack** button, right in the run bar. LabOps never installs the pack on its own.
+- **Linux VMs are marked Windows only.** The Detection Pack runs on Windows only, so Linux targets can’t be picked, and hovering one explains why.
+
 ## 0.9.5
 
 ### A tidier machine page

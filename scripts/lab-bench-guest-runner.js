@@ -8,7 +8,7 @@ const ROOT = path.resolve(__dirname, "..");
 // The catalog module lives beside the API (repo: ../api/) but is also copied next to this runner in the
 // container image (/scripts/detect-pack-catalog.js), so try the local copy first and fall back to the repo path.
 let detectShared; try { detectShared = require("./detect-pack-catalog.js"); } catch (e) { detectShared = require("../api/detect-pack-catalog.js"); }
-const { validateDetectRun, loadManifest, chainIds } = detectShared;
+const { validateDetectRun, loadManifest, chainIds, parseDetectEvidence } = detectShared;
 const { normalizeAccountEvidence, diagnosticExit } = require("./guest-diagnostics.js");
 const DETECT_JOBS = new Set(["run-detections", "software-labops-detect"]);
 function detectScenarioIds() { try { return loadManifest().scenarios.map(s => s.id); } catch { return []; } }
@@ -267,7 +267,8 @@ async function softwareInstall(input, tunnel) {
   return installReport(Buffer.from(marker[1], "base64").toString("utf8"));
 }
 async function ansible(input, tunnel) {
-  if (input.jobType === "software-labops-detect") return playbook(input, tunnel, "software-labops-detect-windows.yml");
+  // The install role prints its evidence (installed + pack version) in one debug line; capture it like runs.
+  if (input.jobType === "software-labops-detect") return playbook(input, tunnel, "software-labops-detect-windows.yml", undefined, true);
   // Detection runs capture the playbook output so the pack's own result (carried in one debug line that holds
   // no secrets; the pack task itself is no_log) can be reported back, and a failure can be classified.
   if (input.jobType === "run-detections") return playbook(input, tunnel, "run-detections-windows.yml", undefined, true);
@@ -288,10 +289,23 @@ async function signInCheck(input, tunnel) {
     return "unknown";
   }
 }
+
+// Forward the Detection Pack's own evidence (installed / pack version / module-missing) to the API as one
+// detect-report line, placed before the terminal line. Only the pack's JSON report is forwarded.
+function emitDetectReport(output, jobType) {
+  try {
+    const report = parseDetectEvidence ? parseDetectEvidence(output, jobType) : null;
+    if (!report) return;
+    const text = JSON.stringify(report);
+    if (text.length > 8000) return;
+    process.stdout.write(`${JSON.stringify({ phase: "detect-report", status: text })}\n`);
+  } catch { /* evidence is optional; the terminal line still reports success or failure */ }
+}
 (async () => {
-  let tunnel = null, cleanup = () => {}, failedPhase = "failed";
+  let tunnel = null, cleanup = () => {}, failedPhase = "failed", detectJobType = null;
   try {
     const input = readInput();
+    if (DETECT_JOBS.has(input.jobType)) detectJobType = input.jobType;
     if (input.jobType === "software-install") failedPhase = "software-install";
     if (input.jobType === "vm-accounts") failedPhase = "vm-accounts";
     if (input.jobType === "ssh-host-key") { process.stdout.write(`${JSON.stringify({ phase: "host-key", ...(await hostKey(input)) })}\n`); return; }
@@ -317,13 +331,16 @@ async function signInCheck(input, tunnel) {
       process.stdout.write(`${JSON.stringify({ phase: "vm-accounts", ...report })}\n`);
       return;
     }
-    if (input.fixtureUrl) await fixture(input, tunnel); else await ansible(input, tunnel);
+    let detectOut = "";
+    if (input.fixtureUrl) await fixture(input, tunnel); else detectOut = await ansible(input, tunnel);
+    if (DETECT_JOBS.has(input.jobType) && !input.fixtureUrl) emitDetectReport(detectOut, input.jobType);
     emit("preparing", "complete");
     if (input.jobType === "template-preparation") emit("verifying", input.fixtureUrl ? "fixture-accepted" : "ansible-exit-zero-guest-shutdown-unverified");
     emit("runner-complete", input.fixtureUrl ? "fixture-accepted" : "ansible-exit-zero");
   } catch (error) {
     // A fixed, secret-free reason the API already knows how to report (exit code must match its table).
     const out = String((error && error.output) || "");
+    if (detectJobType) emitDetectReport(out, detectJobType);
     const pack = /Detection Pack status=([a-z-]+)/i.exec(out);
     const diagnostic = error && error.diagnostic && diagnosticExit(error.diagnostic) ? error.diagnostic
       : pack ? "guest-script"
