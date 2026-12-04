@@ -2954,21 +2954,49 @@ function sshFingerprint(hostKey) {
   // "display" is the form OpenSSH prints, so it can be compared with ssh-keygen -lf in the guest.
   return { hex: digest.toString("hex"), display: `SHA256:${digest.toString("base64").replace(/=+$/, "")}`, type: hostKey.split(" ")[0] };
 }
-/* Whether LabOps reaches a guest as Windows (WinRM) or Linux (SSH). An administrator's choice for
-   that guest wins; otherwise it follows the operating system type set on the VM in Proxmox. */
+/* Whether LabOps reaches a guest as Windows (WinRM) or Linux (SSH). Proxmox ostype or the
+   QEMU guest agent wins when either is clear. A stored choice is used only when the OS is still
+   unknown, for example ostype "other" and no guest agent. */
 const guestOsCache = new Map();
-async function guestOs(kind, vm, fresh = false) {
-  const chosen = guestSetupRecord(kind, vm.vmid).os;
-  if (chosen) return { value: chosen, source: "chosen" };
-  if (DEMO || TEST_GUEST_FIXTURE_URL) return { value: "windows", source: "default" };
-  const cached = guestOsCache.get(vm.vmid);
-  if (!fresh && cached && Date.now() - cached.at < 300000) return cached.os;
-  let os = { value: "windows", source: "default" };
+function osFromOstype(type) {
+  const t = String(type || "");
+  if (/^l2[46]$/.test(t)) return "linux";
+  if (/^w/.test(t)) return "windows";
+  return null;
+}
+function osFromGuestAgent(info) {
+  const r = info && typeof info === "object" ? (info.result || info) : {};
+  const blob = [r.id, r.name, r["pretty-name"], r.pretty_name].filter(Boolean).join(" ").toLowerCase();
+  if (/mswindows|windows|win32|win64/.test(blob)) return "windows";
+  if (/linux|ubuntu|debian|rhel|centos|fedora|sles|suse|opensuse|rocky|alma|oracle|gentoo|arch|alpine|kali/.test(blob)) return "linux";
+  return null;
+}
+async function deriveGuestOs(vm) {
+  let derived = null;
   try {
     const type = String((await client.request("GET", `/nodes/${encodeURIComponent(vm.node)}/qemu/${vm.vmid}/config`))?.ostype || "");
-    if (/^l2[46]$/.test(type)) os = { value: "linux", source: "proxmox" };
-    else if (/^w/.test(type)) os = { value: "windows", source: "proxmox" };
-  } catch { /* Keep the default; the page lets an administrator say which it is. */ }
+    const fromType = osFromOstype(type);
+    if (fromType) derived = { value: fromType, source: "proxmox" };
+  } catch { /* Config may be briefly unavailable; try the guest agent next. */ }
+  if (vm.status === "running") {
+    try {
+      const fromAgent = osFromGuestAgent(await client.request("GET", `/nodes/${encodeURIComponent(vm.node)}/qemu/${vm.vmid}/agent/get-osinfo`));
+      if (fromAgent) derived = { value: fromAgent, source: "guest-agent" };
+    } catch { /* The agent is often not running; ostype or a stored choice still applies. */ }
+  }
+  return derived;
+}
+async function guestOs(kind, vm, fresh = false) {
+  if (DEMO || TEST_GUEST_FIXTURE_URL) {
+    const chosen = guestSetupRecord(kind, vm.vmid).os;
+    if (chosen) return { value: chosen, source: "chosen" };
+    return { value: "windows", source: "default" };
+  }
+  const cached = guestOsCache.get(vm.vmid);
+  if (!fresh && cached && Date.now() - cached.at < 300000) return cached.os;
+  const derived = await deriveGuestOs(vm);
+  const chosen = guestSetupRecord(kind, vm.vmid).os;
+  const os = derived || (chosen ? { value: chosen, source: "chosen" } : { value: "windows", source: "default" });
   guestOsCache.set(vm.vmid, { at: Date.now(), os });
   return os;
 }
@@ -3203,13 +3231,19 @@ async function forgetGuestCertificate(kind, rawId) {
 /* Says whether a guest is reached as Windows or Linux. What was confirmed for the other kind is
    dropped, since a certificate and a host key are not interchangeable. */
 async function chooseGuestOs(kind, rawId, payload) {
-  const { id, key } = await guestTarget(kind, rawId);
+  const { id, key, vm } = await guestTarget(kind, rawId);
   if (!payload || typeof payload !== "object" || Object.keys(payload).some((name) => name !== "os") || !["windows", "linux"].includes(payload.os))
     throw err(400, "Choose Windows or Linux");
-  if (guestSetupRecord(kind, id).os !== payload.os) {
+  if (!DEMO && !TEST_GUEST_FIXTURE_URL) {
+    const derived = await deriveGuestOs(vm);
+    if (derived) throw err(409, "This machine’s operating system is already known from Proxmox. LabOps uses that.");
+  }
+  const previous = guestSetupRecord(kind, id).os || null;
+  if (previous !== payload.os) {
     updateGuestSetupRecord(kind, id, { os: payload.os, certSha256: undefined, sshHostKey: undefined, confirmedAt: undefined, trustMachine:undefined, trustAddress:undefined });
     guestChecks.delete(key);
-    audit("guest.os_chosen", { targetType: kind, targetId: id, os: payload.os });
+    guestOsCache.delete(vm.vmid);
+    audit("guest.os_chosen", { targetType: kind, targetId: id, os: payload.os, previous });
   }
   return guestReadiness(kind, id);
 }

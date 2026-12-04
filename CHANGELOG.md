@@ -3,6 +3,12 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## Unreleased
+
+- **Your own installers, in fewer words.** The empty **Add any installer** card now says **Run your own installer on any machine.** Supported types, the web address and SHA-256, and the check before it runs sit in the info tip next to the title.
+- **No one-click OS switch on a machine.** LabOps takes Windows or Linux from Proxmox (the VM’s ostype or the guest agent) when either is clear. If the OS is still unknown, **This isn’t Windows?** (or Linux) asks you to confirm, and names the machine and the new OS, before it changes anything.
+- **A clean Simulations search.** The **Search categories** field is the same height as the filter chips, with one rounded border and a single focus ring in light and dark.
+
 ## 0.9.6
 
 ### Edit the Fusion organization in System

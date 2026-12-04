@@ -14,14 +14,14 @@ from tests.test_library_media import MediaBrowserTests, ROOT
 NOW = '2026-12-03T19:10:00Z'
 
 
-def guest_setup(vmid, *, os='windows', running=True, signin='saved', trust='confirmed-certificate', verified=True, address='192.0.2.21'):
+def guest_setup(vmid, *, os='windows', os_source='proxmox', running=True, signin='saved', trust='confirmed-certificate', verified=True, address='192.0.2.21'):
     ready = running and bool(address) and signin == 'saved' and trust != 'none'
     linux = os == 'linux'
     state = {
         'targetType': 'vm', 'targetId': vmid, 'authorization': {'source': 'management', 'state': 'authorized'}, 'running': running,
         'address': {'state': 'resolved', 'value': address, 'source': 'guest-agent', 'candidates': [{'value': address, 'source': 'guest-agent'}], 'discovery': 'available', 'observedAt': NOW}
         if running else {'state': 'not-running', 'value': None, 'source': None, 'candidates': [], 'discovery': 'not-running'},
-        'os': {'value': os, 'source': 'proxmox'},
+        'os': {'value': os, 'source': os_source},
         'signIn': {'state': signin, 'updatedAt': NOW if signin == 'saved' else None},
         'trust': {'mode': trust, 'fingerprint': 'AB12' * 16 if trust != 'none' else None, 'confirmedAt': NOW if trust != 'none' else None,
                   **({'ssh': 'SHA256:Zt8mXq1pV0a3Yw5nLr9eKd2Cb7HfUo4JgTsAi6Nx8Pk'} if linux and trust != 'none' else {})},
@@ -59,7 +59,9 @@ class Manage092Tests(MediaBrowserTests):
             if route.request.method == 'GET':
                 return route.fulfill(status=200, content_type='application/json', body=json.dumps(state))
             self.calls.append((route.request.method, route.request.url.split('/api')[-1], route.request.post_data))
-            route.fulfill(status=200, content_type='application/json', body=json.dumps({**state, 'os': {'value': json.loads(route.request.post_data)['os'], 'source': 'chosen'}}))
+            if route.request.method == 'PUT' and str(route.request.url).endswith('/guest-setup/os'):
+                state['os'] = {'value': json.loads(route.request.post_data)['os'], 'source': 'chosen'}
+            route.fulfill(status=200, content_type='application/json', body=json.dumps(state))
 
         def bench_route(route):
             data = route.fetch().json()
@@ -130,8 +132,9 @@ class Manage092Tests(MediaBrowserTests):
             details = page.locator('#guestConnectionDetails').inner_text()
             for text in ('Management', 'Covers this instance', 'Windows, reported by Proxmox', 'WinRM (HTTPS, port 5986)', '192.0.2.21', 'Certificate', 'Confirmed', 'Sign-in', 'accepted by Windows'):
                 self.assertIn(text, details)
-            for label in ('Forget certificate', 'Edit sign-in', 'Check connection', 'Verify again', 'Wrong OS? Use Linux'):
+            for label in ('Forget certificate', 'Edit sign-in', 'Check connection', 'Verify again'):
                 self.assertTrue(page.locator('#guestConnectionDetails').get_by_role('button', name=label).is_visible(), label)
+            self.assertEqual(page.locator('#guestConnectionDetails [data-guest-os]').count(), 0)
             self.assertEqual(self.errors, [])
             browser.close()
 
@@ -143,7 +146,7 @@ class Manage092Tests(MediaBrowserTests):
             self.assertIn('Linux · reached over SSH · 192.0.2.21', text)
             self.assertNotIn('WinRM', text)
             self.assertNotIn('Windows guest', page.locator('#sheet').inner_text())
-            self.assertTrue(status.get_by_role('button', name='Wrong OS? Use Windows').is_visible())
+            self.assertEqual(status.locator('button[data-guest-os]').count(), 0)
             page.locator('#guestConnectionDetails > summary').click()
             details = page.locator('#guestConnectionDetails').inner_text()
             self.assertIn('Host key', details)
@@ -163,32 +166,34 @@ class Manage092Tests(MediaBrowserTests):
 
     def test_wrong_os_override_sets_the_other_system(self):
         with sync_playwright() as playwright:
-            browser, page = self.open(playwright)
+            browser, page = self.open(playwright, os_source='default')
             seen = []
             page.on('request', lambda request: seen.append((request.method, request.url.split('/api')[-1], request.post_data)))
             button = page.locator('#guestSetupSteps .status-line button[data-guest-os]')
             self.assertEqual(button.count(), 1)
             self.assertEqual(button.get_attribute('data-guest-os'), 'linux')
+            self.assertIn('This isn’t Windows?', button.inner_text())
+            self.assertIn('Windows (assumed)', page.locator('#guestSetupSteps .status-line').inner_text().replace('\u00a0', ' '))
             def os_puts():
                 return [row for row in seen + self.calls if row[0] == 'PUT' and str(row[1]).endswith('/guest-setup/os')]
-            button.dispatch_event('click')
+            button.click()
+            dialog = page.locator('#actionDialog')
+            dialog.wait_for()
+            text = dialog.inner_text()
+            self.assertIn('build-runner', text)
+            self.assertIn('VM 201', text)
+            self.assertIn('Linux', text)
+            self.assertFalse(os_puts())
+            dialog.get_by_role('button', name='Use Linux').click()
             for _ in range(50):
                 if os_puts():
                     break
                 page.wait_for_timeout(100)
-            if not os_puts():
-                # A synthetic dispatch is sometimes ignored if the sheet re-rendered; a real click still reaches the handler.
-                button.click()
-                for _ in range(50):
-                    if os_puts():
-                        break
-                    page.wait_for_timeout(100)
-            # The page-level request event and the route handler each miss the PUT on some runners;
-            # either log is enough, and a real click is the fallback if the dispatched one was dropped.
             self.assertTrue(any(body and json.loads(body) == {'os': 'linux'} for _, _, body in os_puts()), (seen, self.calls))
-            # The card now says Linux and offers the way back.
-            page.wait_for_function("document.querySelector('#guestSetupSteps .status-line')?.textContent.includes('Linux')")
-            self.assertIn('Wrong OS? Use Windows', page.locator('#guestSetupSteps .status-line').inner_text())
+            page.locator('#guestSetupSteps .status-line button[data-guest-os="windows"]').wait_for()
+            line = page.locator('#guestSetupSteps .status-line').inner_text().replace('\u00a0', ' ')
+            self.assertTrue(line.startswith('Linux'), line)
+            self.assertIn('This isn’t Linux?', line)
             self.assertEqual(self.errors, [])
             browser.close()
 
@@ -311,7 +316,9 @@ class Manage092SourceTests(unittest.TestCase):
         self.assertNotIn('What you’ll be able to change', script)
         self.assertNotIn('class="mark ${done', script)
         self.assertNotIn('`${osName} guest`', script)
-        self.assertIn('Wrong OS? Use', script)
+        self.assertIn('This isn’t', script)
+        self.assertIn('confirmGuestOs', script)
+        self.assertNotIn('Wrong OS? Use', script)
 
 
 if __name__ == '__main__':

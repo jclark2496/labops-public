@@ -1570,7 +1570,7 @@ function softwareBlocker({ sheet, image, v, setup, chromeInstalled }) {
   if (!setup) return "Checking the guest connection…";
   if (setup.authorization?.state !== "authorized") return "Guest management must cover this target before installing software.";
   if (setup.os?.value === "linux") return "This is a Linux guest. This package requires Windows x64.";
-  if (setup.os?.value !== "windows" || !["proxmox", "chosen"].includes(setup.os?.source)) return CONFIRM_SOFTWARE_OS;
+  if (setup.os?.value !== "windows" || !["proxmox", "guest-agent", "chosen"].includes(setup.os?.source)) return CONFIRM_SOFTWARE_OS;
   if (unresolvedChromeFor(image, v.vmid)) return "Check the current guest before reviewing another Chrome installation.";
   if (activeTaskFor(v.vmid)) return "Another operation is in progress on this target. Check Activity for its result.";
   if (!setup.ready || !setup.softwareAvailable
@@ -2317,7 +2317,7 @@ function renderInstallers() {
   if (add) add.hidden = !items.length;
   root.classList.toggle("library-list", items.length > 0);
   if (!list) return updateMarkup(root, '<div class="lib-empty compact"><p>Your installers couldn’t be loaded. Refresh to try again.</p></div>');
-  if (!items.length) return updateMarkup(root, `<div class="lib-empty"><div><h3>Add any installer</h3><p>Any .msi, .exe, .ps1, .deb, .rpm or .sh you want to run on a machine. Give LabOps a web address and its SHA-256 checksum, then install it on a running machine from its panel. LabOps checks the file before it runs. No label or role needed.</p></div>
+  if (!items.length) return updateMarkup(root, `<div class="lib-empty"><div><h3>Add any installer ${helpButton("customInstallerHelp", "About your own installers", "Any .msi, .exe, .ps1, .deb, .rpm or .sh. Give LabOps a web address and its SHA-256 checksum, then install it on a running machine from its panel. LabOps checks the file before it runs.")}</h3><p>Run your own installer on any machine.</p></div>
     <div class="actions"><button type="button" class="btn btn-primary" data-add-installer>Add installer</button></div></div>`);
   updateMarkup(root, items.map((item) => {
     const os = { windows: "Windows", linux: "Linux", any: "Any OS" }[item.os] || item.os;
@@ -5146,17 +5146,27 @@ const STATUS_HEAD = {
     : r.lastCheck?.connection?.state === "failed" ? "Can’t connect" : "Not connected yet",
   signIn: (r) => r.signIn.state === "review-required" ? "Sign-in needs review" : "No sign-in saved",
 };
+function guestOsKnown(r) {
+  return r?.os?.source === "proxmox" || r?.os?.source === "guest-agent";
+}
+function guestOsOverrideControl(r, id, kind = "link") {
+  if (guestOsKnown(r)) return "";
+  const current = r.os?.value === "linux" ? "Linux" : "Windows";
+  const other = current === "Linux" ? "windows" : "linux";
+  const cls = kind === "quiet" ? "btn small btn-quiet" : "text-link";
+  return `<button class="${cls}" type="button" data-guest-os="${other}" data-vmid="${id}">This isn’t ${current}?</button>`;
+}
 function guestOsLine(r, id) {
-  const linux = r.os?.value === "linux", other = linux ? "Windows" : "Linux";
+  const linux = r.os?.value === "linux";
   const how = linux ? "SSH" : "WinRM", assumed = r.os?.source === "default";
   return `${linux ? "Linux" : "Windows"}${assumed ? " (assumed)" : ""} · reached over ${how}${r.address?.state === "resolved" ? ` · ${esc(r.address.value)}` : ""}
-    <button class="text-link" type="button" data-guest-os="${linux ? "windows" : "linux"}" data-vmid="${id}">Wrong OS? Use ${other}</button>`;
+    ${guestOsOverrideControl(r, id)}`;
 }
 function guestConnectionFacts(v, r, steps) {
   const id = v.vmid, linux = r.os?.value === "linux", a = r.address, canCheck = r.running && a.state === "resolved";
   const quiet = (attrs, label) => `<button class="btn small btn-quiet" type="button" ${attrs}>${label}</button>`;
   const row = (label, value, actions = "") => `<div><dt>${label}</dt><dd>${value}</dd><dd class="conn-actions">${actions}</dd></div>`;
-  const osSource = { proxmox: "reported by Proxmox", chosen: "set by you" }[r.os?.source] || "assumed, because Proxmox doesn’t say";
+  const osSource = { proxmox: "reported by Proxmox", "guest-agent": "reported by the guest", chosen: "set by you" }[r.os?.source] || "assumed, because Proxmox doesn’t say";
   const sources = { "guest-agent": "reported by the guest", console: "saved for its remote console" };
   const picks = a.state === "resolved" ? a.candidates.filter((c) => c.value !== a.value).map((c) => quiet(`data-guest-address="${esc(c.value)}" data-vmid="${id}"`, `Use ${esc(c.value)}`)).join("") : "";
   const mode = r.trust.mode;
@@ -5173,7 +5183,7 @@ function guestConnectionFacts(v, r, steps) {
     + (!linux && r.signIn.state === "saved" && r.reviewToken && r.machineIdentified !== false && r.running ? quiet(`data-verify-windows="${id}"`, verified ? "Verify again" : "Verify sign-in") : "");
   return `<dl class="conn-facts">
     ${row("Management", r.authorization?.state === "authorized" ? "Covers this instance" : "Not turned on for this instance")}
-    ${row("System", `${linux ? "Linux" : "Windows"}, ${osSource}. LabOps reaches it over ${linux ? "SSH (port 22)" : "WinRM (HTTPS, port 5986)"}.`, quiet(`data-guest-os="${linux ? "windows" : "linux"}" data-vmid="${id}"`, `Wrong OS? Use ${linux ? "Windows" : "Linux"}`))}
+    ${row("System", `${linux ? "Linux" : "Windows"}, ${osSource}. LabOps reaches it over ${linux ? "SSH (port 22)" : "WinRM (HTTPS, port 5986)"}.`, guestOsOverrideControl(r, id, "quiet"))}
     ${row("Address", a.state === "resolved" ? `${esc(a.value)}, ${sources[a.source] || ""}` : "Not known yet", picks)}
     ${row(linux ? "Host key" : "Certificate", trustValue, trustActions)}
     ${row("Sign-in", signValue, signActions)}
@@ -5876,7 +5886,7 @@ function imageAccountSection(v, sheet) {
   return `<div class="sheet-section" id="imageAccountSetup">${title}
     <p>Create a user for this image and its future clones. An existing username keeps its password and permissions.</p>
     <details class="more" id="imageAccountConnection" ${ready ? "" : "open"}><summary>Image management connection</summary>
-    <p>${osName} · ${address} <button class="btn small btn-quiet" type="button" data-guest-os="${osName === "Linux" ? "windows" : "linux"}" data-vmid="${id}">Change to ${osName === "Linux" ? "Windows" : "Linux"}</button></p>${choices}
+    <p>${osName} · ${address} ${guestOsOverrideControl(r, id, "quiet")}</p>${choices}
     <p>${rejected ? "Check or replace the management sign-in." : r.signIn.state === "saved" ? "Management sign-in saved." : "Save an existing administrator or sudo-capable sign-in for this image."}
     <button type="button" class="btn small" data-credential-kind="image-builds" data-credential-id="${id}" data-credential-label="${esc(v.name)}">${r.signIn.state === "saved" ? "Replace sign-in" : "Set sign-in"}</button></p>
     <div class="rows guest-steps">${guestConnectionStep(v,r)}</div>${retry}</details><p id="guestSetupError" class="form-error" role="alert"></p>
@@ -6093,6 +6103,21 @@ function confirmWord(input, word, error) {
   error.textContent = `Type ${word} to confirm.`;
   input.focus();
   return false;
+}
+function confirmGuestOs(id, os) {
+  const label = os === "linux" ? "Linux" : "Windows";
+  const how = os === "linux" ? "SSH" : "WinRM";
+  const name = vmById(id)?.name || state.imageBuilds?.find((b) => b.vmid === id)?.name || `VM ${id}`;
+  showAction({
+    title: `Treat ${name} as ${label}?`,
+    phrase: `USE ${label.toUpperCase()} ON VM ${id}`,
+    typed: false,
+    danger: false,
+    confirmLabel: `Use ${label}`,
+    body: `<p>LabOps will reach <strong>${esc(name)}</strong> (VM ${id}) as <strong>${label}</strong>, over ${how}.</p>`,
+    submit: () => api(`/${state.sheet?.type === "build" && state.sheet.id === id ? "image-builds" : "vms"}/${id}/guest-setup/os`, { method: "PUT", body: JSON.stringify({ os }) }),
+    successMessage: `LabOps will reach this guest as ${label}, over ${how}.`,
+  });
 }
 function showAction({
   title,
@@ -6567,7 +6592,7 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-guest-trust"))) return guestSetupAction(Number(el.dataset.vmid), "/certificate", { method: "PUT", body: JSON.stringify({ fingerprint: el.dataset.guestTrust, reviewToken: state.sheet?.type === "instance" ? state.guestSetup[Number(el.dataset.vmid)]?.reviewToken : undefined }) }, () => "Endpoint identity confirmed. The saved sign-in can now be verified.");
   if ((el = hit("data-guest-forget"))) return guestSetupAction(Number(el.dataset.guestForget), "/certificate", { method: "DELETE" }, () => "Certificate forgotten. LabOps won’t sign in to this guest until one is confirmed again.");
   if ((el = hit("data-guest-winrm"))) return turnOnWinrmModal(Number(el.dataset.guestWinrm));
-  if ((el = hit("data-guest-os"))) return guestSetupAction(Number(el.dataset.vmid), "/os", { method: "PUT", body: JSON.stringify({ os: el.dataset.guestOs }) }, (r) => `LabOps will reach this guest as ${r.os.value === "linux" ? "Linux, over SSH" : "Windows, over WinRM"}.`);
+  if ((el = hit("data-guest-os"))) return confirmGuestOs(Number(el.dataset.vmid), el.dataset.guestOs);
   if ((el = hit("data-guest-address"))) return guestSetupAction(Number(el.dataset.vmid), "/address", { method: "PUT", body: JSON.stringify({ address: el.dataset.guestAddress }) }, (r) => `LabOps will use ${r.address.value} for this guest.`);
   if (hit("data-sophos-connect")) return openSophosDialog();
   if (hit("data-sophos-disconnect")) return disconnectSophos();
