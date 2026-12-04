@@ -21,8 +21,27 @@ function createPreviewSophos(real, { now = () => Date.now() } = {}) {
     configureHttpIngest: async () => ({ ...grant }),
     connect: refuse,
     disconnect: refuse,
-    installerCatalog: async () => ({ connected: true, tenantId: PREVIEW_TENANT.id, status: "ready", preview: true,
-      checkedAt: new Date(now()).toISOString(), problem: null, installers: [], licensedProducts: ["endpointProtection", "xdr"] }),
+    installerCatalog: async () => {
+      const checkedAt = new Date(now()).toISOString();
+      return { connected: true, tenantId: PREVIEW_TENANT.id, status: "ready", preview: true,
+        checkedAt, problem: null, installers: [], licensedProducts: ["endpointProtection", "xdr"],
+        licenses: { status: "ready", checkedAt, products: [
+          { name: "Central Intercept X Advanced with XDR", code: "CIXA", genericCode: "CIXA", type: "term", endDate: null },
+          { name: "Identity Threat Detection and Response", code: "ITDR", genericCode: "ITDR", type: "term", endDate: null },
+          { name: "AI Defense", code: "AIDEF", genericCode: "AIDEF", type: "term", endDate: null },
+        ] } };
+    },
+    railLicenses: async () => {
+      const fusionLicenses = require("./fusion-licenses");
+      const checkedAt = new Date(now()).toISOString();
+      const value = fusionLicenses.assess({ status: "ready", checkedAt, products: [
+        { name: "Central Intercept X Advanced with XDR", code: "CIXA", genericCode: "CIXA" },
+        { name: "Identity Threat Detection and Response", code: "ITDR", genericCode: "ITDR" },
+        { name: "AI Defense", code: "AIDEF", genericCode: "AIDEF" },
+      ] }, { status: "ready", products: [] });
+      value.preview = true;
+      return value;
+    },
     installers: async () => refuse(),
     protection: async () => ({ connected: true, preview: true, instances: {} }),
     detectionSearch: async () => [],

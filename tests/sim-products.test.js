@@ -37,16 +37,16 @@ test("product coverage matches the approved IA v2 counts", () => {
   assert.equal(products.find(p => p.id === "endpoint").vm, 14);
 });
 
-test("Email & cloud and NDR are dimmed while they have few or no sims; licenses follow Jason's list", () => {
+test("Email & cloud and NDR are dimmed while they have few or no sims; the catalog does not guess licences", () => {
   const { products } = catalog.buildProducts({ manifest, logVariety });
   const dim = Object.fromEntries(products.map(p => [p.id, p.dim]));
   assert.equal(dim.email, true);
   assert.equal(dim.ndr, true);
   assert.equal(dim.itdr, false);
-  const lic = Object.fromEntries(products.map(p => [p.id, p.licenseLabel]));
-  assert.equal(lic["ai-defense"], "Licensed");
-  assert.equal(lic.itdr, "Licensed");
-  assert.equal(lic.endpoint, "Probably licensed");
+  for (const p of products) {
+    assert.equal(p.license, undefined, p.id + " static license");
+    assert.equal(p.licenseLabel, undefined, p.id + " static licenseLabel");
+  }
 });
 
 test("catalog response carries the product view for the Simulations page", () => {

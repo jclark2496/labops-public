@@ -941,12 +941,18 @@ function createFusionSimulationsUI(api, esc, username) {
     single: '<span class="sp-b logs" title="One synthetic Sophos Firewall record for ChatGPT, sent through HTTP Ingest."><i></i>Single event</span>',
   };
   function spDelivery(d) { return SP_DELIV[d] || ""; }
+  function spLicenseStatus(p) {
+    const licenses = dpCat && dpCat.licenses;
+    const id = p && p.id;
+    if (!licenses || !id) return "unknown";
+    const st = licenses.products && licenses.products[id];
+    return st === "licensed" || st === "not-licensed" ? st : "unknown";
+  }
   function spLicenseChip(p) {
-    const cls = p.license === "licensed" ? " ok" : "";
-    const tip = p.license === "licensed" ? "Confirmed licensed on the connected tenant."
-      : p.license === "probably" ? "Usually included with Sophos Fusion. LabOps does not check this license."
-      : "LabOps does not check this license.";
-    return '<span class="chip sp-lic' + cls + '" data-tip="' + esc(tip) + '">' + esc(p.licenseLabel || "") + '</span>';
+    const st = spLicenseStatus(p);
+    if (st === "licensed") return '<span class="chip ok sp-lic" data-tip="Confirmed on the tenant licence list.">Licensed</span>';
+    if (st === "not-licensed") return '<span class="chip sp-lic no" data-tip="This product is not on the tenant licence list.">Not licensed</span>';
+    return "";
   }
   function spBar(vm, logs) {
     const t = vm + logs;
@@ -1351,7 +1357,6 @@ function createFusionSimulationsUI(api, esc, username) {
     const soph = spSophos || {};
     const tenant = soph.tenant || (data && data.tenant) || null;
     const ingest = Boolean(data && data.integrationId) || Boolean(soph.httpIngestConfigured);
-    const licensed = ((soph.capabilities && soph.capabilities.licensedProducts) || []).slice();
     const win = dpTargets.filter(t => t.os !== "linux" && t.packState !== "unsupported");
     const rows = dpTargets.map(spPackRow).join("");
     return '<p class="sp-status" id="simDpSpStatus" role="status">' + esc(spSetupStatus || spStatusText) + '</p>' +
@@ -1376,14 +1381,18 @@ function createFusionSimulationsUI(api, esc, username) {
           '<div class="sp-sec-head"><h2>Fusion delivery ' + spHelp("setup-fusion", "About Fusion delivery", "Where LabOps sends log sims. LabOps only reads this status here; it never changes settings on the Sophos tenant.") + '</h2></div>' +
           '<dl class="sp-kv"><dt>Tenant</dt><dd>' + (tenant ? esc(tenant.name || tenant.id) : '<span class="muted">Not connected</span>') + '</dd>' +
             '<dt>HTTP Ingest</dt><dd>' + (ingest ? '<span class="chip ok">Ready</span>' : '<span class="chip">Not set up</span>') + '</dd>' +
-            '<dt>Licensed products</dt><dd class="sp-lic-list">' + (licensed.length ? licensed.map(x => '<span class="chip">' + esc(spLicensedLabel(x)) + '</span>').join(" ")
-              : spProducts().filter(p => p.license === "licensed").map(p => '<span class="chip ok" data-tip="Marked licensed in the LabOps product list. The tenant did not report its licences.">' + esc(p.label) + '</span>').join(" ")) + '</dd></dl>' +
+            '<dt>Licensed products</dt><dd class="sp-lic-list">' + spSetupLicenseList() + '</dd></dl>' +
           '<a class="sp-link" href="#/system/sophos">Fusion connection in System →</a>' +
         '</section>' +
       '</div>';
   }
-  const SP_LICENSED_LABEL = { endpointProtection: "Endpoint", interceptX: "Endpoint", xdr: "XDR", itdr: "ITDR", aiDefense: "AI Defense", firewall: "Firewall", email: "Email", ndr: "NDR" };
-  function spLicensedLabel(x) { return SP_LICENSED_LABEL[x] || String(x).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase()); }
+  function spSetupLicenseList() {
+    const chips = spProducts().map(p => {
+      const chip = spLicenseChip(p);
+      return chip ? '<span class="sp-lic-item">' + esc(p.label) + " " + chip + "</span>" : "";
+    }).filter(Boolean).join(" ");
+    return chips || '<span class="muted" data-tip="The tenant licence list is not available, so LabOps is not guessing.">Not available</span>';
+  }
   function spBindSetup(host) {
     const checkAll = host.querySelector("#simDpSetupCheckAll");
     if (checkAll) checkAll.onclick = () => spPackAction("probe", dpTargets.filter(t => t.os !== "linux" && t.packState !== "unsupported").map(t => t.vmid));
@@ -1424,10 +1433,11 @@ function createFusionSimulationsUI(api, esc, username) {
   const SP_FUSION_LABEL = { detected: "Detected", waiting: "Waiting", "not-seen": "Not seen", "not-run": "Not run", unavailable: "Unavailable" };
   function spFusionCheckButton() {
     const at = spFusion && spFusion.checkedAt ? new Date(spFusion.checkedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
-    return '<button type="button" class="btn small" id="simDpFusionCheck"' + (spFusionBusy ? " disabled" : "") +
+    return '<div class="sp-toolbar"><button type="button" class="btn small" id="simDpFusionCheck"' + (spFusionBusy ? " disabled" : "") +
       ' title="Reads the detections Fusion has raised since these sims were run or sent, and compares them with each sim\'s expected detection. Read-only: nothing is changed on the tenant.">' +
       (spFusionBusy ? "Checking…" : "Check results in Fusion") + '</button>' +
-      (at && !spFusionBusy ? '<span class="sp-when" data-tip="Last time LabOps read detections from Fusion.">Checked ' + esc(at) + '</span>' : "");
+      (at && !spFusionBusy ? '<span class="sp-when" data-tip="Last time LabOps read detections from Fusion.">Checked ' + esc(at) + '</span>' : "") +
+      '</div>';
   }
   function spFusionChip(i) {
     if (!spFusion) return '<span class="sp-fusion none" data-tip="Not checked yet. Use Check results in Fusion.">—</span>';

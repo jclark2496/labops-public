@@ -7253,7 +7253,11 @@ async function handleRequest(req, res) {
         return send(res, 200, { catalog: await simulations.pilotCatalog() });
       if (path === "/sophos/simulations/detect-pack/catalog" && req.method === "GET") {
         let logVariety = []; try { logVariety = containerLogVariety.varietyCatalog(); } catch {}
-        return send(res, 200, detectCatalog.buildCatalog({ manifest: detectCatalog.loadManifest(), pilot: DETECT_PILOT, logVariety }));
+        const catalog = detectCatalog.buildCatalog({ manifest: detectCatalog.loadManifest(), pilot: DETECT_PILOT, logVariety });
+        // Live licence status for the product rail, Overview cards and Setup. GET-only, cached in sophos.
+        try { catalog.licenses = await sophos.railLicenses(); }
+        catch { catalog.licenses = { status: "unknown", reason: "unavailable", products: {} }; }
+        return send(res, 200, catalog);
       }
       if (path === "/sophos/simulations/detect-pack/targets" && req.method === "GET")
         return send(res, 200, await detectTargets());
