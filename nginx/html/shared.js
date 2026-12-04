@@ -6105,6 +6105,7 @@ function confirmWord(input, word, error) {
   return false;
 }
 function confirmGuestOs(id, os) {
+  const image = state.sheet?.type === "build" && state.sheet.id === id;
   const label = os === "linux" ? "Linux" : "Windows";
   const how = os === "linux" ? "SSH" : "WinRM";
   const name = vmById(id)?.name || state.imageBuilds?.find((b) => b.vmid === id)?.name || `VM ${id}`;
@@ -6115,7 +6116,21 @@ function confirmGuestOs(id, os) {
     danger: false,
     confirmLabel: `Use ${label}`,
     body: `<p>LabOps will reach <strong>${esc(name)}</strong> (VM ${id}) as <strong>${label}</strong>, over ${how}.</p>`,
-    submit: () => api(`/${state.sheet?.type === "build" && state.sheet.id === id ? "image-builds" : "vms"}/${id}/guest-setup/os`, { method: "PUT", body: JSON.stringify({ os }) }),
+    submit: async () => {
+      const result = await api(`/${image ? "image-builds" : "vms"}/${id}/guest-setup/os`, { method: "PUT", body: JSON.stringify({ os }) });
+      if (image) {
+        if (state.sheet?.type === "build" && state.sheet.id === id) state.sheet.userSetup = result;
+      } else {
+        state.guestSetup[id] = result;
+        if (state.sheet?.type === "instance" && state.sheet.id === id) {
+          delete state.sheet.guestSetupRequest;
+          delete state.sheet.accounts;
+          state.labBenchFor = null;
+        }
+      }
+      renderSheet();
+      return result;
+    },
     successMessage: `LabOps will reach this guest as ${label}, over ${how}.`,
   });
 }

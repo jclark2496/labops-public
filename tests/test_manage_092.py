@@ -190,6 +190,9 @@ class Manage092Tests(MediaBrowserTests):
                     break
                 page.wait_for_timeout(100)
             self.assertTrue(any(body and json.loads(body) == {'os': 'linux'} for _, _, body in os_puts()), (seen, self.calls))
+            # The PUT result is applied to the sheet immediately; wait for the dialog to close
+            # and for the switched control (data-guest-os becomes the way back to Windows).
+            dialog.wait_for(state='hidden')
             page.locator('#guestSetupSteps .status-line button[data-guest-os="windows"]').wait_for()
             line = page.locator('#guestSetupSteps .status-line').inner_text().replace('\u00a0', ' ')
             self.assertTrue(line.startswith('Linux'), line)
