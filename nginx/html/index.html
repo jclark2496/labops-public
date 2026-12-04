@@ -96,7 +96,7 @@
           <div id="labListHome"><div id="machineList"><div id="vms" class="inst-list"></div>
           </div></div>
           <section id="labApps" class="lab-attack-tools" aria-labelledby="attackToolsTitle" hidden>
-            <header class="lib-section-head"><div><h2 id="attackToolsTitle">Attack tools</h2><p>Adversary-emulation and attack-simulation tools for your lab. Each one links to its latest upstream release, so you can pull the current version.</p></div><button type="button" class="btn small btn-quiet" data-goto="simulations">Open scenarios</button></header>
+            <header class="lib-section-head"><div><h2 id="attackToolsTitle">Attack tools</h2><p>Adversary-emulation and attack-simulation tools for your lab. Each one links to its latest upstream release, so you can pull the current version.</p></div><button type="button" class="btn small btn-quiet" data-goto="simulations">Open simulations</button></header>
             <div id="labResourceTargets" class="library-list"></div>
           </section>
           <section id="labTargets" class="lab-attack-tools" aria-labelledby="vulnerableTargetsTitle" hidden>
@@ -269,11 +269,7 @@ pveum user token add labops@pve labops --privsep 0</pre>
             </div>
             <div class="card" id="sophosCard"><div class="card-head"><h2 tabindex="-1">Sophos Fusion <small>formerly Sophos Central</small></h2><span id="sophosPill" class="pill" hidden></span></div><div id="sophosStatus"></div></div>
             <section class="card" id="fusionOrgCard" aria-labelledby="fusionOrgHeading" hidden></section>
-            <section class="card" id="aiPilotCard" aria-labelledby="aiPilotHeading">
-              <div class="card-head"><h2 id="aiPilotHeading">AI Defense event simulation</h2></div>
-              <p class="muted">Configure HTTP Ingest once for the connected test tenant. Preview the synthetic firewall event before sending it.</p>
-              <div class="actions"><button class="btn small" id="aiAuthorizeTenant" type="button" hidden>Configure HTTP Ingest</button><button class="btn small" data-view="simulations" type="button">Open simulations</button><button class="btn small" id="previewAiEvent" type="button">Preview ChatGPT event</button></div>
-            </section>
+
           </div>
         </section>
       </main>
@@ -321,21 +317,6 @@ pveum user token add labops@pve labops --privsep 0</pre>
     <div id="setupUnavailable" class="hidden"><h2>Finish setup on this machine</h2><p>Open the approved loopback URL, or use <code>make setup-admin</code>.</p></div>
   </dialog>
 
-  <dialog id="simApps" class="modal sim-dialog" aria-labelledby="simAppsTitle"><h2 id="simAppsTitle">Choose AI apps</h2>
-    <label>Find an app<input id="simSearch" type="search" placeholder="Search by app or group"></label>
-    <div id="simOptions"></div><p id="simMatches" hidden>No matching apps.</p>
-    <div class="actions"><span id="simAppCount" role="status"></span><button id="simClear" class="btn btn-quiet" type="button">Clear apps</button><button id="simDone" class="btn btn-primary" type="button">Done</button></div></dialog>
-  <dialog id="simReviewDialog" class="modal sim-dialog" aria-labelledby="simReviewTitle"><h2 id="simReviewTitle">Review simulation</h2>
-    <p id="simReviewTarget"></p><p id="simReviewTiming"></p><ul id="simReviewList"></ul>
-    <details id="simSample"><summary>ChatGPT firewall record</summary><pre id="simRaw"></pre></details>
-    <div id="simPilots"></div>
-    <template id="simPilotTemplate"><details class="sim-pilot">
-      <summary data-title></summary><p data-actor></p><p data-source-name></p><ol data-timeline></ol>
-      <p><span data-trace-label></span> <code data-trace></code></p>
-      <details><summary data-format>Raw source records (JSON Lines)</summary><pre data-source></pre></details>
-    </details></template>
-    <p id="simConsequence"></p><label id="simConsentLabel"><input id="simConsent" type="checkbox"> I confirm this is my test tenant.</label>
-    <p id="simError" role="status"></p><div class="actions"><button id="simBack" class="btn" type="button">Back to editing</button><button id="simSaveDraft" class="btn" type="button">Save preview draft</button><button id="simEnable" class="btn btn-primary" type="button"></button></div></dialog>
   <dialog id="aiEventDialog" class="modal" aria-labelledby="aiEventTitle">
     <div class="ai-pilot-body">
       <header><h2 id="aiEventTitle" tabindex="-1" autofocus>ChatGPT firewall event</h2>

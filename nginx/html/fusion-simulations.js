@@ -166,42 +166,10 @@ function createFusionSimulationsUI(api, esc, username) {
         '<nav class="sp-rail" id="simDpRail" aria-label="Simulations by Sophos product"></nav>' +
         '<div class="sp-main" id="simDpMain"></div>' +
       '</div>' +
-      '<div class="dp-legacy" id="simDpLegacy" hidden>' +
-      '<div class="dp-head"><div class="dp-headline">' +
-        '<h2>Detect pack</h2>' +
-        '<p class="dp-sub">Pick what to run, choose your machines, then run now or on a schedule.</p>' +
-      '</div><div class="dp-head-actions">' +
-        '<span class="chip dp-pack" id="simDpPack">LabOpsDetect</span>' +
-        '<div class="dp-menu-wrap"><button class="btn btn-quiet dp-more" id="simDpMore" type="button" aria-haspopup="true" aria-expanded="false" title="More actions">⋯</button>' +
-          '<div class="dp-menu" id="simDpMenu" hidden>' +
-            '<button type="button" data-act="populate">Populate Fusion (logs)</button>' +
-            '<button type="button" data-act="preview">Preview log scenarios</button>' +
-            '<button type="button" data-act="poll">Check results</button>' +
-            '<button type="button" data-act="cleanup" class="dp-menu-danger" id="simDpCleanup">Clean up default target</button>' +
-          '</div></div>' +
-      '</div></div>' +
-      '<div id="simDpLatest" class="dp-strip" hidden></div>' +
-      '<div id="simDpRunPanel" class="dp-section"></div>' +
-      '<p class="dp-status" id="simDpStatus" role="status"></p>' +
-      '<div id="simDpSchedForm" class="dp-schedform" hidden></div>' +
-      '<div id="simDpChains" class="dp-section"></div>' +
-      '<div id="simDpList" class="dp-section"><p class="muted">Loading detections…</p></div>' +
-      '<div id="simDpSchedules" class="dp-section"></div>' +
-      '<div id="simDpRunBar" class="dp-runbar" hidden></div>' +
-      '<div id="simDpDrawer" class="dp-drawer" hidden></div>' +
-      '<div id="simDpDrawerScrim" class="dp-drawer-scrim" hidden></div>' +
-      '<details class="dp-options" id="simDpOptions"><summary>Options</summary>' +
-        '<label class="dp-day">Default target <select id="simDpDefault"><option value="">None</option></select></label>' +
-        '<p class="muted" id="simDpDefaultHelp">The VM that scheduled pilot runs and Clean up use. Nothing runs on a VM until you pick one.</p>' +
-        '<label class="dp-day">Log record day <input id="simDpDay" type="date"></label>' +
-        '<p class="muted">Used only by Preview / log telemetry. Defaults to today.</p>' +
-      '</details></div>';
+      '<div id="simDpRunPanel" class="dp-section sp-runpanel"></div>' +
+      '<div id="simDpSchedForm" class="dp-schedform sp-schedform" hidden></div>' +
+      '<div id="simDpSchedules" class="dp-section"></div>';
     el("DetectPack").appendChild(pilotNode);
-    const d = new Date();
-    pilotEl("Day").value = d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
-    pilotEl("More").onclick = (e) => { e.stopPropagation(); dpMenuOpen = !dpMenuOpen; dpSyncMenu(); };
-    pilotEl("Menu").querySelectorAll("button[data-act]").forEach(b => b.onclick = () => dpMenuAction(b.getAttribute("data-act")));
-    document.addEventListener("click", dpCloseMenu);
     try {
       const [cat, tgt, sched, chains] = await Promise.all([
         dpGet("catalog"), dpGet("targets").catch(() => null), dpGet("schedules").catch(() => null), dpGet("chains").catch(() => null),
@@ -215,12 +183,13 @@ function createFusionSimulationsUI(api, esc, username) {
       const firstWin = dpTargets.find(t => t.os !== "linux");
       if (!dpTgtSel.size && firstWin) dpTgtSel.add(firstWin.vmid);
       dpProbePacks();
+      spLoadOrg().then(() => { if (pilotNode) spRenderMain(); });
       const pack = (cat && (cat.packVersion || cat.version)) || (cat && cat.manifest && cat.manifest.packVersion);
       if (pack && pilotEl("Pack")) pilotEl("Pack").textContent = "LabOpsDetect v" + pack;
       dpRender();
       dpPollRun();
       if (connected()) dpGet("populate-fusion").then(j => { if (j && j.status === "running") dpFollowPopulate(); }).catch(() => {});
-    } catch (e) { if (pilotEl("List")) pilotEl("List").innerHTML = '<p class="form-error">' + esc(e.message) + '</p>'; }
+    } catch (e) { const m = pilotEl("Main"); if (m) m.innerHTML = '<section class="sp-sec"><p class="form-error">' + esc(e.message) + '</p></section>'; }
   }
   function dpRenderDefault() {
     const sel = pilotEl("Default"); if (!sel) return;
@@ -825,7 +794,7 @@ function createFusionSimulationsUI(api, esc, username) {
     pilotBusy = true; dpRenderRunBar();
     pilotEl("Status").textContent = act === "preview" ? "Building preview…" : "Checking Fusion for detections…";
     try {
-      const day = pilotEl("Day").value || undefined;
+      const day = pilotEl("Day") ? pilotEl("Day").value || undefined : undefined;
       if (act === "preview") {
         const res = await api(path + "/pilot/preview", { method: "POST", body: JSON.stringify({ tenantId: data.tenant.id, day }) });
         pilotEl("Status").textContent = (res.scenarios || []).length + " log scenario(s) ready · HTTP Ingest " + (res.integrationId ? "configured" : "not configured") + ".";
@@ -1080,22 +1049,235 @@ function createFusionSimulationsUI(api, esc, username) {
     if (i.delivery === "vm") return '<span class="chip" data-tip="The Detection Pack must be installed on the target Windows VM.">Detection Pack</span>';
     return '<span class="chip" data-tip="Log sims are sent through HTTP Ingest, using the people and devices in Organization.">HTTP Ingest</span>';
   }
-  function spProductReadOnly(p) {
+  // Selection on product pages: sim ids (log variants, pack scenarios, or the AI single event).
+  const spSel = new Set();
+  let spOrgName = null, spPreview = null;
+  async function spLoadOrg() {
+    if (spOrgName !== null) return;
+    try { const o = await api("/sophos/organization"); spOrgName = (o && o.company && o.company.name) || ""; }
+    catch { spOrgName = ""; }
+  }
+  function spProductTargetsHtml() {
+    return '<span class="sp-tgts"><span class="sp-tgt-lbl">Run on</span>' + dpTargets.map(t => {
+      const linux = t.os === "linux" || t.packState === "unsupported";
+      const on = !linux && dpTgtSel.has(t.vmid);
+      return '<button type="button" class="dp-vm' + (on ? " on" : "") + (linux ? " linux" : "") + '" data-sp-vmid="' + t.vmid + '"' +
+        (linux ? ' aria-disabled="true" data-tip="The Detection Pack runs on Windows only."' : "") + '>' +
+        '<span class="dp-dot' + (on ? " ok" : " hollow") + '"></span>' + esc(t.name || ("VM " + t.vmid)) + ' <span class="dp-vm-id">' + t.vmid + '</span>' +
+        (linux ? '<span class="dp-packchip unsupported">Windows only</span>' : dpPackChipHtml(t)) + '</button>';
+    }).join("") + '</span>';
+  }
+  function spSelItems(p) { return p.items.filter(i => spSel.has(i.id)); }
+  function spProductPage(p) {
     if (!p) return spPlaceholder("Simulations", "overview", "Unknown product.");
-    const rows = p.items.map(i => '<tr><td class="name"><b>' + esc(i.name) + '</b>' + (i.source ? '<small>' + esc(i.source) + '</small>' : "") + '</td>' +
-      '<td>' + spDelivery(i.delivery) + '</td><td class="sp-expect">' + esc(i.expectedDetection || "—") + '</td><td><span class="sp-needs">' + spNeeds(i) + '</span></td></tr>').join("");
-    return '<section class="sp-sec">' +
+    const sel = spSelItems(p);
+    const rows = p.items.map(i => {
+      const on = spSel.has(i.id);
+      const single = i.delivery === "single";
+      return '<tr class="' + (on ? "sel" : "") + '">' +
+        '<td class="sp-chk-cell"><input type="checkbox" class="sp-chk" data-sp-sim="' + esc(i.id) + '" ' + (on ? "checked " : "") + 'aria-label="Select ' + esc(i.name) + '"></td>' +
+        '<td class="name"><b>' + esc(i.name) + '</b>' + (i.source ? '<small>' + esc(i.source) + '</small>' : "") + '</td>' +
+        '<td>' + spDelivery(i.delivery) + '</td><td class="sp-expect">' + esc(i.expectedDetection || "—") + '</td>' +
+        '<td><span class="sp-needs">' + (single
+          ? '<button type="button" class="btn small" data-sp-single="preview" title="Preview the synthetic ChatGPT firewall record and send it or check AI Defense activity.">Preview &amp; send</button>'
+          : spNeeds(i)) + '</span></td></tr>';
+    }).join("");
+    const hasVm = sel.some(i => i.delivery === "vm"), hasLogs = sel.some(i => i.delivery === "logs"), hasSingle = sel.some(i => i.delivery === "single");
+    const vmReady = dpTargets.some(t => dpTgtSel.has(t.vmid) && t.os !== "linux");
+    const foot = sel.length ? '<div class="sp-actionbar" id="simDpActionBar">' +
+      '<div class="sp-ab-sum"><b>' + sel.length + ' selected</b>' + (spOrgName ? '<span class="sp-when">company: ' + esc(spOrgName) + '</span>' : "") +
+        '<button type="button" class="sp-link sp-linkbtn" id="simDpSelClear">Clear</button></div>' +
+      (hasVm ? spProductTargetsHtml() : "") +
+      '<span class="sp-sp"></span><div class="sp-ab-actions">' +
+        '<button type="button" class="btn" id="simDpPreviewSel"' + (hasSingle && sel.length === 1 ? "" : "") + '>Preview</button>' +
+        (hasVm ? '<button type="button" class="btn' + (hasLogs ? "" : " btn-primary") + '" id="simDpRunSel"' + (vmReady && !spBusy ? "" : " disabled") + '>Run on VM</button>' : "") +
+        (hasLogs ? '<button type="button" class="btn btn-primary" id="simDpSendSel"' + (!connected() || spBusy ? " disabled" : "") + ' title="' + (connected() ? "Sends the selected synthetic log records to Fusion through HTTP Ingest." : esc(NOT_CONNECTED)) + '">Send to Fusion</button>' : "") +
+        (hasSingle && !hasLogs && !hasVm ? '<button type="button" class="btn btn-primary" data-sp-single="preview">Open single event</button>' : "") +
+      '</div></div>' : "";
+    return '<p class="sp-status" id="simDpSpStatus" role="status">' + esc(spStatusText) + '</p><section class="sp-sec sp-prodpage">' +
       '<div class="sp-sec-head"><h2>' + spIco(p.id) + esc(p.title) + ' ' + spHelp("prod-" + p.id, "About " + p.title, SP_PRODUCT_HELP[p.id] || "") + '</h2>' + spLicenseChip(p) + '</div>' +
       (p.items.length
-        ? '<div class="sp-table-wrap"><table class="sp-table sp-sims"><thead><tr><th>Sim</th><th>Delivery</th><th>Expected in Fusion</th><th>Needs</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+        ? '<div class="sp-table-wrap"><table class="sp-table sp-sims"><thead><tr><th class="sp-chk-cell"><input type="checkbox" class="sp-chk" id="simDpSelAll" ' +
+            (sel.length && sel.length === p.items.filter(i => i.delivery !== "single").length ? "checked " : "") + 'aria-label="Select all"></th><th>Sim</th><th>Delivery</th><th>Expected in Fusion</th><th>Needs</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
         : '<p class="sp-empty">No simulations for this product yet.</p>') +
-    '</section>';
+      foot +
+      (p.id === "itdr" ? spItdrGaps() : "") +
+    '</section>' + (spPreview ? spPreviewHtml() : "");
   }
-  function spChainsReadOnly() {
-    return '<section class="sp-sec"><div class="sp-sec-head"><h2>' + spIco("chains") + 'Attack chains</h2></div>' +
-      (dpChains.length ? '<ul class="sp-chainlist">' + dpChains.map(c => '<li><b>' + esc(c.name) + '</b><span class="sp-when">' + c.stepCount + ' steps · ' + (c.hostSteps || 0) + ' VM · ' + (c.logSteps || 0) + ' log</span></li>').join("") + '</ul>'
-        : '<p class="sp-empty">No attack chains.</p>') + '</section>';
+  function spItdrGaps() {
+    return '<div class="sp-gapbox"><h3>Not covered yet ' + spHelp("itdr-gaps", "About ITDR gaps", "ITDR also checks identity posture. Those findings come from scanning the directory, not from logs, so LabOps cannot simulate them by sending logs.") + '</h3>' +
+      '<div class="sp-gaprow"><span>Kerberoasting (on-premises Active Directory)</span><span class="chip">Gap</span></div>' +
+      '<div class="sp-gaprow"><span>Privilege escalation, risky admin roles</span><span class="chip">Gap</span></div>' +
+      '<div class="sp-gaprow"><span>Posture findings: password policy, MFA gaps, dormant accounts, leaked credentials</span><span class="chip" data-tip="Posture checks read directory configuration; they are not triggered by log events.">Not simulatable with logs</span></div></div>';
   }
+  let spBusy = false;
+  function spPreviewHtml() {
+    const items = spPreview.items || [];
+    return '<dialog class="modal sp-preview" id="simDpPreviewDialog" aria-labelledby="simDpPreviewTitle"><div class="sp-pv-body">' +
+      '<header class="sp-pv-head"><h2 id="simDpPreviewTitle">Preview</h2><button type="button" class="modal-close" id="simDpPreviewClose" aria-label="Close">×</button></header>' +
+      (spPreview.loading ? '<p class="sp-empty">Building preview…</p>' : items.map(it =>
+        '<section class="sp-pv-item"><div class="sp-pv-t"><b>' + esc(it.name) + '</b>' + spDelivery(it.delivery) + '</div>' +
+        '<p class="sp-pv-exp"><span class="sp-tgt-lbl">Expected in Fusion</span> ' + esc(it.expectedDetection || "—") + '</p>' +
+        (it.lines && it.lines.length ? '<details class="explain"><summary>' + it.lines.length + ' log record' + (it.lines.length === 1 ? "" : "s") + (it.actor ? ' · ' + esc(it.actor) : "") + '</summary><pre class="script sp-pv-raw">' + esc(it.lines.join("\n")) + '</pre></details>'
+          : '<p class="sp-pv-note">' + esc(it.note || "") + '</p>') + '</section>').join("")) +
+      '<div class="actions end"><button type="button" class="btn" id="simDpPreviewDone">Done</button></div></div></dialog>';
+  }
+  function spShowPreview() {
+    const d = pilotEl("PreviewDialog");
+    if (d && !d.open) {
+      d.showModal();
+      const close = () => { spPreview = null; spRenderMain(); };
+      d.querySelector("#simDpPreviewClose").onclick = close;
+      d.querySelector("#simDpPreviewDone").onclick = close;
+      d.oncancel = (e) => { e.preventDefault(); close(); };
+    }
+  }
+  async function spOpenPreview(items) {
+    spPreview = { loading: true, items: [] };
+    spRenderMain();
+    let logs = [];
+    if (items.some(i => i.delivery === "logs")) {
+      try { logs = ((await dpGet("log-variety")) || {}).entries || []; } catch { logs = []; }
+    }
+    const out = items.map(i => {
+      if (i.delivery === "logs") {
+        const e = logs.find(x => x.id === i.id);
+        const actor = e && e.actor ? [e.actor.name, e.actor.hostname].filter(Boolean).join(" · ") : "";
+        return { name: i.name, delivery: "logs", expectedDetection: i.expectedDetection, lines: (e && e.lines) || [], actor };
+      }
+      if (i.delivery === "single") return { name: i.name, delivery: "single", expectedDetection: i.expectedDetection, note: "One synthetic Sophos Firewall record for ChatGPT. Use “Preview & send” on its row to review and send it." };
+      return { name: i.name, delivery: "vm", expectedDetection: i.expectedDetection, note: "Runs on the selected Windows VM through the Detection Pack. Nothing is sent from LabOps." };
+    });
+    spPreview = { loading: false, items: out };
+    spRenderMain();
+  }
+  function spBindProduct(host) {
+    const p = spProducts().find(x => x.id === spSection); if (!p) return;
+    host.querySelectorAll("[data-sp-sim]").forEach(box => {
+      box.onchange = () => { const id = box.getAttribute("data-sp-sim"); if (box.checked) spSel.add(id); else spSel.delete(id); spRenderMain(); };
+    });
+    const all = host.querySelector("#simDpSelAll");
+    if (all) all.onchange = () => {
+      const ids = p.items.filter(i => i.delivery !== "single").map(i => i.id);
+      if (all.checked) ids.forEach(id => spSel.add(id)); else ids.forEach(id => spSel.delete(id));
+      spRenderMain();
+    };
+    const clear = host.querySelector("#simDpSelClear");
+    if (clear) clear.onclick = () => { p.items.forEach(i => spSel.delete(i.id)); spRenderMain(); };
+    host.querySelectorAll("[data-sp-vmid]").forEach(btn => {
+      btn.onclick = () => {
+        if (btn.getAttribute("aria-disabled") === "true") return;
+        const v = Number(btn.getAttribute("data-sp-vmid"));
+        if (dpTgtSel.has(v)) { if (dpTgtSel.size > 1) dpTgtSel.delete(v); } else dpTgtSel.add(v);
+        spRenderMain();
+      };
+    });
+    host.querySelectorAll("[data-sp-single]").forEach(b => { b.onclick = () => { if (typeof previewChatGptEvent === "function") previewChatGptEvent(); }; });
+    const pv = host.querySelector("#simDpPreviewSel");
+    if (pv) pv.onclick = () => spOpenPreview(spSelItems(p));
+    const send = host.querySelector("#simDpSendSel");
+    if (send) send.onclick = () => spSendLogs(spSelItems(p).filter(i => i.delivery === "logs").map(i => i.id));
+    const run = host.querySelector("#simDpRunSel");
+    if (run) run.onclick = () => spRunVm(spSelItems(p).filter(i => i.delivery === "vm").map(i => i.id));
+  }
+  async function spSendLogs(ids) {
+    if (!ids.length || spBusy) return;
+    if (!connected()) { spStatus(NOT_CONNECTED); return; }
+    spBusy = true; spRenderMain();
+    try {
+      await dpPost("populate-fusion", { entries: ids, paceMs: 250 });
+      spStatus("Sending " + ids.length + " log sim" + (ids.length === 1 ? "" : "s") + " to Fusion…");
+      await dpFollowPopulate();
+      const sched = await dpGet("schedules").catch(() => null); if (sched) dpRuns = sched.runs || [];
+    } catch (e) { spStatus(e.message); }
+    finally { spBusy = false; spRenderMain(); }
+  }
+  async function spRunVm(ids) {
+    if (!ids.length || spBusy) return;
+    const tgts = [...dpTgtSel];
+    if (!tgts.length) { spStatus("Choose a Windows VM to run on."); return; }
+    const missing = dpTargets.filter(t => tgts.includes(t.vmid) && t.os !== "linux" && t.packState === "missing");
+    if (missing.length) { spStatus("The Detection Pack isn’t installed on " + missing.map(t => t.name || ("VM " + t.vmid)).join(", ") + ". Install it in Setup."); return; }
+    spBusy = true; spRenderMain();
+    try {
+      const res = await dpPost("run", { scenarios: ids, targets: tgts });
+      const ran = (res.results || []).filter(r => ["ran", "detected"].includes(r.status)).length;
+      spStatus("Ran " + ran + " of " + (res.results || []).length + " detection job" + ((res.results || []).length === 1 ? "" : "s") + ".");
+      const sched = await dpGet("schedules").catch(() => null); if (sched) dpRuns = sched.runs || [];
+    } catch (e) { spStatus(e.message); }
+    finally { spBusy = false; spRenderMain(); }
+  }
+  let spStatusText = "";
+  function spStatus(t) { spStatusText = t || ""; const n = pilotEl("SpStatus"); if (n) n.textContent = spStatusText; }
+
+  // ----- Attack chains page -----
+  const SP_PRODUCT_SHORT = { endpoint: "Endpoint", xdr: "XDR", itdr: "ITDR", "ai-defense": "AI Defense", firewall: "Firewall", email: "Email & cloud", ndr: "NDR" };
+  function spProductTags(list) {
+    return '<span class="sp-ptags">' + (list || []).map(id => '<span class="sp-ptag">' + esc(SP_PRODUCT_SHORT[id] || id) + '</span>').join("") + '</span>';
+  }
+  function spStepTitle(st) {
+    // Step titles in the chain files are short narratives; fall back to the scenario title.
+    return st.title || st.id;
+  }
+  function spChainCard(c) {
+    const st = dpChainStatus(c);
+    const mins = Math.max(1, Math.round((c.totalDelaySec || 0) / 60));
+    const expect = c.sophosShouldShow && c.sophosShouldShow.case ? c.sophosShouldShow.case : "";
+    const lr = c.lastRun;
+    const vmReady = dpTargets.some(t => dpTgtSel.has(t.vmid) && t.os !== "linux");
+    return '<section class="sp-chain">' +
+      '<div class="sp-chain-h">' + spIco("chains") + '<div class="sp-chain-t"><div class="t">' + esc(c.name) + '</div>' +
+        '<small>' + c.stepCount + ' steps · ~' + mins + ' min' + (lr ? ' · ' + esc(PILL[st] ? PILL[st][1] : st) + ' ' + dpAgo(lr.endedAt || lr.startedAt) : '') + '</small></div>' +
+        (expect ? '<span class="chip sp-expect-chip" data-tip="' + esc(expect) + '">Expects one XDR case on the host</span>' : "") + '</div>' +
+      '<ol class="sp-steps">' + (c.steps || []).map(s => {
+        const hit = lr ? ((s.lane === "container" ? (lr.logSteps || []) : (lr.steps || [])).find(x => x.stepId === s.id || x.step === s.n)) : null;
+        return '<li><span class="n">' + s.n + '</span><span class="sp-step-t">' + esc(spStepTitle(s)) + '</span>' +
+          spProductTags(s.products) + spDelivery(s.lane === "container" ? "logs" : "vm") +
+          (hit ? dpStatusDot(hit.status) : "") + '</li>';
+      }).join("") + '</ol>' +
+      '<div class="sp-chain-f">' + spProductTargetsHtml() + '<span class="sp-sp"></span>' +
+        ((c.logSteps || 0) ? '<span class="sp-when" data-tip="The log steps in this chain are sent by LabOps through HTTP Ingest.">Log steps need HTTP Ingest</span>' : "") +
+        '<button type="button" class="btn" data-sp-chain-sched="' + esc(c.id) + '">Schedule</button>' +
+        '<button type="button" class="btn btn-primary" data-sp-chain-run="' + esc(c.id) + '"' + (vmReady && !spBusy ? "" : " disabled") + '>Run chain</button>' +
+      '</div></section>';
+  }
+  function spChainsPage() {
+    return '<p class="sp-status" id="simDpSpStatus" role="status">' + esc(spStatusText) + '</p>' +
+      '<div class="sp-page-head"><h2>' + spIco("chains") + 'Attack chains ' + spHelp("chains", "About attack chains", "A chain runs its steps in order on one VM, with short delays, so Sophos can correlate them into one case. Log steps are sent by LabOps through HTTP Ingest.") + '</h2></div>' +
+      (dpChains.length ? dpChains.map(spChainCard).join("") : '<section class="sp-sec"><p class="sp-empty">No attack chains.</p></section>');
+  }
+  function spBindChains(host) {
+    host.querySelectorAll("[data-sp-vmid]").forEach(btn => {
+      btn.onclick = () => {
+        if (btn.getAttribute("aria-disabled") === "true") return;
+        const v = Number(btn.getAttribute("data-sp-vmid"));
+        if (dpTgtSel.has(v)) { if (dpTgtSel.size > 1) dpTgtSel.delete(v); } else dpTgtSel.add(v);
+        spRenderMain();
+      };
+    });
+    host.querySelectorAll("[data-sp-chain-run]").forEach(b => {
+      b.onclick = async () => {
+        const id = b.getAttribute("data-sp-chain-run");
+        if (!connected()) { spStatus(NOT_CONNECTED); return; }
+        spBusy = true; spRenderMain();
+        try {
+          await dpPost("chains/run", { chains: [id], targets: [...dpTgtSel] });
+          spStatus("Chain started. Progress shows on the chain as it runs.");
+          dpWatchChains();
+        } catch (e) { spStatus(e.message); }
+        finally { spBusy = false; const r = await dpGet("chains").catch(() => null); if (r) { dpChains = r.chains || []; dpRuns = r.runs || dpRuns; } spRender(); }
+      };
+    });
+    host.querySelectorAll("[data-sp-chain-sched]").forEach(b => {
+      b.onclick = () => {
+        const id = b.getAttribute("data-sp-chain-sched");
+        dpChainSel.clear(); dpChainSel.add(id);
+        dpToggleSchedForm(true);
+        const f = pilotEl("SchedForm"); if (f) f.scrollIntoView({ behavior: "smooth", block: "nearest" });
+      };
+    });
+  }
+
   function spPlaceholder(title, icon, text, p) {
     return '<section class="sp-sec"><div class="sp-sec-head"><h2>' + spIco(icon) + esc(title) + '</h2>' + (p ? spLicenseChip(p) : "") + '</div>' +
       (p ? spCountLine(p.count, p.count === 1 ? "sim" : "sims") : "") + '<p class="sp-empty">' + esc(text) + '</p></section>';
@@ -1104,12 +1286,16 @@ function createFusionSimulationsUI(api, esc, username) {
     const host = pilotEl("Main"); if (!host) return;
     if (spSection === "overview") { host.innerHTML = spRenderOverview(); return; }
     if (spSection === "setup") { host.innerHTML = spPlaceholder("Setup", "setup", "Detection Pack status per VM, Organization and Fusion delivery arrive here in a later update."); return; }
-    if (spSection === "chains") { host.innerHTML = spChainsReadOnly(); return; }
-    host.innerHTML = spProductReadOnly(spProducts().find(x => x.id === spSection));
+    if (spSection === "chains") { host.innerHTML = spChainsPage(); spBindChains(host); spShowPreview(); return; }
+    host.innerHTML = spProductPage(spProducts().find(x => x.id === spSection));
+    spBindProduct(host);
+    spShowPreview();
   }
   function spRender() { spRenderRail(); spRenderMain(); }
   function setSection(section) {
-    spSection = SP_SECTIONS.includes(section) ? section : "overview";
+    const next = SP_SECTIONS.includes(section) ? section : "overview";
+    if (next !== spSection) { spSel.clear(); spStatusText = ""; }
+    spSection = next;
     if (pilotNode) spRender();
   }
 

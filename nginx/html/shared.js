@@ -2864,6 +2864,8 @@ async function saveOnboarding(change) {
   catch { state.onboardingPrefs = { ...(state.onboardingPrefs || {}), ...change }; }
   renderGettingStarted();
 }
+// The checklist's simulation item is done once the owner has opened Simulations → Setup in this browser.
+function simSetupSeen() { try { return localStorage.getItem("labops.simSetupSeen") === "1"; } catch { return false; } }
 async function maybeStartWizard() {
   if (state.role !== "owner" || state.mustChangePassword || !state.config || state.config.mode === "demo") return;
   let prefs;
@@ -2885,7 +2887,7 @@ function renderGettingStarted() {
     { label: "Create the administrator", done: true },
     { label: "Connect Proxmox", done: Boolean(state.adapterActive), href: "#/system/proxmox" },
     { label: "Connect Sophos Fusion (optional)", done: Boolean(state.sophos?.connected), href: "#/system/sophos" },
-    { label: "Choose a default simulation target (optional)", done: Boolean(state.simDefaultTarget), href: "#/simulations" },
+    { label: "Check simulation setup (optional)", done: simSetupSeen(), href: "#/simulations/setup" },
   ];
   const show = Boolean(prefs) && state.role === "owner" && state.config?.mode !== "demo" && !prefs.checklistDismissed &&
     !state.setupConnect && !state.setupSophos && items.some(i => !i.done);
@@ -4447,7 +4449,8 @@ function renderLibrarySophos() {
 function renderSophos() {
   const root = $("#sophosStatus"), s = state.sophos;
   if (!root) return;
-  $("#aiAuthorizeTenant").hidden = !(s?.connected && state.role === "owner" && state.config?.mode === "real") ||
+  const aiAuthorize = $("#aiAuthorizeTenant");
+  if (aiAuthorize) aiAuthorize.hidden = !(s?.connected && state.role === "owner" && state.config?.mode === "real") ||
     s.httpIngestConfigured || Boolean(aiPilotView?.run && aiPilotView.tenant?.id === s.tenant?.id);
   const pill = $("#sophosPill");
   if (pill) {
@@ -4591,7 +4594,7 @@ async function acceptPilotState(view, data) {
   view.authorization = data.authorization;
   if (view.authorization?.status === "ready" && state.sophos?.tenant?.id === data.tenant?.id && state.sophos) {
     state.sophos.httpIngestConfigured = true;
-    $("#aiAuthorizeTenant").hidden = true;
+    if ($("#aiAuthorizeTenant")) $("#aiAuthorizeTenant").hidden = true;
   }
   view.sendEnabled = data.sendEnabled;
   // A lost response can precede server reservation. An empty read must never replay that send.
@@ -6505,6 +6508,7 @@ function go(route, push = true, keepScroll = false) {
     const simSection = simSections.includes(section) ? section : "overview";
     if (simSection !== "overview") path += "/" + simSection;
     simulationUI.setSection?.(simSection);
+    if (simSection === "setup") { try { localStorage.setItem("labops.simSetupSeen", "1"); } catch {} }
   }
   if (view === "simulations" && state.csrf && state.role === "owner") simulationUI.open();
   if (view !== "simulations") simulationUI.leave();
@@ -6972,8 +6976,8 @@ $("#proxmoxAdminDialog").addEventListener("close", () => { $("#proxmoxAdminPassw
 $("#managementConfirmForm").onsubmit = confirmManagement;
 $("#installerForm").onsubmit = saveInstaller;
 $("#sophosForm").onsubmit = saveSophos;
-$("#previewAiEvent").onclick = previewChatGptEvent;
-$("#aiAuthorizeTenant").onclick = () => configurePilot(true);
+if ($("#previewAiEvent")) $("#previewAiEvent").onclick = previewChatGptEvent;
+if ($("#aiAuthorizeTenant")) $("#aiAuthorizeTenant").onclick = () => configurePilot(true);
 $("#aiPrepare").onclick = () => configurePilot();
 $("#aiConfirm").onchange = () => renderPilot(aiPilotView);
 $("#aiSendForm").onsubmit = sendPilotEvent;
