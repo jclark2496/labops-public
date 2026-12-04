@@ -4140,6 +4140,46 @@ const PACK_MISSING_MESSAGE = "The Detection Pack isn’t installed on this VM. I
 // pack installs on any of them; the owner's default target (if any) is listed first. VMs report
 // installed=null (unknown) until a version probe confirms the pack. No VM is ever invented. Reuses the same cluster listing the
 // rest of LabOps uses -- no new inventory source.
+const fusionReadback = require("./fusion-readback.js");
+// Per-sim "Result in Fusion": local run history says when each sim last ran or was sent; one read-only
+// Sophos detection search (GraphQL query) covers the time since the earliest of those, and titles are
+// compared with the keywords for each sim's expected detection.
+async function fusionResultsReadback() {
+  const manifest = detectCatalog.loadManifest();
+  let logVariety = []; try { logVariety = containerLogVariety.varietyCatalog(); } catch {}
+  const products = detectCatalog.buildProducts({ manifest, logVariety }).products;
+  const sla = new Map((manifest.scenarios || []).map(x => [x.id, x.expect && x.expect.slaMin]));
+  const sims = products.flatMap(p => (p.items || []).map(i => ({ id: i.id, product: p.id, name: i.name,
+    expectedDetection: i.expectedDetection || null, slaMin: sla.get(i.id) || null })));
+  let chains = []; try { chains = detectCatalog.buildChains({ manifest }); } catch {}
+  const chainStepSim = (chainId, stepId) => {
+    const c = chains.find(x => x.id === chainId); const st = c && (c.steps || []).find(x => x.id === stepId);
+    return st ? (st.scenario || st.logVariant || null) : null;
+  };
+  let aiRun = null; try { aiRun = aiPilot.snapshot().run || null; } catch {}
+  const runs = detectScheduleStore.runs();
+  const last = fusionReadback.lastActivityBySim(runs, { aiRun, chainStepSim });
+  const nowMs = Date.now();
+  const earliest = [...last.values()].reduce((m, x) => Math.min(m, x.at), Infinity);
+  const status = sophos.status();
+  const tenant = status.tenant ? { id: status.tenant.id, name: status.tenant.name || null } : null;
+  const checkedAt = new Date(nowMs).toISOString();
+  if (!Number.isFinite(earliest)) return { ...fusionReadback.buildReadback({ sims, runs, detections: [], checkedAt, aiRun, chainStepSim, nowMs }),
+    tenant, connected: Boolean(tenant), queried: false };
+  if (!tenant) return { ...fusionReadback.buildReadback({ sims, runs, detections: [], checkedAt, aiRun, chainStepSim, nowMs }),
+    tenant: null, connected: false, queried: false };
+  const since = new Date(Math.max(earliest - 10 * 60000, nowMs - 7 * 86400000)).toISOString();
+  let detections = [];
+  try {
+    detections = sophos.detectionSearch ? await sophos.detectionSearch({ tenantId: tenant.id, since, limit: 500 }) : [];
+  } catch (e) {
+    return { ...fusionReadback.buildReadback({ sims, runs, detections: [], checkedAt, aiRun, chainStepSim, nowMs }),
+      tenant, connected: true, queried: false, error: String((e && e.message) || e).slice(0, 200) };
+  }
+  return { ...fusionReadback.buildReadback({ sims, runs, detections, checkedAt, window: { since, until: checkedAt }, aiRun, chainStepSim, nowMs }),
+    tenant, connected: true, queried: true, detectionCount: detections.length };
+}
+
 async function detectTargets() {
   let vms = [];
   try { vms = DEMO ? client.vms : (await client.request("GET", "/cluster/resources?type=vm")).filter(vm => isAllowedQemu(vm, false)); } catch {}
@@ -7228,6 +7268,11 @@ async function handleRequest(req, res) {
         return send(res, 200, { schedules: detectScheduleStore.list(), runs: detectScheduleStore.runs() });
       if (path === "/sophos/simulations/detect-pack/chains" && req.method === "GET")
         return send(res, 200, detectChainsView());
+      if (path === "/sophos/simulations/detect-pack/fusion-results" && req.method === "GET") {
+        // "Result in Fusion" per sim (IA v2 phase 3). Read-only: one detection-search GraphQL query when at
+        // least one sim was run or sent; otherwise no Sophos call at all. Nothing is changed on the tenant.
+        return send(res, 200, await fusionResultsReadback());
+      }
       if (path === "/sophos/simulations/detect-pack/chains/status" && req.method === "GET")
         return send(res, 200, detectChainRunsView());
       if (path === "/sophos/simulations/detect-pack/populate-fusion" && req.method === "GET")

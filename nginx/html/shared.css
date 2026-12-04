@@ -2453,3 +2453,18 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .sp-pv-raw{max-height:16rem;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:.78rem}
 .sp-runpanel:empty,.sp-schedules:empty{display:none}
 @media (max-width: 900px){ .sp-steps li{grid-template-columns:1.6rem minmax(0,1fr)} .sp-ptags{justify-content:flex-start} }
+
+/* Simulations IA v2 phase 3: Setup page and per-sim Result in Fusion */
+.sp-setup-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:1.1rem}
+.sp-setup-grid .sp-sec{margin-bottom:0}
+.sp-kv{display:grid;grid-template-columns:auto 1fr;gap:.45rem 1.2rem;margin:0 0 1rem;font-size:.9rem}
+.sp-kv dt{color:var(--dim)}
+.sp-kv dd{margin:0}
+.sp-lic-list{display:flex;flex-wrap:wrap;gap:.3rem}
+.sp-row-actions{text-align:right;white-space:nowrap}
+.sp-head-right{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.sp-fusion{display:inline-flex;align-items:center;padding:2px .55rem;border-radius:999px;border:1px solid var(--line-strong);background:var(--s2);color:var(--dim);font:500 .76rem/1.4 var(--ui);white-space:nowrap}
+.sp-fusion.detected{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent);background:var(--ok-bg)}
+.sp-fusion.waiting{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:var(--warn-bg)}
+.sp-fusion.not-seen{color:var(--text)}
+.sp-fusion.none,.sp-fusion.not-run,.sp-fusion.unavailable{color:var(--faint)}

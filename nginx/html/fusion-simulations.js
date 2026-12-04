@@ -61,7 +61,15 @@ function createFusionSimulationsUI(api, esc, username) {
     return d.name || d.host || ("VM " + d.vmid);
   }
 
-  function pilotEl(id) { return pilotNode ? pilotNode.querySelector("#simDp" + id) : null; }
+  // The old status line was removed with the legacy Detect pack card. Status text now goes to the
+  // Simulations status line (#simDpSpStatus) when the legacy element is absent.
+  let spStatusText = "";
+  const dpNullStatus = { set textContent(v) { spStatusText = v || ""; const n = pilotEl("SpStatus"); if (n) n.textContent = spStatusText; }, get textContent() { return spStatusText; } };
+  function pilotEl(id) {
+    const n = pilotNode ? pilotNode.querySelector("#simDp" + id) : null;
+    if (!n && id === "Status" && pilotNode) return dpNullStatus;
+    return n;
+  }
   const dpGet = (sub) => api(path + "/detect-pack/" + sub);
   const dpPost = (sub, b) => api(path + "/detect-pack/" + sub, { method: "POST", body: JSON.stringify(b || {}) });
 
@@ -184,6 +192,7 @@ function createFusionSimulationsUI(api, esc, username) {
       if (!dpTgtSel.size && firstWin) dpTgtSel.add(firstWin.vmid);
       dpProbePacks();
       spLoadOrg().then(() => { if (pilotNode) spRenderMain(); });
+      if (spSection === "setup") spLoadSetup();
       const pack = (cat && (cat.packVersion || cat.version)) || (cat && cat.manifest && cat.manifest.packVersion);
       if (pack && pilotEl("Pack")) pilotEl("Pack").textContent = "LabOpsDetect v" + pack;
       dpRender();
@@ -1080,7 +1089,8 @@ function createFusionSimulationsUI(api, esc, username) {
         '<td>' + spDelivery(i.delivery) + '</td><td class="sp-expect">' + esc(i.expectedDetection || "—") + '</td>' +
         '<td><span class="sp-needs">' + (single
           ? '<button type="button" class="btn small" data-sp-single="preview" title="Preview the synthetic ChatGPT firewall record and send it or check AI Defense activity.">Preview &amp; send</button>'
-          : spNeeds(i)) + '</span></td></tr>';
+          : spNeeds(i)) + '</span></td>' +
+        '<td class="sp-fusion-cell">' + spFusionChip(i) + '</td></tr>';
     }).join("");
     const hasVm = sel.some(i => i.delivery === "vm"), hasLogs = sel.some(i => i.delivery === "logs"), hasSingle = sel.some(i => i.delivery === "single");
     const vmReady = dpTargets.some(t => dpTgtSel.has(t.vmid) && t.os !== "linux");
@@ -1095,10 +1105,11 @@ function createFusionSimulationsUI(api, esc, username) {
         (hasSingle && !hasLogs && !hasVm ? '<button type="button" class="btn btn-primary" data-sp-single="preview">Open single event</button>' : "") +
       '</div></div>' : "";
     return '<p class="sp-status" id="simDpSpStatus" role="status">' + esc(spStatusText) + '</p><section class="sp-sec sp-prodpage">' +
-      '<div class="sp-sec-head"><h2>' + spIco(p.id) + esc(p.title) + ' ' + spHelp("prod-" + p.id, "About " + p.title, SP_PRODUCT_HELP[p.id] || "") + '</h2>' + spLicenseChip(p) + '</div>' +
+      '<div class="sp-sec-head"><h2>' + spIco(p.id) + esc(p.title) + ' ' + spHelp("prod-" + p.id, "About " + p.title, SP_PRODUCT_HELP[p.id] || "") + '</h2>' +
+        '<div class="sp-head-right">' + spFusionCheckButton() + spLicenseChip(p) + '</div></div>' +
       (p.items.length
         ? '<div class="sp-table-wrap"><table class="sp-table sp-sims"><thead><tr><th class="sp-chk-cell"><input type="checkbox" class="sp-chk" id="simDpSelAll" ' +
-            (sel.length && sel.length === p.items.filter(i => i.delivery !== "single").length ? "checked " : "") + 'aria-label="Select all"></th><th>Sim</th><th>Delivery</th><th>Expected in Fusion</th><th>Needs</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+            (sel.length && sel.length === p.items.filter(i => i.delivery !== "single").length ? "checked " : "") + 'aria-label="Select all"></th><th>Sim</th><th>Delivery</th><th>Expected in Fusion</th><th>Needs</th><th>Result in Fusion</th></tr></thead><tbody>' + rows + '</tbody></table></div>'
         : '<p class="sp-empty">No simulations for this product yet.</p>') +
       foot +
       (p.id === "itdr" ? spItdrGaps() : "") +
@@ -1207,7 +1218,6 @@ function createFusionSimulationsUI(api, esc, username) {
     } catch (e) { spStatus(e.message); }
     finally { spBusy = false; spRenderMain(); }
   }
-  let spStatusText = "";
   function spStatus(t) { spStatusText = t || ""; const n = pilotEl("SpStatus"); if (n) n.textContent = spStatusText; }
 
   // ----- Attack chains page -----
@@ -1285,18 +1295,174 @@ function createFusionSimulationsUI(api, esc, username) {
   function spRenderMain() {
     const host = pilotEl("Main"); if (!host) return;
     if (spSection === "overview") { host.innerHTML = spRenderOverview(); return; }
-    if (spSection === "setup") { host.innerHTML = spPlaceholder("Setup", "setup", "Detection Pack status per VM, Organization and Fusion delivery arrive here in a later update."); return; }
+    if (spSection === "setup") { host.innerHTML = spSetupPage(); spBindSetup(host); return; }
     if (spSection === "chains") { host.innerHTML = spChainsPage(); spBindChains(host); spShowPreview(); return; }
     host.innerHTML = spProductPage(spProducts().find(x => x.id === spSection));
     spBindProduct(host);
+    spBindFusion(host);
     spShowPreview();
   }
+  // ----- Setup page (IA v2 phase 3) -----
+  let spOrg = null, spSophos = null, spSetupStatus = "", spSetupBusy = new Set();
+  async function spLoadSetup() {
+    const [org, soph, tgt] = await Promise.all([
+      api("/sophos/organization").catch(() => null),
+      api("/sophos").catch(() => null),
+      dpGet("targets").catch(() => null),
+    ]);
+    if (org) { spOrg = org; spOrgName = (org.company && org.company.name) || ""; }
+    if (soph) spSophos = soph;
+    if (tgt) dpTargets = tgt.targets || [];
+    if (spSection === "setup" && pilotNode) spRenderMain();
+  }
+  function spOrgDeviceFor(vmid) {
+    const d = ((spOrg && spOrg.devices) || []).find(x => Number(x.vmid) === Number(vmid));
+    return d ? (d.hostname || d.id) : "";
+  }
+  function spPackRow(t) {
+    const linux = t.os === "linux" || t.packState === "unsupported";
+    const busy = spSetupBusy.has(t.vmid) || t.packBusy;
+    const os = linux ? "Linux" : t.os === "windows" ? "Windows" : "Unknown";
+    const pack = linux ? '<span class="dp-packchip unsupported" data-tip="The Detection Pack runs on Windows only.">Windows only</span>'
+      : busy ? '<span class="dp-packchip busy">' + (t.packBusy === "install" ? "Installing…" : t.packBusy === "probe" ? "Checking…" : "Working…") + '</span>'
+      : dpPackChipHtml(t);
+    const dev = spOrgDeviceFor(t.vmid);
+    let actions = "";
+    if (!linux) {
+      const dis = busy ? " disabled" : "";
+      const installed = ["installed", "outdated"].includes(t.packState);
+      actions = (!installed || t.packState === "outdated"
+          ? '<button type="button" class="btn small' + (installed ? "" : " btn-primary") + '" data-sp-pack="install" data-vmid="' + t.vmid + '"' + dis +
+            ' title="Copies the Detection Pack bundled with this LabOps to the VM.">' + (t.packState === "outdated" ? "Update" : "Install") + '</button> '
+          : "") +
+        '<button type="button" class="btn small" data-sp-pack="probe" data-vmid="' + t.vmid + '"' + dis +
+          ' title="Reads which Detection Pack version is on the VM. Changes nothing.">Check</button>' +
+        (installed ? ' <button type="button" class="btn small btn-quiet" data-sp-pack="cleanup" data-vmid="' + t.vmid + '"' + dis +
+          ' title="Removes the Detection Pack\'s scheduled tasks and ledger files from the VM. The pack files stay.">Clean up</button>' : "");
+    }
+    return '<tr><td class="name"><b>' + esc(t.name || ("VM " + t.vmid)) + '</b> <span class="dp-vm-id">' + t.vmid + '</span></td>' +
+      '<td>' + os + '</td><td>' + pack + '</td>' +
+      '<td>' + (dev ? esc(dev) : '<span class="muted">Not mapped</span>') + '</td>' +
+      '<td class="sp-row-actions">' + actions + '</td></tr>';
+  }
+  function spSetupPage() {
+    const org = spOrg || {};
+    const company = org.company || {};
+    const soph = spSophos || {};
+    const tenant = soph.tenant || (data && data.tenant) || null;
+    const ingest = Boolean(data && data.integrationId) || Boolean(soph.httpIngestConfigured);
+    const licensed = ((soph.capabilities && soph.capabilities.licensedProducts) || []).slice();
+    const win = dpTargets.filter(t => t.os !== "linux" && t.packState !== "unsupported");
+    const rows = dpTargets.map(spPackRow).join("");
+    return '<p class="sp-status" id="simDpSpStatus" role="status">' + esc(spSetupStatus || spStatusText) + '</p>' +
+      '<section class="sp-sec">' +
+        '<div class="sp-sec-head"><h2>' + spIco("setup") + 'Detection Pack on your VMs ' +
+          spHelp("setup-pack", "About the Detection Pack", "The Detection Pack is the set of safe test scenarios LabOps runs on a Windows VM. Install copies it to the VM, Check reads its version, and Clean up removes its scheduled tasks and ledger files.") + '</h2>' +
+          (win.length ? '<button type="button" class="btn small" id="simDpSetupCheckAll" title="Reads the Detection Pack version on every running Windows VM.">Check all</button>' : "") + '</div>' +
+        (dpTargets.length
+          ? '<div class="sp-table-wrap"><table class="sp-table sp-setup-vms"><thead><tr><th>VM</th><th>OS</th><th>Pack</th><th>Organization device</th><th></th></tr></thead><tbody>' + rows + '</tbody></table></div>'
+          : '<p class="sp-empty">No running VMs. Start a Windows VM in Lab to install the Detection Pack.</p>') +
+      '</section>' +
+      '<div class="sp-setup-grid">' +
+        '<section class="sp-sec">' +
+          '<div class="sp-sec-head"><h2>Organization ' + spHelp("setup-org", "About Organization", "Log sims use the company, people and devices in Organization, so the records look like your lab.") + '</h2>' +
+            (org.source === "default" ? '<span class="chip" data-tip="LabOps is using the bundled example organization. Edit it in System → Sophos Fusion.">Default world</span>' : "") + '</div>' +
+          '<dl class="sp-kv"><dt>Company</dt><dd>' + esc(company.name || "—") + '</dd>' +
+            '<dt>Domain</dt><dd>' + esc(company.domain || "—") + '</dd>' +
+            '<dt>Sites · people · devices</dt><dd>' + [(org.sites || []).length, (org.people || []).length, (org.devices || []).length].join(" · ") + '</dd></dl>' +
+          '<a class="btn small" href="#/system/sophos">Edit Organization</a>' +
+        '</section>' +
+        '<section class="sp-sec">' +
+          '<div class="sp-sec-head"><h2>Fusion delivery ' + spHelp("setup-fusion", "About Fusion delivery", "Where LabOps sends log sims. LabOps only reads this status here; it never changes settings on the Sophos tenant.") + '</h2></div>' +
+          '<dl class="sp-kv"><dt>Tenant</dt><dd>' + (tenant ? esc(tenant.name || tenant.id) : '<span class="muted">Not connected</span>') + '</dd>' +
+            '<dt>HTTP Ingest</dt><dd>' + (ingest ? '<span class="chip ok">Ready</span>' : '<span class="chip">Not set up</span>') + '</dd>' +
+            '<dt>Licensed products</dt><dd class="sp-lic-list">' + (licensed.length ? licensed.map(x => '<span class="chip">' + esc(spLicensedLabel(x)) + '</span>').join(" ")
+              : spProducts().filter(p => p.license === "licensed").map(p => '<span class="chip ok" data-tip="Marked licensed in the LabOps product list. The tenant did not report its licences.">' + esc(p.label) + '</span>').join(" ")) + '</dd></dl>' +
+          '<a class="sp-link" href="#/system/sophos">Fusion connection in System →</a>' +
+        '</section>' +
+      '</div>';
+  }
+  const SP_LICENSED_LABEL = { endpointProtection: "Endpoint", interceptX: "Endpoint", xdr: "XDR", itdr: "ITDR", aiDefense: "AI Defense", firewall: "Firewall", email: "Email", ndr: "NDR" };
+  function spLicensedLabel(x) { return SP_LICENSED_LABEL[x] || String(x).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/^./, c => c.toUpperCase()); }
+  function spBindSetup(host) {
+    const checkAll = host.querySelector("#simDpSetupCheckAll");
+    if (checkAll) checkAll.onclick = () => spPackAction("probe", dpTargets.filter(t => t.os !== "linux" && t.packState !== "unsupported").map(t => t.vmid));
+    host.querySelectorAll("[data-sp-pack]").forEach(b => {
+      b.onclick = () => spPackAction(b.getAttribute("data-sp-pack"), [Number(b.getAttribute("data-vmid"))]);
+    });
+  }
+  async function spPackAction(kind, ids) {
+    ids = ids.filter(Boolean);
+    if (!ids.length) return;
+    const names = ids.map(v => (dpTargets.find(t => t.vmid === v) || {}).name || ("VM " + v)).join(", ");
+    if (kind === "cleanup" && !window.confirm("Clean up the Detection Pack's tasks and ledger files on " + names + "?")) return;
+    ids.forEach(v => spSetupBusy.add(v));
+    spSetupStatus = (kind === "install" ? "Installing the Detection Pack on " : kind === "cleanup" ? "Cleaning up the Detection Pack on " : "Checking the Detection Pack on ") + names + "…";
+    spRenderMain();
+    try {
+      if (kind === "cleanup") await dpPost("cleanup", { vmid: ids[0] });
+      else await dpPost(kind, { targets: ids });
+      // Install and Check run in the background; poll targets until the VM is no longer busy.
+      const started = Date.now();
+      for (;;) {
+        await new Promise(r => setTimeout(r, 1500));
+        const t = await dpGet("targets").catch(() => null);
+        if (t) dpTargets = t.targets || [];
+        if (!dpTargets.some(x => ids.includes(x.vmid) && x.packBusy) || Date.now() - started > 10 * 60000) break;
+        if (spSection !== "setup" || !pilotNode) break;
+        spRenderMain();
+      }
+      spSetupStatus = kind === "cleanup" ? "Clean-up finished on " + names + "." : "";
+    } catch (e) { spSetupStatus = e.message; }
+    finally { ids.forEach(v => spSetupBusy.delete(v)); if (pilotNode) spRenderMain(); }
+  }
+
+  // ----- Result in Fusion per sim (IA v2 phase 3) -----
+  // The readback endpoint is a GET that runs one read-only Sophos detection search. It is only called when
+  // the owner presses "Check results in Fusion", never on page load.
+  let spFusion = null, spFusionBusy = false, spFusionError = "";
+  const SP_FUSION_LABEL = { detected: "Detected", waiting: "Waiting", "not-seen": "Not seen", "not-run": "Not run", unavailable: "Unavailable" };
+  function spFusionCheckButton() {
+    const at = spFusion && spFusion.checkedAt ? new Date(spFusion.checkedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
+    return '<button type="button" class="btn small" id="simDpFusionCheck"' + (spFusionBusy ? " disabled" : "") +
+      ' title="Reads the detections Fusion has raised since these sims were run or sent, and compares them with each sim\'s expected detection. Read-only: nothing is changed on the tenant.">' +
+      (spFusionBusy ? "Checking…" : "Check results in Fusion") + '</button>' +
+      (at && !spFusionBusy ? '<span class="sp-when" data-tip="Last time LabOps read detections from Fusion.">Checked ' + esc(at) + '</span>' : "");
+  }
+  function spFusionChip(i) {
+    if (!spFusion) return '<span class="sp-fusion none" data-tip="Not checked yet. Use Check results in Fusion.">—</span>';
+    const r = (spFusion.sims || []).find(x => x.id === i.id);
+    if (!r) return '<span class="sp-fusion none">—</span>';
+    const label = SP_FUSION_LABEL[r.result] || r.result;
+    const verb = r.lastRunKind === "logs" ? "sent" : "run";
+    const when = r.lastRunAt ? spWhen(Date.parse(r.lastRunAt)) : "";
+    let tip = "";
+    if (r.result === "detected") tip = "Fusion raised: " + r.matches.map(m => m.title + (m.createdAt ? " (" + spWhen(Date.parse(m.createdAt)) + ")" : "")).join("; ");
+    else if (r.result === "waiting") tip = "Last " + verb + " " + when + ". Fusion can take a while to raise detections, so check again later.";
+    else if (r.result === "not-seen") tip = "Last " + verb + " " + when + ". No Fusion detection matched the expected detection in the time window after it.";
+    else if (r.result === "not-run") tip = "This sim has not been run or sent from LabOps yet.";
+    else if (r.result === "unavailable") tip = spFusion.connected === false ? "Sophos Fusion is not connected." : (spFusion.error || "LabOps could not read detections from Fusion.");
+    return '<span class="sp-fusion ' + esc(r.result) + '" data-tip="' + esc(tip) + '">' + esc(label) + '</span>';
+  }
+  async function spCheckFusion() {
+    if (spFusionBusy) return;
+    spFusionBusy = true; spFusionError = ""; spRenderMain();
+    try { spFusion = await dpGet("fusion-results"); spStatusText = ""; }
+    catch (e) { spStatusText = e.message; }
+    finally { spFusionBusy = false; if (pilotNode) spRenderMain(); }
+  }
+  function spBindFusion(host) {
+    const b = host.querySelector("#simDpFusionCheck");
+    if (b) b.onclick = () => spCheckFusion();
+  }
+
   function spRender() { spRenderRail(); spRenderMain(); }
   function setSection(section) {
     const next = SP_SECTIONS.includes(section) ? section : "overview";
     if (next !== spSection) { spSel.clear(); spStatusText = ""; }
     spSection = next;
     if (pilotNode) spRender();
+    if (next === "setup") spLoadSetup();
   }
 
   function pilotUnmount() {
