@@ -2273,3 +2273,21 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .attack-tool-links { display:flex; flex-wrap:wrap; justify-content:flex-end; gap:.4rem; }
 .attack-tool-links .btn { white-space:nowrap; }
 @media (max-width: 720px) { .attack-tool-links { justify-content:flex-start; } }
+
+/* Detection Pack version chips (Simulations target picker + VM Software list). Flat chips, no edge accents. */
+.dp-packchip{display:inline-flex;align-items:center;margin-left:.15rem;padding:1px .45rem;border-radius:999px;border:1px solid var(--line-strong);background:var(--s2);color:var(--dim);font:500 .7rem/1.3 var(--ui);white-space:nowrap}
+.dp-packchip.installed{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent);background:var(--ok-bg)}
+.dp-packchip.outdated,.dp-packchip.missing{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:var(--warn-bg)}
+.dp-packchip.unsupported{color:var(--faint)}
+.dp-vm[aria-disabled="true"]{opacity:.6;cursor:not-allowed}
+.dp-vm[aria-disabled="true"] .dp-dot{visibility:hidden}
+.dp-packnotice{flex-basis:100%;display:flex;align-items:center;justify-content:flex-start;gap:.6rem;padding-top:.6rem;border-top:1px solid var(--dp-line2);color:var(--warn);font-size:.85rem}
+.soft-row-actions{display:flex;align-items:center;gap:.4rem;flex-wrap:wrap;justify-content:flex-end}
+.dp-status .btn{margin-left:.4rem;vertical-align:middle}
+.dp-runbar>.dp-packnotice{flex-basis:100%;order:3}
+@media (max-width: 720px) { .dp-actions{flex-wrap:wrap} }
+.dp-runbar>.dp-sum{order:1}
+.dp-runbar>.dp-actions{order:2;margin-left:auto}
+.dp-runbar>.dp-tg{order:3;flex-basis:100%}
+.dp-runbar>.dp-packnotice{order:4}
+.dp-runbar>.dp-sp{display:none}

@@ -48,6 +48,7 @@ function createFusionSimulationsUI(api, esc, username) {
   let dpRunView = null, dpRunTimer = null, dpRunTick = 0, dpRunSkew = 0;
   const dpRunOpen = new Map();
   let dpDefault = null, dpPopTimer = null;
+  let dpPackMissingShown = null;
   const connected = () => Boolean(data && data.tenant);
   const NOT_CONNECTED = "Connect Sophos Fusion first: open System → Sophos Fusion.";
   // Local, unambiguous time for status lines (no hard-coded zone).
@@ -206,7 +207,9 @@ function createFusionSimulationsUI(api, esc, username) {
       dpRenderDefault();
       dpSchedules = (sched && sched.schedules) || []; dpRuns = (sched && sched.runs) || [];
       dpTargets.filter(t => t.isDefault).forEach(t => dpTgtSel.add(t.vmid));
-      if (!dpTgtSel.size && dpTargets[0]) dpTgtSel.add(dpTargets[0].vmid);
+      const firstWin = dpTargets.find(t => t.os !== "linux");
+      if (!dpTgtSel.size && firstWin) dpTgtSel.add(firstWin.vmid);
+      dpProbePacks();
       const pack = (cat && (cat.packVersion || cat.version)) || (cat && cat.manifest && cat.manifest.packVersion);
       if (pack && pilotEl("Pack")) pilotEl("Pack").textContent = "LabOpsDetect v" + pack;
       dpRender();
@@ -542,6 +545,7 @@ function createFusionSimulationsUI(api, esc, username) {
     root.querySelectorAll("[data-vmid]").forEach(btn => {
       btn.onclick = (e) => {
         e.preventDefault(); e.stopPropagation();
+        if (btn.disabled || btn.getAttribute("aria-disabled") === "true") return;
         const v = Number(btn.getAttribute("data-vmid"));
         if (dpTgtSel.has(v)) { if (dpTgtSel.size > 1) dpTgtSel.delete(v); }
         else dpTgtSel.add(v);
@@ -549,13 +553,75 @@ function createFusionSimulationsUI(api, esc, username) {
       };
     });
   }
+  // Detection Pack chip per target: vX (installed), Update to vX (older), Not installed, Not checked.
+  function dpPackChipHtml(t) {
+    if (t.os === "linux" || t.packState === "unsupported") return "";
+    const busy = t.packBusy ? (t.packBusy === "install" ? "Installing…" : "Checking…") : null;
+    const state = busy ? "busy" : (t.packState || "unknown");
+    const label = busy || t.packLabel || "Not checked";
+    const tip = state === "installed" ? "Detection Pack " + label + " is installed on this VM."
+      : state === "outdated" ? "This VM has Detection Pack " + (t.packVersion ? "v" + t.packVersion : "an older version") + ". Update it to match this LabOps."
+      : state === "missing" ? "The Detection Pack isn’t on this VM yet. Install it before running detections here."
+      : state === "busy" ? "Working on this VM…"
+      : (t.packReason || "LabOps hasn’t checked this VM for the Detection Pack yet.");
+    return '<span class="dp-packchip ' + esc(state) + '" title="' + esc(tip) + '">' + esc(label) + '</span>';
+  }
   function dpTargetChipsHtml() {
     return '<span class="dp-chips">' + dpTargets.map(t => {
-      const on = dpTgtSel.has(t.vmid);
-      return '<button type="button" class="dp-vm' + (on ? " on" : "") + '" data-vmid="' + t.vmid + '">' +
+      const linux = t.os === "linux" || t.packState === "unsupported";
+      const on = !linux && dpTgtSel.has(t.vmid);
+      return '<button type="button" class="dp-vm' + (on ? " on" : "") + (linux ? " linux" : "") + '" data-vmid="' + t.vmid + '"' +
+        (linux ? ' aria-disabled="true" data-tip="The Detection Pack runs on Windows only."' : "") + '>' +
         '<span class="dp-dot' + (on ? " ok" : " hollow") + '"></span>' + esc(t.name || ("VM " + t.vmid)) +
-        ' <span class="dp-vm-id">' + t.vmid + '</span></button>';
+        ' <span class="dp-vm-id">' + t.vmid + '</span>' + (linux ? '<span class="dp-packchip unsupported">Windows only</span>' : dpPackChipHtml(t)) + '</button>';
     }).join("") + '</span>';
+  }
+  function dpPackNeedsInstall(t) { return t.os !== "linux" && ["missing", "outdated"].includes(t.packState) && !t.packBusy; }
+  function dpSelectedNeedingInstall() { return dpTargets.filter(t => dpTgtSel.has(t.vmid) && dpPackNeedsInstall(t)); }
+  async function dpRefreshTargets() {
+    const tgt = await dpGet("targets").catch(() => null);
+    if (!tgt) return;
+    dpTargets = tgt.targets || [];
+    dpDefault = tgt.defaultTarget || null;
+    dpRenderDefault();
+  }
+  let dpPackPoll = null;
+  function dpWatchPackJobs() {
+    if (dpPackPoll) return;
+    dpPackPoll = setInterval(async () => {
+      await dpRefreshTargets();
+      dpRender();
+      if (!dpTargets.some(t => t.packBusy)) { clearInterval(dpPackPoll); dpPackPoll = null; }
+    }, 2500);
+  }
+  async function dpInstallPack(ids) {
+    if (!ids.length) return;
+    try {
+      await dpPost("install", { targets: ids });
+      ids.forEach(id => { const t = dpTargets.find(x => x.vmid === id); if (t) t.packBusy = "install"; });
+      pilotEl("Status").textContent = "Installing the Detection Pack on " + ids.length + " VM" + (ids.length === 1 ? "" : "s") + "…";
+      dpRender(); dpWatchPackJobs();
+    } catch (e) { pilotEl("Status").textContent = e.message; }
+  }
+  // Run on a VM without the pack: a short inline notice in the run bar, right above Run now, with an
+  // Install action. LabOps never installs on its own.
+  let dpPackNotice = null; // vmid[] while the notice is shown
+  function dpPackNoticeHtml() {
+    const ids = (dpPackNotice || []).filter(id => { const t = dpTargets.find(x => x.vmid === id); return !t || !["installed", "outdated"].includes(t.packState); });
+    dpPackNotice = ids.length ? ids : null;
+    if (!dpPackNotice) return "";
+    const names = ids.map(id => { const t = dpTargets.find(x => x.vmid === id); return t ? (t.name || ("VM " + id)) : ("VM " + id); });
+    return '<div class="dp-packnotice" role="status"><span>The Detection Pack isn’t installed on ' + esc(names.join(", ")) + '.</span>' +
+      '<button type="button" class="btn small" id="simDpInstallMissing" title="Copies the Detection Pack bundled with this LabOps to this VM. Run again once it’s installed.">Install detection pack</button></div>';
+  }
+  function dpShowPackMissing(ids) {
+    dpPackNotice = ids.slice();
+    dpRenderRunBar();
+  }
+  async function dpProbePacks() {
+    const ids = dpTargets.filter(t => t.os !== "linux" && !t.packBusy).map(t => t.vmid);
+    if (!ids.length) return;
+    try { await dpPost("probe", { targets: ids }); dpWatchPackJobs(); } catch { /* probing is best effort */ }
   }
 
   function dpRenderRunBar() {
@@ -569,13 +635,18 @@ function createFusionSimulationsUI(api, esc, username) {
     host.innerHTML =
       '<div class="dp-sum"><span class="dp-cnt-b">' + n + ' selected</span>' +
         '<span class="dp-sc">' + parts.join(" · ") + ' · <button type="button" class="dp-link" id="simDpClear">Clear</button></span></div>' +
-      '<div class="dp-tg" id="simDpBarTargets">' + dpTargetChipsHtml() + '</div>' +
-      '<span class="dp-sp"></span>' +
+      '<div class="dp-tg" id="simDpBarTargets">' + dpTargetChipsHtml() + '</div>' + dpPackNoticeHtml() +
+      '<span class="dp-sp"></span><span class="dp-actions">' +
+      (dpSelectedNeedingInstall().length ? '<button type="button" class="btn" id="simDpInstallPack" title="Copies the Detection Pack bundled with this LabOps to the selected VMs that don’t have it or have an older version.">Install on selected (' + dpSelectedNeedingInstall().length + ')</button>' : "") +
       '<button type="button" class="btn" id="simDpSchedule">Schedule</button>' +
-      '<button type="button" class="btn btn-primary" id="simDpRun"' + (pilotBusy || (!(dpCatSel.size || dpChainSel.size)) || (([...dpCatSel].some(id => dpCatLane(id) !== "logs") || dpChainSel.size) && !dpTgtSel.size) ? " disabled" : "") + '>Run now</button>';
+      '<button type="button" class="btn btn-primary" id="simDpRun"' + (pilotBusy || (!(dpCatSel.size || dpChainSel.size)) || (([...dpCatSel].some(id => dpCatLane(id) !== "logs") || dpChainSel.size) && !dpTgtSel.size) ? " disabled" : "") + '>Run now</button></span>';
     host.querySelector("#simDpClear").onclick = () => { dpCatSel.clear(); dpChainSel.clear(); dpItemSel.clear(); dpRender(); };
     host.querySelector("#simDpSchedule").onclick = () => dpToggleSchedForm(true);
     host.querySelector("#simDpRun").onclick = () => dpRun();
+    const ib = host.querySelector("#simDpInstallPack");
+    if (ib) ib.onclick = () => dpInstallPack(dpSelectedNeedingInstall().map(t => t.vmid));
+    const nb = host.querySelector("#simDpInstallMissing");
+    if (nb) nb.onclick = () => { const ids = (dpPackNotice || []).slice(); dpPackNotice = null; dpInstallPack(ids); };
     dpBindTargetChips(host);
   }
 
@@ -620,6 +691,10 @@ function createFusionSimulationsUI(api, esc, username) {
     const r = await dpGet("chains/status");
     dpRunView = r; dpRunSkew = (r.serverNow || Date.now()) - Date.now();
     dpRenderRunPanel(); dpRenderLatest();
+    if (!r.active) {
+      const miss = [...new Set((r.runs || []).filter(v => (v.steps || []).some(st => st.detail === "pack-missing")).map(v => v.vmid).filter(Boolean))];
+      if (miss.length && dpPackMissingShown !== miss.join(",")) { dpPackMissingShown = miss.join(","); dpRefreshTargets().then(() => { dpRender(); dpShowPackMissing(miss); }); }
+    }
     if (r.active) dpWatchRun();
     else if (dpRunTimer) { clearInterval(dpRunTimer); dpRunTimer = null; dpGet("chains").then(c => { dpChains = c.chains || []; dpRenderChains(); dpRenderCats(); if (dpDrawer && (dpDrawer.kind === "chains" || dpDrawer.kind === "chain")) dpRenderDrawer(); dpRenderLatest(); }).catch(() => {}); }
     return r;
@@ -689,6 +764,11 @@ function createFusionSimulationsUI(api, esc, username) {
         : "No running VMs to run on. Start a Windows VM in Lab, then come back.";
       return;
     }
+    const missing = (vmCats.length || chains.length) ? dpTargets.filter(t => tgts.includes(t.vmid) && t.os !== "linux" && t.packState === "missing") : [];
+    if (missing.length) {
+      dpShowPackMissing(missing.map(t => t.vmid));
+      return;
+    }
     pilotBusy = true; dpRenderRunBar();
     try {
       if (chains.length) {
@@ -704,6 +784,8 @@ function createFusionSimulationsUI(api, esc, username) {
       if (vmCats.length) {
         pilotEl("Status").textContent = "Running " + vmCats.length + " categor" + (vmCats.length === 1 ? "y" : "ies") + " on " + tgts.length + " target" + (tgts.length === 1 ? "" : "s") + "…";
         const res = await dpPost("run", { categories: vmCats, targets: tgts });
+        const miss = [...new Set((res.results || []).filter(r => r.packMissing).map(r => r.vmid))];
+        if (miss.length) { await dpRefreshTargets(); dpRender(); dpShowPackMissing(miss); return; }
         dpLastRun = { at: Date.now(), runId: res.runId, results: res.results || [] };
         dpRuns = [{ at: dpLastRun.at, scheduleId: null, categories: vmCats, targets: tgts, result: "run now" }].concat(dpRuns).slice(0, 20);
         const ran = (res.results || []).filter(r => ["ran", "detected"].includes(r.status)).length;

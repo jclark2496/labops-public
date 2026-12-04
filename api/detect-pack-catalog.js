@@ -356,6 +356,46 @@ function validateDetectRun(input, scenarioIds, chainIdList) {
   return out;
 }
 
+// ---- Detection Pack presence on a VM: the guest evidence the runner forwards as a detect-report line ----
+// Both detect playbooks print one debug line holding a base64 JSON report (LABOPS_RUN_DETECTIONS_<b64> for
+// run-detections, LABOPS_SOFTWARE_LABOPS_DETECT_<b64> for the install role). A failed run-detections task
+// prints "Detection Pack status=<status>" instead (the pack helper reports module-missing when the pack
+// is not on the VM, even after its self-heal backup). Normalize all of that into one small record.
+const DETECT_MARKERS = { "run-detections": "LABOPS_RUN_DETECTIONS_", "software-labops-detect": "LABOPS_SOFTWARE_LABOPS_DETECT_" };
+function parseDetectEvidence(output, jobType) {
+  const text = String(output || "");
+  const markers = jobType && DETECT_MARKERS[jobType] ? [DETECT_MARKERS[jobType]] : Object.values(DETECT_MARKERS);
+  for (const marker of markers) {
+    const m = new RegExp(marker + "([A-Za-z0-9+/=]{4,12000})").exec(text);
+    if (!m) continue;
+    try {
+      const report = JSON.parse(Buffer.from(m[1], "base64").toString("utf8"));
+      if (report && typeof report === "object" && !Array.isArray(report)) return report;
+    } catch { /* fall through to the status text */ }
+  }
+  const st = /Detection Pack status=([a-z-]+)/i.exec(text);
+  return st ? { status: st[1].toLowerCase() } : null;
+}
+// Reduce a guest report to { installed: true|false|null, packVersion }. null = the report says nothing about presence.
+function summarizePackReport(report, jobType) {
+  if (!report || typeof report !== "object") return { installed: null, packVersion: null };
+  const status = String(report.status || "").toLowerCase();
+  if (status === "module-missing" || status === "missing") return { installed: false, packVersion: null };
+  let inner = report.result;
+  if (typeof inner === "string") { try { inner = JSON.parse(inner); } catch { inner = null; } }
+  const version = [report.packVersion, inner && inner.packVersion].find(v => typeof v === "string" && /^\d+\.\d+(\.\d+)?$/.test(v)) || null;
+  if (jobType === "software-labops-detect") return { installed: status === "installed" ? true : null, packVersion: version };
+  if (status === "ok" || status === "installed") return { installed: true, packVersion: version };
+  return { installed: null, packVersion: version };
+}
+// Compare dotted versions: -1, 0, 1.
+function comparePackVersions(a, b) {
+  const pa = String(a || "").split(".").map(n => Number(n) || 0), pb = String(b || "").split(".").map(n => Number(n) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const d = (pa[i] || 0) - (pb[i] || 0); if (d) return d < 0 ? -1 : 1; }
+  return 0;
+}
+
 module.exports = { buildChainRunView, stepState, buildCatalog, buildCategories, varietyItem, loadManifest, loadAiApps, categoryScenarioIds, normalizeStatus, validateDetectRun,
   loadChains, validateChain, buildChains, chainIds, chainsDirFor, DEFAULT_CHAINS_DIR, CHAIN_MAX_STEP_DELAY, CHAIN_MAX_TOTAL_DELAY,
+  parseDetectEvidence, summarizePackReport, comparePackVersions,
   DETECT_VERBS, LANES, CATEGORY_META, CATEGORY_ORDER, LOG_MECHANISMS, STATUS_STEPS, DEFAULT_MANIFEST, DEFAULT_AI_APPS };

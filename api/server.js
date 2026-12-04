@@ -3509,7 +3509,7 @@ function runGuestRunnerOnce(payload, phase, timeoutMs, progressTask) {
       let row;
       try { row = JSON.parse(raw); } catch { return stop("result-invalid"); }
       if (!row || typeof row.phase !== "string" || typeof row.status !== "string" || terminal) return stop("result-invalid");
-      if (row.phase === "detect-report" && payload.jobType === "run-detections" && typeof row.status === "string" && row.status.length <= 8000 && Object.keys(row).length === 2) {
+      if (row.phase === "detect-report" && ["run-detections", "software-labops-detect"].includes(payload.jobType) && typeof row.status === "string" && row.status.length <= 8000 && Object.keys(row).length === 2) {
         detectReport = row.status; return;
       }
       if (Object.hasOwn(guestProgress, row.phase)) {
@@ -3575,9 +3575,12 @@ function runGuestRunnerOnce(payload, phase, timeoutMs, progressTask) {
         const account = normalizeAccountEvidence(payload.os, payload.account.action, fields);
         return finish(account ? {phase:receiptPhase, ...account} : failure("result-invalid"));
       }
-      if (event.diagnostic || code !== 0)
-        return finish(failure(event.status === "unverified" && code !== 0 && Object.keys(event).length === 3 &&
-          diagnosticExit(event.diagnostic) === code ? event.diagnostic : "execution-unknown"));
+      if (event.diagnostic || code !== 0) {
+        const failed = failure(event.status === "unverified" && code !== 0 && Object.keys(event).length === 3 &&
+          diagnosticExit(event.diagnostic) === code ? event.diagnostic : "execution-unknown");
+        // A failed Detection Pack job can still carry the pack's own status (for example module-missing).
+        return finish(detectReport && ["run-detections", "software-labops-detect"].includes(payload.jobType) ? { ...failed, report: detectReport } : failed);
+      }
       if (phase === "sign-in" && (Object.keys(event).length !== 2 || !["accepted","rejected","unreachable"].includes(event.status)))
         return finish(failure("result-invalid"));
       if (phase === "installer") return finish(failure("result-invalid"));
@@ -3972,6 +3975,108 @@ async function runDetectionsOnGuest(job, { scenario, owner }) {
   } catch { return "error"; }
 }
 
+// ---- Detection Pack install / update / version probe (owner) ----
+// Install uses the existing software-labops-detect guest job (the software-deploy role that copies the
+// bundled pack to C:\ProgramData\LabOpsDetect). The probe is a run-detections job with verb "version",
+// which reports the installed pack version, or module-missing when the pack is not on the VM. Run never
+// installs the pack by itself: a run on a VM without it is reported as "pack missing" with an Install action.
+const packStatus = require("./detect-pack-install.js").createPackStatusStore({
+  file: nodePath.join(nodePath.dirname(STATE_FILE), "detect-pack-status.json"), atomicWriteJson });
+const packInstall = require("./detect-pack-install.js");
+const packJobs = new Map(); // vmid -> { kind: "install"|"probe", startedAt }
+const previewPack = new Map(); // preview only: vmid -> { installed, packVersion }
+function bundledPackVersion() { try { return detectCatalog.loadManifest().packVersion || null; } catch { return null; } }
+function parseReportText(text) { try { const r = JSON.parse(String(text || "")); return r && typeof r === "object" ? r : null; } catch { return null; } }
+function packView(vmid, os) {
+  const bundled = bundledPackVersion();
+  const record = PREVIEW && previewPack.has(vmid) ? previewPack.get(vmid) : packStatus.get(vmid);
+  const view = packInstall.packStateFor({ os, record, bundledVersion: bundled, compare: detectCatalog.comparePackVersions });
+  const job = packJobs.get(vmid);
+  return { packState: view.state, packVersion: view.installedVersion, bundledPackVersion: bundled,
+    packCheckedAt: record?.checkedAt || null, packBusy: job ? job.kind : null,
+    packLabel: packInstall.packChipLabel(view.state, view.installedVersion, bundled),
+    ...(record?.reason ? { packReason: record.reason } : {}) };
+}
+function rememberPack(vmid, summary, reason) {
+  const patch = { checkedAt: new Date().toISOString() };
+  if (summary && typeof summary.installed === "boolean") { patch.installed = summary.installed; patch.packVersion = summary.installed ? summary.packVersion || null : null; patch.reason = null; }
+  else if (reason) patch.reason = String(reason).slice(0, 160);
+  if (PREVIEW) { previewPack.set(vmid, { ...(previewPack.get(vmid) || {}), ...patch }); return; }
+  packStatus.set(vmid, patch);
+}
+async function detectTargetOs(vm) {
+  try { return (await guestOs("vm", vm, false)).value; } catch { return "windows"; }
+}
+// One guest job for install or probe. Returns { ok, installed, packVersion, reason, unreachable }.
+function eventReportsPackMissing(event) {
+  if (!event || !event.report) return false;
+  return detectCatalog.summarizePackReport(parseReportText(event.report), "run-detections").installed === false;
+}
+function notePackPresentFromEvent(event, vmid) {
+  if (!event || !event.report) return;
+  const sum = detectCatalog.summarizePackReport(parseReportText(event.report), "run-detections");
+  if (sum.installed === true) rememberPack(vmid, sum);
+}
+async function runPackGuestJob(vmid, kind) {
+  if (PREVIEW) {
+    await new Promise(r => setTimeout(r, 500));
+    const bundled = bundledPackVersion();
+    if (kind === "install") { previewPack.set(vmid, { installed: true, packVersion: bundled, checkedAt: new Date().toISOString() }); return { ok: true, installed: true, packVersion: bundled }; }
+    const rec = previewPack.get(vmid);
+    return { ok: true, installed: rec ? rec.installed : null, packVersion: rec?.packVersion || null };
+  }
+  let target = null;
+  try { target = await resolveDetectTarget(vmid); }
+  catch (e) { return { ok: false, unreachable: true, reason: e.status && e.status < 500 ? e.message : "LabOps could not connect to this VM." }; }
+  if (!target) return { ok: false, unreachable: true, reason: "The VM must be running, set up as Windows, and have a saved sign-in in Guest setup." };
+  const payload = kind === "install"
+    ? { jobType: "software-labops-detect", vmid: target.id, options: [], ...target.connection, providers: {}, fixtureUrl: TEST_GUEST_FIXTURE_URL || undefined }
+    : { jobType: "run-detections", vmid: target.id, options: [], ...target.connection, providers: {},
+        detect: detectCatalog.validateDetectRun({ vmid: target.id, verb: "version" }, DETECT_PACK_IDS), fixtureUrl: TEST_GUEST_FIXTURE_URL || undefined };
+  const event = await runGuestRunnerOnce(payload, "runner-complete", 13 * 60 * 1000);
+  const report = parseReportText(event?.report);
+  const summary = detectCatalog.summarizePackReport(report, payload.jobType);
+  if (detectEventOk(event)) return { ok: true, ...summary };
+  if (summary.installed === false) return { ok: false, installed: false, packVersion: null };
+  return { ok: false, unreachable: true, reason: "The guest job did not finish. Check the VM’s sign-in and connection in Guest setup." };
+}
+async function packTargetsFromInput(input) {
+  const list = Array.isArray(input?.targets) ? input.targets : input?.vmid !== undefined ? [input.vmid] : [];
+  const ids = [...new Set(list.map(Number))].filter(n => Number.isInteger(n) && n > 0);
+  if (!ids.length) throw err(400, "Choose at least one VM");
+  if (ids.length > 20) throw err(400, "Choose 20 VMs or fewer at a time");
+  return ids;
+}
+async function runPackJobs(ids, kind, owner) {
+  const results = [];
+  for (const id of ids) {
+    if (packJobs.has(id)) { results.push({ vmid: id, status: "busy" }); continue; }
+    packJobs.set(id, { kind, startedAt: Date.now() });
+    try {
+      const r = await runPackGuestJob(id, kind);
+      if (kind === "install") {
+        if (r.ok && r.installed !== false) rememberPack(id, { installed: true, packVersion: r.packVersion || bundledPackVersion() });
+        else if (r.installed === false) rememberPack(id, { installed: false });
+        results.push({ vmid: id, status: r.ok && r.installed !== false ? "installed" : "error", packVersion: r.packVersion || null, ...(r.reason ? { reason: r.reason } : {}) });
+      } else {
+        if (typeof r.installed === "boolean") rememberPack(id, { installed: r.installed, packVersion: r.packVersion });
+        else rememberPack(id, null, r.reason);
+        results.push({ vmid: id, status: typeof r.installed === "boolean" ? (r.installed ? "installed" : "missing") : "unknown", packVersion: r.packVersion || null, ...(r.reason ? { reason: r.reason } : {}) });
+      }
+    } catch (e) {
+      results.push({ vmid: id, status: "error", reason: String(e.message || e).slice(0, 160) });
+    } finally { packJobs.delete(id); }
+  }
+  audit(kind === "install" ? "simulations.detect_pack_install" : "simulations.detect_pack_probe", { username: owner, targets: ids, results: results.map(r => ({ vmid: r.vmid, status: r.status })) });
+  return results;
+}
+// Known pack state for a VM from the saved record (no guest contact).
+function knownPackState(vmid) {
+  const record = PREVIEW && previewPack.has(vmid) ? previewPack.get(vmid) : packStatus.get(vmid);
+  return packInstall.packStateFor({ os: "windows", record, bundledVersion: bundledPackVersion(), compare: detectCatalog.comparePackVersions }).state;
+}
+const PACK_MISSING_MESSAGE = "The Detection Pack isn’t installed on this VM. Install it, then run again.";
+
 // Candidate targets for the Detection Pack: running VMs from the existing LabOps/Proxmox inventory. The
 // pack installs on any of them; the owner's default target (if any) is listed first. VMs report
 // installed=null (unknown) until a version probe confirms the pack. No VM is ever invented. Reuses the same cluster listing the
@@ -3983,10 +4088,12 @@ async function detectTargets() {
   const out = [];
   for (const vm of vms) {
     if (vm.status !== "running") continue;
+    const os = await detectTargetOs(vm);
     out.push({ vmid: vm.vmid, name: vm.name || ("VM " + vm.vmid), running: true,
-      isDefault: vm.vmid === def, installed: null });
+      isDefault: vm.vmid === def, os, installed: null, ...packView(vm.vmid, os) });
   }
   out.sort((a, b) => (b.isDefault - a.isDefault) || (a.vmid - b.vmid));
+  for (const t of out) t.installed = t.packState === "installed" || t.packState === "outdated" ? true : t.packState === "missing" ? false : null;
   // The default is reported even when it is stopped or missing, so the UI can say so instead of guessing.
   const defaultTarget = def ? { vmid: def, host: settings.targetHost,
     name: (out.find(t => t.vmid === def) || {}).name || settings.targetHost || ("VM " + def),
@@ -4014,12 +4121,21 @@ async function runDetectCategories({ categories, targets, owner }) {
     for (const cat of wanted) {
       if (!vmCatIds.has(cat)) { results.push({ vmid, category: cat, status: "skipped" }); continue; }
       for (const scenarioId of detectCatalog.categoryScenarioIds(cat, manifest)) {
+        if (knownPackState(vmid) === "missing") {
+          // Known to have no pack: do not dispatch (and never install on the owner's behalf).
+          results.push({ vmid, category: cat, scenario: scenarioId, status: "blocked", packMissing: true, message: PACK_MISSING_MESSAGE });
+          continue;
+        }
         try {
           const detect = detectCatalog.validateDetectRun({ vmid, verb: "run", scenarioId, testLabAck: true, runId }, DETECT_PACK_IDS);
           const event = await dispatchDetectJob(detect, vmid);
+          const missing = eventReportsPackMissing(event);
+          if (missing) rememberPack(vmid, { installed: false });
+          else if (detectEventOk(event)) notePackPresentFromEvent(event, vmid);
           results.push({ vmid, category: cat, scenario: scenarioId,
-            status: detectCatalog.normalizeStatus(event ? (detectEventOk(event) ? "ran" : "error") : "prepared"),
-            ...(event && !detectEventOk(event) ? { diagnostic: String(event.diagnostic || event.status || "runner-failed").slice(0, 120) } : {}) });
+            status: missing ? "blocked" : detectCatalog.normalizeStatus(event ? (detectEventOk(event) ? "ran" : "error") : "prepared"),
+            ...(missing ? { packMissing: true, message: PACK_MISSING_MESSAGE } : {}),
+            ...(event && !detectEventOk(event) && !missing ? { diagnostic: String(event.diagnostic || event.status || "runner-failed").slice(0, 120) } : {}) });
         } catch (e) { results.push({ vmid, category: cat, scenario: scenarioId, status: "error", error: e.message }); }
       }
     }
@@ -4147,6 +4263,12 @@ async function runOneDetectChain(chain, vmid, source, pre) {
         continue;
       }
       let status = "error", error, diagnostic;
+      if (knownPackState(vmid) === "missing") {
+        // Known to have no pack: do not dispatch (and never install on the owner's behalf).
+        steps.push({ step: st.n, stepId: st.id, phase: st.phase, scenario: st.scenario, at: Date.now(), status: "blocked", diagnostic: "pack-missing" });
+        detectScheduleStore.updateRun(runId, { steps });
+        continue;
+      }
       try {
         const detect = detectCatalog.validateDetectRun(
           { vmid, verb: "run", chainId: chain.id, step: st.n, testLabAck: true, runId },
@@ -4154,8 +4276,9 @@ async function runOneDetectChain(chain, vmid, source, pre) {
         const event = await dispatchDetectJob(detect, vmid);
         // "ran" only when the guest runner really completed (ansible exit 0). The runner reports a failed
         // dispatch as {phase, status:"unverified", diagnostic}; that is a failed step, not a ran one.
-        if (!event) status = "prepared";
-        else if (detectEventOk(event)) status = "ran";
+        if (eventReportsPackMissing(event)) { rememberPack(vmid, { installed: false }); status = "blocked"; diagnostic = "pack-missing"; }
+        else if (!event) status = "prepared";
+        else if (detectEventOk(event)) { status = "ran"; notePackPresentFromEvent(event, vmid); }
         else { status = "failed"; diagnostic = String(event.diagnostic || event.status || "runner-failed").slice(0, 120); }
       } catch (e) { status = "error"; error = String(e.message || e).slice(0, 200); }
       steps.push({ step: st.n, stepId: st.id, phase: st.phase, scenario: st.scenario, at: Date.now(),
@@ -7018,6 +7141,13 @@ async function handleRequest(req, res) {
       }
       if (path === "/sophos/simulations/detect-pack/targets" && req.method === "GET")
         return send(res, 200, await detectTargets());
+      const packVm = path.match(/^\/sophos\/simulations\/detect-pack\/vms\/(\d+)$/);
+      if (packVm && req.method === "GET") {
+        // Saved pack state for one VM (running or not), for the VM's Software list. No guest contact.
+        const { vm } = await guestTarget("vm", Number(packVm[1]));
+        const os = await detectTargetOs(vm);
+        return send(res, 200, { vmid: vm.vmid, name: vm.name || ("VM " + vm.vmid), running: vm.status === "running", os, ...packView(vm.vmid, os) });
+      }
       if (path === "/sophos/simulations/detect-pack/schedules" && req.method === "GET")
         return send(res, 200, { schedules: detectScheduleStore.list(), runs: detectScheduleStore.runs() });
       if (path === "/sophos/simulations/detect-pack/chains" && req.method === "GET")
@@ -7044,6 +7174,22 @@ async function handleRequest(req, res) {
         const event = await dispatchDetectJob(detect, vmid);
         audit("simulations.detect_cleanup", { username: owner.username, vmid, ran: !!event });
         return send(res, 200, { status: event ? detectCatalog.normalizeStatus("ran") : "prepared", vmid });
+      }
+      if (path === "/sophos/simulations/detect-pack/install" || path === "/sophos/simulations/detect-pack/probe") {
+        // Owner-only. Install/update copies the bundled pack with the software-labops-detect role; probe reads
+        // the installed version. Both run in the background; the page polls .../targets for packBusy.
+        if (!simulationOptions.ownerEligible(owner.username)) throw err(403, "Owner access required");
+        const kind = path.endsWith("/install") ? "install" : "probe";
+        if (kind === "install") mutation();
+        const ids = await packTargetsFromInput(input);
+        const windows = [];
+        for (const id of ids) {
+          const { vm } = await guestTarget("vm", id);
+          if ((await detectTargetOs(vm)) === "linux") { if (kind === "install") throw err(409, `VM ${id} is Linux. The Detection Pack runs on Windows only.`); continue; }
+          windows.push(id);
+        }
+        runPackJobs(windows, kind, owner.username).catch(() => {});
+        return send(res, 202, { status: "running", kind, targets: windows });
       }
       if (path === "/sophos/simulations/detect-pack/run") {
         const run = await runDetectCategories({ categories: input.categories, targets: input.targets, owner: owner.username });
