@@ -317,7 +317,10 @@ function buildChains({ manifest = loadManifest(), dir = DEFAULT_CHAINS_DIR, logV
         scenario: s.scenario || null, logVariant: s.logVariant || null,
         title: sc ? sc.title : lv ? lv.title : (s.scenario || s.logVariant),
         delaySec: s.delaySec || 0, offsetSec: offset, mitre: s.mitre || [], narrative: s.narrative || "",
-        sophosShouldShow: s.sophosShouldShow || (sc && sc.expect && (sc.expect.sophosShouldShow || sc.expect.detection)) || (lv && lv.sophosShouldShow) || "" };
+        sophosShouldShow: s.sophosShouldShow || (sc && sc.expect && (sc.expect.sophosShouldShow || sc.expect.detection)) || (lv && lv.sophosShouldShow) || "",
+        // Sophos products this step exercises: the step's own tags, else the product of its scenario / log variant.
+        products: Array.isArray(s.products) && s.products.length ? s.products.slice()
+          : [(sc && sc.product) || (lv && lv.product) || (s.scenario ? "endpoint" : "firewall")] };
     });
     return { id: c.id, name: c.name, version: c.version || 1, story: c.story, description: c.description || "",
       mitre: c.mitre || [], sophosShouldShow: c.sophosShouldShow, stepCount: steps.length,

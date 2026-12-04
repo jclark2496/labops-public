@@ -4164,22 +4164,34 @@ async function detectTargets() {
 // its pack scenario id(s) via the manifest, then dispatches through the SAME sanctioned per-scenario guest
 // runner (owner-gated, test-lab acknowledged). Log-lane categories are telemetry, not VM runs, so they are
 // reported as skipped here. Shared by the "Run now" endpoint and the scheduler.
-async function runDetectCategories({ categories, targets, owner }) {
+async function runDetectCategories({ categories, targets, owner, scenarios }) {
   if (!simulationOptions.ownerEligible(owner)) throw err(403, "Owner access required");
   const manifest = detectCatalog.loadManifest();
   const cats = detectCatalog.buildCategories({ manifest, pilot: DETECT_PILOT });
   const vmCatIds = new Set(cats.filter(c => c.lane === "vm").map(c => c.id));
   const allCatIds = new Set(cats.map(c => c.id));
   const wanted = [...new Set((categories || []).map(String))].filter(c => allCatIds.has(c));
-  if (!wanted.length) throw err(400, "Choose at least one category to run");
+  // Product pages run individual pack scenarios (IA v2). Only scenarios in the pack manifest are accepted.
+  const packIds = new Set((manifest.scenarios || []).map(x => x.id));
+  const pickedScenarios = [...new Set((Array.isArray(scenarios) ? scenarios : []).map(String))].filter(id => packIds.has(id));
+  if (Array.isArray(scenarios) && scenarios.length && !pickedScenarios.length) throw err(400, "Unknown detection scenario");
+  if (!wanted.length && !pickedScenarios.length) throw err(400, "Choose at least one category to run");
   const tgts = [...new Set((targets || []).map(Number))].filter(n => Number.isInteger(n) && n > 0);
   if (!tgts.length) throw err(400, "Choose at least one target");
   const runId = ("run-" + Date.now()).slice(0, 120);
   const results = [];
+  const jobs = [];
+  for (const cat of wanted) {
+    if (!vmCatIds.has(cat)) { jobs.push({ category: cat, scenarioId: null }); continue; }
+    for (const scenarioId of detectCatalog.categoryScenarioIds(cat, manifest)) {
+      if (!pickedScenarios.includes(scenarioId)) jobs.push({ category: cat, scenarioId });
+    }
+  }
+  const catOf = id => ((manifest.scenarios || []).find(x => x.id === id) || {}).category || null;
+  for (const scenarioId of pickedScenarios) jobs.push({ category: catOf(scenarioId), scenarioId });
   for (const vmid of tgts) {
-    for (const cat of wanted) {
-      if (!vmCatIds.has(cat)) { results.push({ vmid, category: cat, status: "skipped" }); continue; }
-      for (const scenarioId of detectCatalog.categoryScenarioIds(cat, manifest)) {
+    for (const { category: cat, scenarioId } of jobs) {
+      if (!scenarioId) { results.push({ vmid, category: cat, status: "skipped" }); continue; }
         if (knownPackState(vmid) === "missing") {
           // Known to have no pack: do not dispatch (and never install on the owner's behalf).
           results.push({ vmid, category: cat, scenario: scenarioId, status: "blocked", packMissing: true, message: PACK_MISSING_MESSAGE });
@@ -4196,7 +4208,6 @@ async function runDetectCategories({ categories, targets, owner }) {
             ...(missing ? { packMissing: true, message: PACK_MISSING_MESSAGE } : {}),
             ...(event && !detectEventOk(event) && !missing ? { diagnostic: String(event.diagnostic || event.status || "runner-failed").slice(0, 120) } : {}) });
         } catch (e) { results.push({ vmid, category: cat, scenario: scenarioId, status: "error", error: e.message }); }
-      }
     }
   }
   // Keep a local record so Simulations → Overview can list recent runs. Local state only.
@@ -7257,7 +7268,7 @@ async function handleRequest(req, res) {
         return send(res, 202, { status: "running", kind, targets: windows });
       }
       if (path === "/sophos/simulations/detect-pack/run") {
-        const run = await runDetectCategories({ categories: input.categories, targets: input.targets, owner: owner.username });
+        const run = await runDetectCategories({ categories: input.categories, targets: input.targets, owner: owner.username, scenarios: input.scenarios });
         audit("simulations.detect_run", { username: owner.username, runId: run.runId, categories: run.categories, targets: run.targets });
         return send(res, 200, run);
       }

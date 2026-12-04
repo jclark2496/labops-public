@@ -20,10 +20,11 @@ test("catalog exposes genai-logs / firewall-logs / m365-logs from variety", () =
   assert.ok(cat.lanes.find(l => l.id === "logs").scenarios.length >= 50);
 });
 
-test("UI script exposes Populate Fusion action", () => {
+test("UI script exposes the Send to Fusion action on product pages", () => {
   const fs = require("fs");
   const js = fs.readFileSync(require("path").join(__dirname, "../nginx/html/fusion-simulations.js"), "utf8");
-  assert.match(js, /data-act="populate"/);
+  assert.match(js, /id="simDpSendSel"/);
+  assert.match(js, />Send to Fusion</);
   assert.match(js, /populate-fusion/);
   assert.match(js, /dpPopulateFusion/);
 });

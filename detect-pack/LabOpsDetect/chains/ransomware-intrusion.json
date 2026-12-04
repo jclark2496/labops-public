@@ -27,16 +27,16 @@
     ]
   },
   "steps": [
-    { "id": "initial-access-web",  "phase": "Initial access",     "scenario": "web-filter-block",    "delaySec": 0,  "mitre": ["T1189"],              "narrative": "User visits a malicious URL; web control blocks it." },
-    { "id": "initial-access-drop", "phase": "Initial access",     "scenario": "eicar-av",            "delaySec": 15, "mitre": ["T1105"],              "narrative": "A payload (EICAR stand-in) lands on disk and is caught on access." },
-    { "id": "execution-encoded",   "phase": "Execution",          "scenario": "ps-hidden-encoded",   "delaySec": 15, "mitre": ["T1059.001", "T1027"], "narrative": "A hidden, -EncodedCommand PowerShell stager runs." },
-    { "id": "execution-download",  "phase": "Execution",          "scenario": "ps-streamreader",     "delaySec": 10, "mitre": ["T1059.001"],          "narrative": "The stager pulls a second stage with a StreamReader download cradle." },
-    { "id": "c2-beacon",           "phase": "Command and control","logVariant": "fw-c2-beacon-fgt",  "delaySec": 10, "mitre": ["T1071.001"],          "narrative": "The host beacons to a known-bad C2 domain; the firewall blocks it (container lane, sent by LabOps)." },
-    { "id": "discovery",           "phase": "Discovery",          "scenario": "lm-recon",            "delaySec": 15, "mitre": ["T1082", "T1087", "T1016"], "narrative": "whoami / net / nltest / arp enumerate the host and domain." },
-    { "id": "cred-signature",      "phase": "Credential access",  "scenario": "cred-dump-signature", "delaySec": 15, "mitre": ["T1003.001"],          "narrative": "Mimikatz-style command line (inert strings)." },
-    { "id": "cred-lsass",          "phase": "Credential access",  "scenario": "cred-lsass-dump",     "delaySec": 15, "mitre": ["T1003.001"],          "narrative": "comsvcs MiniDump of LSASS is attempted and should be blocked." },
-    { "id": "lateral-service",     "phase": "Lateral movement",   "scenario": "lm-remote-service",   "delaySec": 15, "mitre": ["T1543.003", "T1047"], "narrative": "A PsExec-style service and a WMI process-create (against localhost)." },
-    { "id": "impact-vss",          "phase": "Impact",             "scenario": "ransom-vss-delete",   "delaySec": 15, "mitre": ["T1490"],              "narrative": "vssadmin delete shadows to inhibit recovery (aimed at an unused drive)." },
-    { "id": "impact-encrypt",      "phase": "Impact",             "scenario": "ransom-canary",       "delaySec": 10, "mitre": ["T1486"],              "narrative": "Rapid rewrite + rename of a pack-created dummy folder (CryptoGuard)." }
+    { "id": "initial-access-web",  "phase": "Initial access",     "scenario": "web-filter-block",    "delaySec": 0,  "mitre": ["T1189"],              "narrative": "User visits a malicious URL; web control blocks it.", "products": ["endpoint"] },
+    { "id": "initial-access-drop", "phase": "Initial access",     "scenario": "eicar-av",            "delaySec": 15, "mitre": ["T1105"],              "narrative": "A payload (EICAR stand-in) lands on disk and is caught on access.", "products": ["endpoint"] },
+    { "id": "execution-encoded",   "phase": "Execution",          "scenario": "ps-hidden-encoded",   "delaySec": 15, "mitre": ["T1059.001", "T1027"], "narrative": "A hidden, -EncodedCommand PowerShell stager runs.", "products": ["endpoint", "xdr"] },
+    { "id": "execution-download",  "phase": "Execution",          "scenario": "ps-streamreader",     "delaySec": 10, "mitre": ["T1059.001"],          "narrative": "The stager pulls a second stage with a StreamReader download cradle.", "products": ["endpoint", "xdr"] },
+    { "id": "c2-beacon",           "phase": "Command and control","logVariant": "fw-c2-beacon-fgt",  "delaySec": 10, "mitre": ["T1071.001"],          "narrative": "The host beacons to a known-bad C2 domain; the firewall blocks it (container lane, sent by LabOps).", "products": ["firewall"] },
+    { "id": "discovery",           "phase": "Discovery",          "scenario": "lm-recon",            "delaySec": 15, "mitre": ["T1082", "T1087", "T1016"], "narrative": "whoami / net / nltest / arp enumerate the host and domain.", "products": ["endpoint", "xdr"] },
+    { "id": "cred-signature",      "phase": "Credential access",  "scenario": "cred-dump-signature", "delaySec": 15, "mitre": ["T1003.001"],          "narrative": "Mimikatz-style command line (inert strings).", "products": ["endpoint", "xdr"] },
+    { "id": "cred-lsass",          "phase": "Credential access",  "scenario": "cred-lsass-dump",     "delaySec": 15, "mitre": ["T1003.001"],          "narrative": "comsvcs MiniDump of LSASS is attempted and should be blocked.", "products": ["endpoint"] },
+    { "id": "lateral-service",     "phase": "Lateral movement",   "scenario": "lm-remote-service",   "delaySec": 15, "mitre": ["T1543.003", "T1047"], "narrative": "A PsExec-style service and a WMI process-create (against localhost).", "products": ["endpoint"] },
+    { "id": "impact-vss",          "phase": "Impact",             "scenario": "ransom-vss-delete",   "delaySec": 15, "mitre": ["T1490"],              "narrative": "vssadmin delete shadows to inhibit recovery (aimed at an unused drive).", "products": ["endpoint"] },
+    { "id": "impact-encrypt",      "phase": "Impact",             "scenario": "ransom-canary",       "delaySec": 10, "mitre": ["T1486"],              "narrative": "Rapid rewrite + rename of a pack-created dummy folder (CryptoGuard).", "products": ["endpoint"] }
   ]
 }
