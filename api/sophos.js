@@ -754,6 +754,12 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     if (typeof data?.enabled !== "boolean") throw unsupported("Fusion did not report the requested isolation setting.");
     return { enabled: data.enabled, lastEnabledAt: stamp(data.lastEnabledAt), lastDisabledAt: stamp(data.lastDisabledAt) };
   }
+  // GET /tamper-protection returns the current password. Keep only `enabled` and drop the rest immediately.
+  async function tamperSettings(ctx) {
+    const data = await ctx.get(ctx.path + "/tamper-protection");
+    if (typeof data?.enabled !== "boolean") throw unsupported("Fusion did not report the tamper protection setting.");
+    return { enabled: data.enabled };
+  }
 
   function projectAlert(row, endpointId, c) {
     if (!sameTenant(row.managedAgent?.id, endpointId)) return null;
@@ -773,11 +779,29 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     });
     return rows;
   }
+  function associatedPersonId(endpoint) {
+    return safeId(endpoint.associatedPerson?.id) ? endpoint.associatedPerson.id.toLowerCase() : null;
+  }
+  function endpointGroupIds(endpoint) {
+    const ids = [];
+    const primary = policyGroupId(endpoint);
+    if (primary) ids.push(primary);
+    for (const row of Array.isArray(endpoint.groupHierarchy) ? endpoint.groupHierarchy : []) {
+      if (!safeId(row?.id)) continue;
+      const id = row.id.toLowerCase();
+      if (!ids.includes(id)) ids.push(id);
+    }
+    return ids;
+  }
   function policyScope(ctx, endpoint) {
     // The policy adapter may list policies and change one direct membership on this endpoint.
     // No caller-provided URL, tenant, endpoint list, settings or authentication headers cross here.
+    // personId comes from the documented associatedPerson on the endpoint. User-group IDs are not
+    // on that record, so appliesTo.userGroups can only match when the caller has them.
     return { endpointId: endpoint.id, tenantId: ctx.c.tenantId, endpointType: endpoint.type,
-      groupId: policyGroupId(endpoint), platform: endpoint.os?.platform, problem,
+      groupId: policyGroupId(endpoint), groupIds: endpointGroupIds(endpoint),
+      personId: associatedPersonId(endpoint), userGroupIds: [],
+      platform: endpoint.os?.platform, problem,
       get(path) {
         if (typeof path !== "string" || !/^\/endpoint\/v1\/policies\?/.test(path)) throw invalidList();
         return ctx.get(path);
@@ -803,10 +827,12 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
       try { return await load(); }
       catch (failure) { requireCurrent(ctx.c); problems[key] = failure.sophos || "failed"; return fallback; }
     }
-    const [settings, alerts, policies] = await Promise.all([
+    const [settings, alerts, policies, tamper] = await Promise.all([
       section("isolation", () => isolationSettings(ctx), { enabled: null, lastEnabledAt: null, lastDisabledAt: null }),
       section("alerts", () => endpointAlerts(ctx, endpoint), []),
-      section("policies", () => readPolicies(policyScope(ctx, endpoint)), { items: [], warnings: [] }),
+      section("policies", () => readPolicies(policyScope(ctx, endpoint)), { items: [], applied: [], warnings: [] }),
+      section("tamper", async () => ({ ...(await tamperSettings(ctx)), supported: bool(endpoint.tamperProtectionSupported) }),
+        { enabled: null, supported: bool(endpoint.tamperProtectionSupported) }),
     ]);
     await checkCurrent?.();
     requireCurrent(ctx.c);
@@ -816,7 +842,7 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     return { checkedAt: new Date().toISOString(), actionable: !reason, reason, problems, connectivity: connectivity(endpoint), deviceGroup,
       isolation: { status: isolationStatus(endpoint), ...settings, selfIsolated: bool(endpoint.isolation?.selfIsolated),
         adminIsolated: bool(endpoint.isolation?.adminIsolated), reportedAt },
-      tamper: { enabled: bool(endpoint.tamperProtectionEnabled), supported: bool(endpoint.tamperProtectionSupported), reportedAt },
+      tamper: { enabled: tamper.enabled, supported: tamper.supported, reportedAt },
       alerts, policies };
   }
 
@@ -843,24 +869,27 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     if (isolationStatus(after) === target) return actionResult("confirmed", isolate ? "The endpoint reports that it is isolated." : "The endpoint reports that it is released from isolation.");
     return actionResult("accepted", "Fusion accepted the isolation change. Endpoint confirmation is pending.");
   }
-  async function enableTamper(ctx, endpoint) {
-    if (endpoint.tamperProtectionSupported !== true || typeof endpoint.tamperProtectionEnabled !== "boolean")
+  async function setTamper(ctx, endpoint, enabled) {
+    if (endpoint.tamperProtectionSupported !== true)
       throw unsupported("Fusion has not confirmed that this endpoint supports a tamper protection change.");
-    if (endpoint.tamperProtectionEnabled) {
-      if (connectivity(endpoint).state === "online")
-        return actionResult("confirmed", "Fusion already reports tamper protection on for this endpoint.");
-      return actionResult("unverified", "The last endpoint report showed tamper protection on. A current report is pending.");
+    const current = await tamperSettings(ctx);
+    const label = enabled ? "on" : "off";
+    if (current.enabled === enabled) {
+      return actionResult("confirmed", `Fusion already reports tamper protection ${label} for this endpoint.`);
     }
-    await ctx.writeOnce("POST", ctx.path + "/tamper-protection", { enabled: true }, {
+    await ctx.writeOnce("POST", ctx.path + "/tamper-protection", { enabled }, {
       discardBody: true,
-      validate(current) {
-        if (current.tamperProtectionSupported !== true || current.tamperProtectionEnabled !== false)
+      validate(row) {
+        if (row.tamperProtectionSupported !== true)
           throw unsupported("The endpoint tamper protection state changed. Refresh Protection.");
       },
     });
-    const after = await ctx.deviceReportAfterWrite();
-    return after?.tamperProtectionEnabled === true ? actionResult("confirmed", "Fusion reports tamper protection on for this endpoint.") :
-      actionResult("accepted", "Fusion accepted the request to enable tamper protection. Confirmation is pending.");
+    let after;
+    try { after = await tamperSettings(ctx); }
+    catch { after = null; }
+    if (after?.enabled === enabled)
+      return actionResult("confirmed", `Fusion reports tamper protection is ${label} for this endpoint.`);
+    return actionResult("accepted", `Fusion accepted the request to turn tamper protection ${label}. Confirmation is pending.`);
   }
   async function cleanAlert(ctx, endpoint, { alertId, cleanAction }) {
     if (!safeId(alertId) || !CLEAN_ACTIONS.includes(cleanAction)) throw unsupported("Choose an available Fusion cleanup action.");
@@ -877,14 +906,14 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     return actionResult("accepted", "Fusion accepted the alert cleanup request. Completion is pending.", { reportedAt: stamp(result.startedAt || result.requestedAt) });
   }
   async function act(endpointId, action, args, assertCurrent) {
-    if (!["isolate", "release", "tamper-on", "clean", "policy-apply", "policy-restore"].includes(action))
+    if (!["isolate", "release", "tamper-on", "tamper-off", "clean", "policy-apply", "policy-restore"].includes(action))
       throw unsupported("That endpoint control is unavailable.");
     const ctx = endpointContext(endpointId, args?.expectedMac, assertCurrent), endpoint = await ctx.detail();
     const reason = unavailableReason(endpoint);
     if (reason) throw unsupported(reason);
     try {
       if (action === "isolate" || action === "release") return await isolationAction(ctx, endpoint, action === "isolate");
-      if (action === "tamper-on") return await enableTamper(ctx, endpoint);
+      if (action === "tamper-on" || action === "tamper-off") return await setTamper(ctx, endpoint, action === "tamper-on");
       if (action === "clean") return await cleanAlert(ctx, endpoint, args);
       const restore = action === "policy-restore", saveReceipt = args.saveReceipt;
       const outcome = await actPolicy(policyScope(ctx, endpoint),

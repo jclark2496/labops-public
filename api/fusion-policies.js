@@ -26,6 +26,12 @@ const conflict = (ctx, message) => ctx.problem("policy-conflict", message, 409);
 const input = ctx => ctx.problem("invalid-policy", "Choose an existing device policy from this VM’s policy list.", 400);
 const outcome = (state, summary, receipt = null) => ({state, summary, receipt});
 const typesFor = ctx => platforms[ctx.endpointType]?.[String(ctx.platform).toLowerCase()];
+function displayTypes(ctx) {
+  const types = new Set(typesFor(ctx) || []);
+  // Web Control applies to users, not devices, but still has a base policy for computers.
+  if (ctx.endpointType === "computer") types.add("web-control");
+  return types;
+}
 const warning = "Sophos confirms cloud assignments here. The policy enforced on the endpoint may differ.";
 const userWarning = "User and user-group policies can take precedence when a user signs in.";
 
@@ -50,9 +56,12 @@ function project(ctx, item) {
     if (has(key) && (!Array.isArray(targets[key]) || !targets[key].every(isId))) throw invalid(ctx);
   }
   const kind = devices && !users ? "device" : users && !devices ? "user" : "unknown";
-  const includes = (list, id) => Array.isArray(list) && list.some(value => same(value, id));
+  const includes = (list, id) => Array.isArray(list) && id && list.some(value => same(value, id));
+  const includesAny = (list, ids) => Array.isArray(list) && Array.isArray(ids) && ids.some(id => includes(list, id));
   const direct = includes(targets?.endpoints, ctx.endpointId);
-  const inherited = includes(targets?.endpointGroups, ctx.groupId);
+  const inherited = includesAny(targets?.endpointGroups, ctx.groupIds) || includes(targets?.endpointGroups, ctx.groupId);
+  const userDirect = includes(targets?.users, ctx.personId);
+  const userGroup = includesAny(targets?.userGroups, ctx.userGroupIds);
   let reason = null;
   if (base) reason = "Base policy";
   else if (item.lockedByManagingAccount) reason = "Locked by the managing account";
@@ -65,7 +74,7 @@ function project(ctx, item) {
     ? new Date(item.updatedAt).toISOString() : null;
   return {kind, updatedAt, view:{id:item.id.toLowerCase(), name:item.name.replace(/[\x00-\x1f\x7f]/g, " ").slice(0,100),
     type:item.type, priority:item.priority, enabled:item.enabled, locked:item.lockedByManagingAccount,
-    base, direct, inherited, selectable:!reason, reason, warnings:[]}};
+    base, direct, inherited, userDirect, userGroup, selectable:!reason, reason, warnings:[]}};
 }
 
 // Page totals, repeated pages and duplicate IDs matter: a truncated category cannot
@@ -92,12 +101,31 @@ async function inventory(ctx, type) {
       const view = record.view;
       if (seen.has(view.id) || (type && view.type !== type)) throw invalid(ctx);
       seen.add(view.id);
-      if (typesFor(ctx)?.has(view.type)) result.push(record);
+      if ((type ? typesFor(ctx) : displayTypes(ctx))?.has(view.type)) result.push(record);
     }
     if (page >= total) break;
   }
   if (count !== undefined && count !== seen.size) throw invalid(ctx);
   return result;
+}
+
+function appliedPolicies(records, types) {
+  const applied = [];
+  for (const type of [...types].sort()) {
+    const ofType = records.filter(({view}) => view.type === type).map(({view}) => view);
+    const matches = ofType.filter(p => p.enabled && !p.base && (p.direct || p.inherited || p.userDirect || p.userGroup))
+      .sort((a, b) => b.priority - a.priority || a.name.localeCompare(b.name));
+    const chosen = matches[0] || ofType.find(p => p.base && p.enabled);
+    if (!chosen) continue;
+    const source = !matches[0] ? "base"
+      : chosen.direct ? "device"
+      : chosen.inherited ? "group"
+      : chosen.userDirect ? "user"
+      : "user-group";
+    applied.push({ id: chosen.id, name: chosen.name, type: chosen.type, base: !!chosen.base,
+      source, priority: chosen.priority });
+  }
+  return applied;
 }
 
 async function readPolicies(ctx) {
@@ -122,7 +150,8 @@ async function readPolicies(ctx) {
     if (highest.get(item.type) > item.priority) item.warnings.push("Another assigned device policy has higher priority.");
   }
   items.sort((a,b) => a.type.localeCompare(b.type) || b.priority - a.priority || a.name.localeCompare(b.name));
-  return {items,warnings};
+  const applied = appliedPolicies(records.filter(({view}) => displayTypes(ctx).has(view.type)), displayTypes(ctx));
+  return {items, applied, warnings};
 }
 
 async function category(ctx, type) {

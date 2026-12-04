@@ -4,6 +4,7 @@ const { createHash, randomUUID } = require("node:crypto");
 
 const phrases = {
   isolate: "ISOLATE VM", release: "RELEASE VM", "tamper-on": "ENABLE TAMPER PROTECTION ON",
+  "tamper-off": "DISABLE TAMPER PROTECTION ON",
   clean: "CLEAN ALERT ON", "policy-apply": "APPLY SOPHOS POLICY TO", "policy-restore": "RESTORE SOPHOS POLICY ON",
 };
 const fields = {
@@ -11,7 +12,7 @@ const fields = {
 };
 
 module.exports = function fusionControls({ ownerSession, resolve, current, managed, idle, sophos,
-  state, persistState, beginSubmission, persistTasks, taskView, err, confirm }) {
+  state, persistState, beginSubmission, persistTasks, taskView, err, confirm, audit }) {
   const reviews = new Map(), active = new Set();
   const lifetime = 5 * 60 * 1000;
   const changed = () => err(409, "The reviewed target or its settings changed. Refresh Protection and review again.");
@@ -56,7 +57,8 @@ module.exports = function fusionControls({ ownerSession, resolve, current, manag
     if (isolationAvailable && isolation.status === "notIsolated" && isolation.enabled === false) keys.set("isolate", "clear");
     if (isolationAvailable && isolation.status === "isolated" && isolation.enabled === true)
       keys.set("release", "manual");
-    if (view.tamper?.supported === true && view.tamper.enabled === false) keys.set("tamper-on", "off");
+    if (!view.problems?.tamper && view.tamper?.supported === true && view.tamper.enabled === false) keys.set("tamper-on", "off");
+    if (!view.problems?.tamper && view.tamper?.supported === true && view.tamper.enabled === true) keys.set("tamper-off", "on");
     for (const a of view.alerts || []) {
       for (const action of a.actions || []) if (["cleanVirus", "cleanPua"].includes(action))
         keys.set(JSON.stringify(["clean", a.id, action]), digest([a.description, a.severity, a.raisedAt]));
@@ -181,6 +183,10 @@ module.exports = function fusionControls({ ownerSession, resolve, current, manag
       const subject = name ? "Policy: " + name + " (" + policyType + ")." : action === "clean" ? "Alert: " + data.alertId + "." : null;
       task.progress = { source: "sophos-fusion", status: outcome, lines: [subject, line].filter(Boolean) };
       if (outcome === "unverified") task.recoveryNote = line;
+      if (action === "tamper-on" || action === "tamper-off") {
+        audit?.("sophos.tamper", { actor: ownerSession(req).username, vmid: id, endpointId: ctx.endpointId,
+          enabled: action === "tamper-on", outcome });
+      }
       persistTasks();
       return taskView(task);
     } finally { active.delete(ctx.endpointKey); }

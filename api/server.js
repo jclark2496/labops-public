@@ -4493,7 +4493,7 @@ async function resolveFusionControlTarget(id, { verifyLocalRegistration = false 
 const fusionControls = require("./fusion-controls.js")({ ownerSession, resolve: resolveFusionControlTarget,
   current: ctx => ctx.pve === activeConnection && ctx.generation === sophos.connectionKey(),
   managed: controlScope, idle: checkSophosConflicts, sophos, state: durableState,
-  persistState, beginSubmission, persistTasks, taskView, err, confirm });
+  persistState, beginSubmission, persistTasks, taskView, err, confirm, audit });
 function checkSophosConflicts(id, ownTask = null) {
   const conflicts = [...tasks.values()].some(t => t.id !== ownTask && (t.vmid === id || t.targetVmid === id) &&
     (["submitting", "running"].includes(t.state) || t.state === "manual-reconciliation" && ["delete", "clone", "template-finalize"].includes(t.operation)));
