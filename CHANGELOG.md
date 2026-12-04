@@ -3,6 +3,24 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 1.1.0
+
+### Simulations opens on Demo data
+- Simulations now has four parts: **Demo data** (the new default), **Live attacks**, **Customize** and **Setup**. Customize is the product-by-product view from 1.0, with everything it did before.
+
+### Light up Fusion
+- On Demo data, **Light up Fusion** makes a Fusion tenant look busy in one click. It never touches a VM: it sends every log simulation for the products the tenant is licensed for (from the licence status added in 1.0.1; a product whose licence cannot be read is included). Email & cloud counts toward the XDR tile.
+- It refreshes the Organization (the fictional company's people and devices) first, but only when it has never been sent or has changed since the last run. If that step fails, the log sims still go out and the run summary says so.
+- Coverage tiles show what each product gets, and the last run shows its time, events sent, result and duration.
+
+### Scheduling
+- Light up Fusion can run on a schedule saved on the server: off, every 6 hours, daily at a time, or one time (for example before a demo). The schedule is **off** until you choose one, so nothing runs on its own after upgrading.
+- If LabOps was down when a run was due and it is more than 30 minutes late, that run is skipped and shown as missed rather than run late. A one-time schedule switches itself off after it runs.
+
+### Live attacks
+- **Live attacks** runs the ransomware and AI-tools attack chains, or any single technique (EDR & process, Ransomware, Other VM sims), on the VM you pick, with a step timeline and a compact **Check results** button.
+- One run per VM at a time: Run is disabled on a busy VM (also for runs started from Customize or a schedule), while different VMs can run in parallel. VMs without the Sophos agent or the Detect pack are greyed out, with the reason in a tooltip.
+
 ## 1.0.1
 
 ### A smaller Check results in Fusion button

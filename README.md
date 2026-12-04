@@ -15,7 +15,7 @@ LabOps also includes an optional set of harmless attack simulations and syntheti
 
 | Stage | Runs on | Tested | License |
 | --- | --- | --- | --- |
-| Demo, v1.0.1 | Proxmox VE, Docker Compose, Node.js | Every pull request: unit suites, fresh installs with nothing connected, a real upgrade and rollback | MIT |
+| Demo, v1.1.0 | Proxmox VE, Docker Compose, Node.js | Every pull request: unit suites, fresh installs with nothing connected, a real upgrade and rollback | MIT |
 
 **[Try the preview](#quickstart)** · [Install, configure and upgrade](docs/install.md) · [Build note on forkthis](https://forkthis.ai/labops/)
 
@@ -36,7 +36,7 @@ The interface has four places: **Lab** (your instances), **Library** (what you c
 
 <a id="simulations-detect-pack-and-populate-fusion"></a>
 
-**Optional: simulations and demo data.** The Detect pack runs harmless stand-ins (test strings, inert command lines, vendor test URLs) on a lab Windows machine: twelve cards, including two attack chains (data leaving through AI tools, 6 steps; a ransomware intrusion, 11 steps), on demand or on a schedule. Populate Fusion sends made-up firewall, Entra sign-in and Microsoft 365 audit logs for a fictional company through a saved HTTP Ingest connection. Details are in the [feature tour](docs/features.md#simulations-detect-pack-and-populate-fusion).
+**Optional: simulations and demo data.** The Detect pack runs harmless stand-ins (test strings, inert command lines, vendor test URLs) on a lab Windows machine: twelve cards, including two attack chains (data leaving through AI tools, 6 steps; a ransomware intrusion, 11 steps), on demand or on a schedule. Simulations opens on **Demo data**, where **Light up Fusion** fills a Fusion tenant with log data for your licensed products in one click (or on a schedule), and **Live attacks** runs the chains or single techniques on a lab VM. Populate Fusion sends made-up firewall, Entra sign-in and Microsoft 365 audit logs for a fictional company through a saved HTTP Ingest connection. Details are in the [feature tour](docs/features.md#simulations-detect-pack-and-populate-fusion).
 
 ## See it
 

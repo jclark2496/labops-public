@@ -133,6 +133,11 @@ Profiles named **Unmanaged** and **Managed** are labels only. An Activity label 
 
 LabOps includes an optional security-testing layer for a lab that already runs a security product. It is built from **test artifacts and fake data only**, and it is off unless an operator turns it on. Everything above works without it.
 
+**Simulations navigation (1.1.0).** The page has four parts: **Demo data** (the default), **Live attacks**, **Customize** (the product-by-product view, with every earlier control) and **Setup**.
+
+- **Demo data** has one button, **Light up Fusion**. It never touches a VM. It refreshes the Organization (the fictional company's people and devices) only when it is new or has changed since the last run, then sends every log simulation for the products the tenant is licensed for. A product whose licence LabOps cannot read is included. An Organization failure does not stop the log sims; it shows in the run summary. A schedule (off, every 6 hours, daily at a time, or one time, for example before a demo) is saved on the server and is **off** until you choose one. If LabOps was down when a run was due and it is more than 30 minutes late, that run is skipped and shown as missed rather than run late; a one-time schedule turns itself off after it runs. The last run shows its time, events sent, result and duration.
+- **Live attacks** runs the two attack chains, or a single technique, on the VM you pick. One run per VM at a time; different VMs can run in parallel, and Run is disabled on a busy VM. VMs without the Sophos agent or the Detect pack are greyed out with the reason in a tooltip. A step timeline follows the run, and **Check results** opens Fusion.
+
 ![The Simulations page: the Detect pack with twelve cards of detections, search and filter chips](screenshots/detect-pack.png)
 
 **Detect pack.** A PowerShell module (`detect-pack/`) deployed to a lab Windows machine. The Simulations page shows **12 cards**: an **Attack chains** card plus 11 categories, with search and filter chips. Open a card to choose individual detections, then run now or on a **daily**, **weekly** or **interval** schedule.
