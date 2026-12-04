@@ -5,6 +5,13 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 
 ## 0.9.6
 
+### Edit the Fusion organization in System
+- **Organization, in System → Sophos Fusion.** Owners can change the company name, domain and timezone, and add, edit or remove sites, people and devices that Populate Fusion uses to generate logs.
+- **Map a device to a lab VM.** Each device can be mapped to a VM, using an address LabOps observed for it or one you type. The hero rotation follows the mapped VM.
+- **Reset to default.** One click, behind a confirm, removes the saved Organization changes and returns to the bundled Contoso Labs world.
+- **Domain and target IP live here now.** A domain or target IP saved in Organization wins; `LABOPS_WORLD_DOMAIN` and `LABOPS_SIM_TARGET_IP` are still used when Organization hasn’t set them.
+- CSV import for people and devices comes in a later update.
+
 ### Install the Detection Pack from LabOps
 - **See which VMs have the pack.** Each Windows VM in the Simulations target picker, and the **Detection Pack** row in a VM's Manage → Software list, shows a chip: **vX** when the bundled version is installed, **Update to vX** when the VM has an older one, **Not installed**, or **Not checked**. LabOps asks each Windows VM for its pack version when you open Simulations, and you can check one VM again with **Check**.
 - **Install or update in one click.** **Install** (or **Update**) on the VM's Software row, or **Install on selected (n)** in Simulations, copies the Detection Pack bundled with this LabOps to the VM. Only an owner can do this.

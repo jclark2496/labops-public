@@ -59,8 +59,21 @@ function targetIpOverride(env = process.env) {
     throw new Error("LABOPS_SIM_TARGET_IP must be an IPv4 address such as 10.0.0.25");
   return ip === PLACEHOLDER_TARGET_IP ? null : ip;
 }
+// Fusion Organization overlay (api/sim/world/organization.js). When set, the default world is the overlay the
+// owner saved in System → Sophos Fusion → Organization, with env as a fallback for the domain and target IP.
+let organizationProvider = null;
+function setOrganizationProvider(provider) { organizationProvider = provider; }
 function loadWorld(file) {
-  let text = fs.readFileSync(resolveWorldFile(file), "utf8");
+  const resolved = resolveWorldFile(file);
+  if (organizationProvider && resolved === defaultWorldFile) {
+    const overlay = organizationProvider.effectiveWorldForLoader();
+    if (overlay) {
+      const w = JSON.parse(JSON.stringify(overlay));
+      const errors = validateWorld(w);
+      if (!errors.length) return { ...indexWorld(w), hash: worldHash(w) };
+    }
+  }
+  let text = fs.readFileSync(resolved, "utf8");
   const override = worldDomainOverride();
   if (override) text = text.split(PLACEHOLDER_DOMAIN).join(override);
   const ipOverride = targetIpOverride();
@@ -77,4 +90,4 @@ function resolveWorldFile(file) {
   if (!fs.existsSync(file) && path.basename(file) === "fig" + "-operations.json") return defaultWorldFile;
   return file;
 }
-module.exports = { worldDomainOverride, PLACEHOLDER_DOMAIN, LEGACY_PLACEHOLDER_DOMAINS, resolveWorldFile, targetIpOverride, PLACEHOLDER_TARGET_IP, loadWorld, indexWorld, worldHash, defaultWorldFile };
+module.exports = { setOrganizationProvider, worldDomainOverride, PLACEHOLDER_DOMAIN, LEGACY_PLACEHOLDER_DOMAINS, resolveWorldFile, targetIpOverride, PLACEHOLDER_TARGET_IP, loadWorld, indexWorld, worldHash, defaultWorldFile };

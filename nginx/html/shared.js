@@ -2392,6 +2392,7 @@ function renderSystem() {
   renderStorage();
   renderSophos();
   renderSettings();
+  if (state.view === "system" && state.systemTab === "sophos") window.fusionOrganization?.load();
 }
 const VM_PERMISSION_LABELS = {
   inspect:"Read VM details", addresses:"Read guest IP addresses", power:"Start, stop or restart", snapshot:"Take a snapshot", rollback:"Roll back or reset to baseline",
