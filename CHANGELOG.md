@@ -3,6 +3,24 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 1.0.0
+
+### Simulations organized by Sophos product
+- Simulations now has a product rail: Endpoint, XDR, ITDR, AI Defense, Firewall, Email & cloud and NDR, each with its count. Email & cloud and NDR are dimmed while they have few or no simulations. The overview shows coverage by product and recent runs.
+
+### Product pages and attack chains
+- On a product page you can select simulations, preview the expected detection and the log records that will be sent, then Send to Fusion for log simulations or Run on VM for Detection Pack scenarios.
+- The ChatGPT firewall single event is on the AI Defense product page.
+- Attack chains tag each step with the Sophos product it exercises.
+- The ⋯ menu, Options and the old Detect pack card are gone.
+
+### Setup and Result in Fusion
+- Simulations → Setup shows the Detection Pack status on each running VM (Install/Update, Check, Clean up), an Organization summary, and Fusion delivery status.
+- Each product page has a Result in Fusion column and a Check results in Fusion button. LabOps reads your local run history and does one read-only Sophos detection search. It does not change anything on the Sophos tenant. Results are Detected, Waiting, Not seen, Not run or Unavailable.
+
+### Organization card loads from the navigation
+- The Organization card on System → Sophos Fusion now loads when you open that page from in-app navigation, not only after a full reload.
+
 ## 0.9.9
 
 ### Turn tamper protection off, as well as on
