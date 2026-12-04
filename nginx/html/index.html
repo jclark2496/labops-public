@@ -10,6 +10,7 @@
   <script src="ai-event.js" defer></script>
   <script src="fusion-simulations.js?v=ch1" defer></script>
   <script src="shared.js?v=mt2" defer></script>
+  <script src="fusion-organization.js" defer></script>
 </head>
 <body>
   <a class="skip-link" href="#main">Skip to content</a>
@@ -267,6 +268,7 @@ pveum user token add labops@pve labops --privsep 0</pre>
               <div class="actions"><button id="skipSophosBtn" class="btn" type="button">Skip and add later</button><button id="finishSetupBtn" class="btn btn-primary" type="button">Finish setup</button></div>
             </div>
             <div class="card" id="sophosCard"><div class="card-head"><h2 tabindex="-1">Sophos Fusion <small>formerly Sophos Central</small></h2><span id="sophosPill" class="pill" hidden></span></div><div id="sophosStatus"></div></div>
+            <section class="card" id="fusionOrgCard" aria-labelledby="fusionOrgHeading" hidden></section>
             <section class="card" id="aiPilotCard" aria-labelledby="aiPilotHeading">
               <div class="card-head"><h2 id="aiPilotHeading">AI Defense event simulation</h2></div>
               <p class="muted">Configure HTTP Ingest once for the connected test tenant. Preview the synthetic firewall event before sending it.</p>

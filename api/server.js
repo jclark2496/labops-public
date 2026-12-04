@@ -3915,6 +3915,10 @@ const labopsVersion = require("./version.js");
 const labopsUpdates = require("./updates.js");
 const simSettings = require("./sim-settings.js").createSimSettings({
   file: nodePath.join(nodePath.dirname(STATE_FILE), "simulation-settings.json"), atomicWriteJson });
+// Fusion Organization: owner-edited overlay of the bundled world, saved next to the state file.
+const fusionOrganization = require("./sim/world/organization.js").createOrganizationStore({
+  file: nodePath.join(nodePath.dirname(STATE_FILE), "fusion-organization.json"), atomicWriteJson });
+require("./sim/world/load.js").setOrganizationProvider(fusionOrganization);
 const detectScheduleStore = detectSchedules.createStore({
   file: nodePath.join(nodePath.dirname(STATE_FILE), "detect-schedules.json"), atomicWriteJson });
 // Category ids available to validate schedule/run requests (vm + log lanes).
@@ -4003,6 +4007,23 @@ function rememberPack(vmid, summary, reason) {
   else if (reason) patch.reason = String(reason).slice(0, 160);
   if (PREVIEW) { previewPack.set(vmid, { ...(previewPack.get(vmid) || {}), ...patch }); return; }
   packStatus.set(vmid, patch);
+}
+// VMs a Fusion device can be mapped to, with the IPv4 addresses LabOps has observed (guest agent cache or the
+// saved console address). Passive: no new guest-agent call is made just to list choices.
+async function organizationVmChoices() {
+  let vms = [];
+  try { vms = DEMO ? client.vms : (await client.request("GET", "/cluster/resources?type=vm")).filter(vm => isAllowedQemu(vm, false)); } catch {}
+  const out = [];
+  for (const vm of vms) {
+    let ips = [];
+    try {
+      const a = await guestAddressState("vm", vm, true);
+      ips = [...new Set([a.value, ...(a.candidates || []).map(c => c.value)].filter(v => v && net.isIP(v) === 4))];
+    } catch {}
+    let os = "windows"; try { os = await detectTargetOs(vm); } catch {}
+    out.push({ vmid: vm.vmid, name: vm.name || ("VM " + vm.vmid), status: vm.status || "unknown", os, observedIps: ips });
+  }
+  return out.sort((a, b) => a.vmid - b.vmid);
 }
 async function detectTargetOs(vm) {
   try { return (await guestOs("vm", vm, false)).value; } catch { return "windows"; }
@@ -7276,13 +7297,37 @@ async function handleRequest(req, res) {
       if (req.method === "GET") return send(res, 200, await fusionControls.inspect(req, id));
       if (req.method === "POST") return send(res, 202, { task: await fusionControls.submit(req, id, await body(req)) });
     }
-    if (path === "/sophos" || path === "/sophos/installers" || path === "/sophos/connection" || path === "/sophos/protection" || /^\/vms\/\d+\/sophos\/(install|inspect|register|move|reinstall)$/.test(path)) {
+    if (path === "/sophos" || path === "/sophos/installers" || path === "/sophos/connection" || path === "/sophos/protection" || path === "/sophos/organization" || path === "/sophos/organization/reset" || /^\/vms\/\d+\/sophos\/(install|inspect|register|move|reinstall)$/.test(path)) {
       if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
       if (path === "/sophos/installers" && req.method === "GET") {
         ownerSession(req);
         const catalog = await sophos.installerCatalog(url.searchParams.get("fresh") === "1");
         ownerSession(req);
         return send(res, 200, catalog);
+      }
+      if (path === "/sophos/organization" || path === "/sophos/organization/reset") {
+        // System → Sophos Fusion → Organization (owner only). GET reads the effective world; PUT saves the
+        // overlay; POST .../reset deletes it so the bundled world (plus env fallbacks) is used again.
+        ownerSession(req);
+        if (path === "/sophos/organization" && req.method === "GET")
+          return send(res, 200, { ...fusionOrganization.view(), vms: await organizationVmChoices() });
+        if (path === "/sophos/organization" && req.method === "PUT") {
+          mutation();
+          const owner = ownerSession(req);
+          let saved;
+          try { saved = fusionOrganization.save(await body(req), owner.username); }
+          catch (e) { if (e.status === 400) return send(res, 400, { error: e.message, errors: e.errors || [e.message] }); throw e; }
+          audit("sophos.organization_saved", { username: owner.username, source: saved.source, sites: saved.sites.length, people: saved.people.length, devices: saved.devices.length });
+          return send(res, 200, { ...saved, vms: await organizationVmChoices() });
+        }
+        if (path === "/sophos/organization/reset" && req.method === "POST") {
+          mutation();
+          const owner = ownerSession(req);
+          const v = fusionOrganization.reset();
+          audit("sophos.organization_reset", { username: owner.username });
+          return send(res, 200, { ...v, vms: await organizationVmChoices() });
+        }
+        throw err(405, "Method not allowed");
       }
       if (path === "/sophos" && req.method === "GET") return send(res, 200, sophos.status());
       if (path === "/sophos/connection" && req.method === "PUT") return send(res, 200, await sophosConnect(await body(req), auth, clientAddress(req)));
