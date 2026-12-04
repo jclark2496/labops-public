@@ -194,15 +194,14 @@ function buildCatalog({ manifest, pilot = [], logVariety = [] } = {}) {
 // and each log variant (api/sim/logvariety/container-log-variety.json). The product list itself lives in
 // the manifest (`products`), so adding or renaming a product is a data edit.
 const DEFAULT_PRODUCTS = [
-  { id: "endpoint", label: "Endpoint", title: "Endpoint (Intercept X)", license: "probably" },
-  { id: "xdr", label: "XDR", title: "XDR", license: "probably" },
-  { id: "itdr", label: "ITDR", title: "ITDR", license: "licensed" },
-  { id: "ai-defense", label: "AI Defense", title: "AI Defense", license: "licensed" },
-  { id: "firewall", label: "Firewall", title: "Firewall", license: "probably" },
-  { id: "email", label: "Email & cloud", title: "Email & cloud (M365)", license: "unchecked" },
-  { id: "ndr", label: "NDR", title: "NDR", license: "unchecked" },
+  { id: "endpoint", label: "Endpoint", title: "Endpoint (Intercept X)" },
+  { id: "xdr", label: "XDR", title: "XDR" },
+  { id: "itdr", label: "ITDR", title: "ITDR" },
+  { id: "ai-defense", label: "AI Defense", title: "AI Defense" },
+  { id: "firewall", label: "Firewall", title: "Firewall" },
+  { id: "email", label: "Email & cloud", title: "Email & cloud (M365)" },
+  { id: "ndr", label: "NDR", title: "NDR" },
 ];
-const LICENSE_LABEL = { licensed: "Licensed", probably: "Probably licensed", unchecked: "Not checked" };
 // Shown dimmed in the rail and overview while they have few or no sims (Jason's decision).
 const DIM_WHEN_FEW = { email: 3, ndr: 3 };
 // The AI Defense single event (one synthetic Sophos Firewall ChatGPT record) is a sim of its own.
@@ -215,7 +214,6 @@ function productsList(manifest) {
   const list = Array.isArray(manifest && manifest.products) && manifest.products.length ? manifest.products : DEFAULT_PRODUCTS;
   return list.filter(p => p && typeof p.id === "string").map(p => ({
     id: p.id, label: p.label || p.id, title: p.title || p.label || p.id,
-    license: LICENSE_LABEL[p.license] ? p.license : "unchecked",
   }));
 }
 function expectedOf(obj) {
@@ -253,7 +251,8 @@ function buildProducts({ manifest, logVariety = [], includeSingleEvent = true } 
     const logs = mine.filter(i => i.delivery === "logs").length;
     const single = mine.filter(i => i.delivery === "single").length;
     const dim = p.id in DIM_WHEN_FEW && mine.length < DIM_WHEN_FEW[p.id];
-    return { ...p, licenseLabel: LICENSE_LABEL[p.license], count: mine.length, vm, logs, single, dim, items: mine };
+    const { license, ...rest } = p;
+    return { ...rest, count: mine.length, vm, logs, single, dim, items: mine };
   });
   return { products, total: items.length };
 }

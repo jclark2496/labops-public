@@ -12,44 +12,37 @@
     {
       "id": "endpoint",
       "label": "Endpoint",
-      "title": "Endpoint (Intercept X)",
-      "license": "probably"
+      "title": "Endpoint (Intercept X)"
     },
     {
       "id": "xdr",
       "label": "XDR",
-      "title": "XDR",
-      "license": "probably"
+      "title": "XDR"
     },
     {
       "id": "itdr",
       "label": "ITDR",
-      "title": "ITDR",
-      "license": "licensed"
+      "title": "ITDR"
     },
     {
       "id": "ai-defense",
       "label": "AI Defense",
-      "title": "AI Defense",
-      "license": "licensed"
+      "title": "AI Defense"
     },
     {
       "id": "firewall",
       "label": "Firewall",
-      "title": "Firewall",
-      "license": "probably"
+      "title": "Firewall"
     },
     {
       "id": "email",
       "label": "Email & cloud",
-      "title": "Email & cloud (M365)",
-      "license": "unchecked"
+      "title": "Email & cloud (M365)"
     },
     {
       "id": "ndr",
       "label": "NDR",
-      "title": "NDR",
-      "license": "unchecked"
+      "title": "NDR"
     }
   ],
   "scenarios": [

@@ -2364,8 +2364,8 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .sp-rail a.gap .sp-ico{opacity:.6}
 .sp-rail hr{border:0;border-top:1px solid var(--line);margin:.45rem .3rem}
 .sp-sec{background:var(--s1);border:1px solid var(--line);border-radius:16px;padding:1.1rem 1.25rem;margin-bottom:1.1rem}
-.sp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:1rem;margin-bottom:.9rem;flex-wrap:wrap}
-.sp-sec-head h2{margin:0;font-size:1.08rem;display:flex;align-items:center;gap:.45rem}
+.sp-sec-head{display:flex;align-items:center;justify-content:space-between;gap:.75rem;margin-bottom:.9rem;flex-wrap:nowrap}
+.sp-sec-head h2{margin:0;font-size:1.08rem;display:flex;align-items:center;gap:.45rem;min-width:0}
 .sp-sec-head h2 .sp-ico{width:2rem;height:2rem;border-radius:9px}
 .sp-legend{display:inline-flex;gap:.4rem}
 .sp-prods{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem}
@@ -2378,6 +2378,7 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .sp-prod-name{font-weight:600;font-size:1.02rem}
 .sp-prod-top .lic{margin-left:auto}
 .sp-lic{font-weight:500;font-size:.76rem}
+.chip.sp-lic.no{color:var(--dim);background:var(--s2);border-color:var(--line-strong)}
 .sp-count{display:flex;align-items:baseline;gap:.45rem}
 .sp-count b{font-size:1.6rem;font-weight:600;line-height:1;font-variant-numeric:tabular-nums}
 .sp-count span{color:var(--dim);font-size:.86rem}
@@ -2460,9 +2461,13 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .sp-kv{display:grid;grid-template-columns:auto 1fr;gap:.45rem 1.2rem;margin:0 0 1rem;font-size:.9rem}
 .sp-kv dt{color:var(--dim)}
 .sp-kv dd{margin:0}
-.sp-lic-list{display:flex;flex-wrap:wrap;gap:.3rem}
+.sp-lic-list{display:flex;flex-wrap:wrap;gap:.45rem .7rem;align-items:center}
+.sp-lic-item{display:inline-flex;align-items:center;gap:.3rem;font-size:.88rem}
 .sp-row-actions{text-align:right;white-space:nowrap}
-.sp-head-right{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
+.sp-head-right{display:flex;align-items:center;gap:.5rem;flex:none;flex-wrap:nowrap}
+.sp-toolbar{display:inline-flex;align-items:center;gap:.45rem;flex:none}
+/* Compact secondary control, same size as other Simulations header toolbar buttons. */
+.sp-sec-head .btn.small,.sp-toolbar .btn.small{min-height:1.75rem;height:1.75rem;padding:0 .55rem;font-size:.8125rem;font-weight:500;line-height:1;flex:none}
 .sp-fusion{display:inline-flex;align-items:center;padding:2px .55rem;border-radius:999px;border:1px solid var(--line-strong);background:var(--s2);color:var(--dim);font:500 .76rem/1.4 var(--ui);white-space:nowrap}
 .sp-fusion.detected{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent);background:var(--ok-bg)}
 .sp-fusion.waiting{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:var(--warn-bg)}

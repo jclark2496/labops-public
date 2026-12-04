@@ -16,6 +16,7 @@ const { readPolicies, actPolicy } = require("./fusion-policies");
 const httpIngest = require("./ai-http-ingest");
 const { lookupAiActivity } = require("./ai-activity");
 const batchReadback = require("./fusion-batch-evidence");
+const fusionLicenses = require("./fusion-licenses");
 
 const ID_BASE = "https://id.sophos.com", GLOBAL_BASE = "https://api.central.sophos.com";
 const FUSION_BASE = "https://api.taegis.sophos.com";
@@ -25,6 +26,7 @@ const GROUP_NAME = /^[A-Za-z0-9][A-Za-z0-9._-]{0,62}$/;
 const PRODUCT_CODES = new Set(["coreAgent", "interceptX", "xdr", "endpointProtection", "deviceEncryption", "mtr", "ztna"]);
 const INSTALLER_TYPES = [["windows", "computer"], ["windows", "server"], ["linux", "server"]];
 const CATALOG_TTL_MS = 60000;
+const RAIL_LICENSE_TTL_MS = 60 * 60 * 1000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const safeId = value => typeof value === "string" && UUID.test(value);
 const bool = value => typeof value === "boolean" ? value : null;
@@ -42,6 +44,7 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
 
   let connectionGeneration = 0, connectAttempt = 0;
   let catalogCache = null, catalogPending = null, tokenPending = null;
+  let railLicenseCache = null, railLicensePending = null;
 
   function load() {
     if (!fs.existsSync(FILE)) return;
@@ -424,15 +427,74 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
         const endDate = typeof item.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.endDate) ? item.endDate : null;
         if (endDate && endDate < today) continue;
         const type = typeof item.type === "string" ? item.type.slice(0, 20) : null;
+        const genericCode = typeof item.product?.genericCode === "string" ? item.product.genericCode.slice(0, 64) : "";
         const prior = seen.get(name);
-        if (!prior || (prior.endDate && (!endDate || endDate > prior.endDate))) seen.set(name, { name, code, type, endDate });
+        if (!prior || (prior.endDate && (!endDate || endDate > prior.endDate))) seen.set(name, { name, code, genericCode, type, endDate });
       }
-      return { status: "ready", products: [...seen.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60) };
+      return { status: "ready", checkedAt: new Date().toISOString(), products: [...seen.values()].sort((a, b) => a.name.localeCompare(b.name)).slice(0, 60) };
     } catch (failure) {
       if (c !== state.connection) throw failure;
       lastProblem = before;
-      return { status: failure.sophos === "not-permitted" ? "not-permitted" : "unavailable", problem: failure.sophos || "failed", products: [] };
+      return { status: failure.sophos === "not-permitted" ? "not-permitted" : "unavailable", problem: failure.sophos || "failed", checkedAt: new Date().toISOString(), products: [] };
     }
+  }
+
+  /* Firewall licences live on a separate Licensing API list. Used only to confirm Firewall
+     on the Simulations rail. Failures leave Firewall unknown; they are not a connection problem. */
+  async function readFirewallLicenses(c) {
+    const before = lastProblem;
+    try {
+      const products = [];
+      const seen = new Set();
+      let page = 1;
+      for (;;) {
+        const data = await tenant("GET", "/licenses/v1/licenses/firewalls?page=" + page + "&pageSize=100", null, c);
+        lastProblem = before;
+        if (!Array.isArray(data?.items)) throw problem("invalid-response", "Sophos returned an invalid firewall licence list");
+        const today = new Date().toISOString().slice(0, 10);
+        for (const fw of data.items) {
+          for (const item of (Array.isArray(fw?.licenses) ? fw.licenses : [])) {
+            const code = typeof item?.product?.code === "string" ? item.product.code.slice(0, 64) : "";
+            const genericCode = typeof item?.product?.genericCode === "string" ? item.product.genericCode.slice(0, 64)
+              : (typeof item?.product?.genericProductCode === "string" ? item.product.genericProductCode.slice(0, 64) : "");
+            const name = typeof item?.product?.name === "string" && item.product.name.trim() ? item.product.name.trim().slice(0, 120) : (code || genericCode);
+            if (!name) continue;
+            const endDate = typeof item.endDate === "string" && /^\d{4}-\d{2}-\d{2}$/.test(item.endDate) ? item.endDate : null;
+            if (endDate && endDate < today) continue;
+            const key = name + "\0" + code + "\0" + genericCode;
+            if (seen.has(key)) continue;
+            seen.add(key);
+            products.push({ name, code, genericCode, type: typeof item.type === "string" ? item.type.slice(0, 20) : null, endDate });
+          }
+        }
+        const total = Number(data.pages?.total) || page;
+        if (page >= total || page >= 5) break;
+        page += 1;
+      }
+      return { status: "ready", checkedAt: new Date().toISOString(), products: products.slice(0, 80) };
+    } catch (failure) {
+      if (c !== state.connection) throw failure;
+      lastProblem = before;
+      return { status: failure.sophos === "not-permitted" ? "not-permitted" : "unavailable", problem: failure.sophos || "failed", checkedAt: new Date().toISOString(), products: [] };
+    }
+  }
+
+  /* Rail licence status for Simulations. Cached for an hour. GET only; never writes to the tenant. */
+  async function railLicenses(fresh = false) {
+    const c = state.connection;
+    if (!c) return fusionLicenses.assess({ status: "unavailable", products: [] });
+    if (!fresh && railLicenseCache && Date.now() - railLicenseCache.at < RAIL_LICENSE_TTL_MS) return railLicenseCache.value;
+    if (railLicensePending) return railLicensePending;
+    const pending = Promise.all([readLicenses(c), readFirewallLicenses(c).catch(() => ({ status: "unavailable", products: [] }))]).then(([licenses, firewalls]) => {
+      if (c !== state.connection) return railLicenses();
+      const value = fusionLicenses.assess(licenses, firewalls);
+      value.checkedAt = licenses.checkedAt || new Date().toISOString();
+      railLicenseCache = { at: Date.now(), value };
+      return value;
+    });
+    railLicensePending = pending;
+    try { return await pending; }
+    finally { if (pending === railLicensePending) railLicensePending = null; }
   }
   async function installerCatalog(fresh = false) {
     const c = state.connection;
@@ -518,6 +580,8 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     tokenPending = null;
     catalogCache = discovery;
     catalogPending = null;
+    railLicenseCache = null;
+    railLicensePending = null;
     lastProblem = null;
     cache = { at: 0, key: "", rows: [] };
   }
@@ -940,7 +1004,7 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     if (!links.computerUrl && !links.serverUrl) throw problem("no-installer", `Sophos didn’t offer a ${platform === "linux" ? "Linux" : "Windows"} installer for this tenant`, 409);
     return links;
   }
-  return { load, status, configureHttpIngest, savedHttpIngest, uploadTenant, savedUploadGrant, saveUploadGrant, connect, disconnect, protection, controls, act, installerCatalog, installers, checkAiActivity, detectionSearch,
+  return { load, status, configureHttpIngest, savedHttpIngest, uploadTenant, savedUploadGrant, saveUploadGrant, connect, disconnect, protection, controls, act, installerCatalog, railLicenses, installers, checkAiActivity, detectionSearch,
     batchBaseline, batchEvidence,
     connectionKey: () => connectionGeneration, connected: () => Boolean(state.connection) };
 };
