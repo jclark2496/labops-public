@@ -344,6 +344,7 @@ function buildVariety({ nowMs = Date.now(), ctx = {}, file, worldFile, categorie
     return {
       id: entry.id, category: entry.category, vendor: entry.vendor, kind: entry.kind,
       title: entry.title, sophosShouldShow: entry.sophosShouldShow, mitre: entry.mitre || [],
+      product: entry.product || null, expectedDetection: entry.expectedDetection || null,
       confidence: entry.confidence || null, sink: s.sink, contentType: s.contentType,
       fusion: s.fusion, proven: !!s.proven, count: lines.length, lines,
       actor: {
@@ -361,6 +362,7 @@ function varietyCatalog({ file, worldFile } = {}) {
   return built.map(e => ({
     id: e.id, category: e.category, vendor: e.vendor, kind: e.kind,
     title: e.title, sophosShouldShow: e.sophosShouldShow, mitre: e.mitre || [], confidence: e.confidence || null,
+    product: e.product || null, expectedDetection: e.expectedDetection || e.sophosShouldShow || null,
     sink: e.sink, proven: e.proven, actor: e.actor,
   }));
 }

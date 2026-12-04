@@ -8,6 +8,50 @@
     "endpoint": "A real, safe action the interactive user runs on the Windows host -> Sophos Endpoint detection.",
     "ai": "A real AI-app visit from the host through the real firewall -> Sophos AI Defense activity/detection."
   },
+  "products": [
+    {
+      "id": "endpoint",
+      "label": "Endpoint",
+      "title": "Endpoint (Intercept X)",
+      "license": "probably"
+    },
+    {
+      "id": "xdr",
+      "label": "XDR",
+      "title": "XDR",
+      "license": "probably"
+    },
+    {
+      "id": "itdr",
+      "label": "ITDR",
+      "title": "ITDR",
+      "license": "licensed"
+    },
+    {
+      "id": "ai-defense",
+      "label": "AI Defense",
+      "title": "AI Defense",
+      "license": "licensed"
+    },
+    {
+      "id": "firewall",
+      "label": "Firewall",
+      "title": "Firewall",
+      "license": "probably"
+    },
+    {
+      "id": "email",
+      "label": "Email & cloud",
+      "title": "Email & cloud (M365)",
+      "license": "unchecked"
+    },
+    {
+      "id": "ndr",
+      "label": "NDR",
+      "title": "NDR",
+      "license": "unchecked"
+    }
+  ],
   "scenarios": [
     {
       "id": "web-filter-block",
@@ -32,7 +76,9 @@
         ],
         "commands": []
       },
-      "category": "web-url"
+      "category": "web-url",
+      "product": "endpoint",
+      "expectedDetection": "Mal/HTMLGen-A: URL activity blocked"
     },
     {
       "id": "eicar-av",
@@ -57,7 +103,9 @@
           "eicar-write"
         ]
       },
-      "category": "malware-av"
+      "category": "malware-av",
+      "product": "endpoint",
+      "expectedDetection": "EICAR-AV-Test / malware detected and cleaned"
     },
     {
       "id": "amsi",
@@ -82,7 +130,9 @@
           "amsi-eval"
         ]
       },
-      "category": "malware-av"
+      "category": "malware-av",
+      "product": "endpoint",
+      "expectedDetection": "EICAR evaluated in memory / malware detected"
     },
     {
       "id": "ps-hidden-encoded",
@@ -107,7 +157,9 @@
           "ps-encoded-benign"
         ]
       },
-      "category": "scripting"
+      "category": "scripting",
+      "product": "endpoint",
+      "expectedDetection": "PowerShell Hidden Encoded Command"
     },
     {
       "id": "ps-streamreader",
@@ -134,7 +186,9 @@
           "ps-streamreader-benign"
         ]
       },
-      "category": "scripting"
+      "category": "scripting",
+      "product": "endpoint",
+      "expectedDetection": "PowerShell StreamReader Command"
     },
     {
       "id": "ai-apps",
@@ -160,7 +214,9 @@
         "urls": [],
         "commands": [],
         "dataFile": "ai-apps.json"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI Defense activity for each visited GenAI app"
     },
     {
       "id": "cred-dump-signature",
@@ -186,7 +242,9 @@
           "cred-signature-benign"
         ]
       },
-      "category": "credential-access"
+      "category": "credential-access",
+      "product": "endpoint",
+      "expectedDetection": "Credential dumping tool signature (Mimikatz) detected"
     },
     {
       "id": "cred-lsass-dump",
@@ -212,7 +270,9 @@
           "comsvcs-minidump"
         ]
       },
-      "category": "credential-access"
+      "category": "credential-access",
+      "product": "endpoint",
+      "expectedDetection": "Credential theft blocked: LSASS memory access (comsvcs MiniDump)"
     },
     {
       "id": "lm-recon",
@@ -238,7 +298,9 @@
           "discovery-recon"
         ]
       },
-      "category": "lateral-movement"
+      "category": "lateral-movement",
+      "product": "endpoint",
+      "expectedDetection": "Host and domain discovery activity (recon)"
     },
     {
       "id": "lm-remote-service",
@@ -263,7 +325,9 @@
           "remote-service-localhost"
         ]
       },
-      "category": "lateral-movement"
+      "category": "lateral-movement",
+      "product": "endpoint",
+      "expectedDetection": "Remote service creation / WMI process spawn (lateral movement)"
     },
     {
       "id": "ransom-canary",
@@ -289,7 +353,9 @@
           "cryptoguard-canary"
         ]
       },
-      "category": "ransomware"
+      "category": "ransomware",
+      "product": "endpoint",
+      "expectedDetection": "Ransomware behaviour: rapid file encryption (CryptoGuard)"
     },
     {
       "id": "ransom-vss-delete",
@@ -314,7 +380,9 @@
           "vss-delete-unused"
         ]
       },
-      "category": "ransomware"
+      "category": "ransomware",
+      "product": "endpoint",
+      "expectedDetection": "Shadow copy deletion attempt (inhibit recovery)"
     },
     {
       "id": "exfil-collect",
@@ -341,7 +409,9 @@
           "exfil-collect-corpus"
         ]
       },
-      "category": "exfiltration"
+      "category": "exfiltration",
+      "product": "endpoint",
+      "expectedDetection": "Bulk access / discovery of sensitive files (data collection)"
     },
     {
       "id": "exfil-stage",
@@ -366,7 +436,9 @@
           "exfil-archive"
         ]
       },
-      "category": "exfiltration"
+      "category": "exfiltration",
+      "product": "endpoint",
+      "expectedDetection": "Data staged / archived before exfiltration (T1074.001/T1560.001)"
     },
     {
       "id": "exfil-ai-web",
@@ -396,7 +468,9 @@
         ],
         "commands": []
       },
-      "category": "exfiltration"
+      "category": "exfiltration",
+      "product": "ai-defense",
+      "expectedDetection": "GenAI website visit (Web Control: Generative AI category)"
     },
     {
       "id": "exfil-cloud-web",
@@ -423,7 +497,9 @@
         ],
         "commands": []
       },
-      "category": "exfiltration"
+      "category": "exfiltration",
+      "product": "endpoint",
+      "expectedDetection": "Personal file-sharing / cloud-storage visit (Web Control category)"
     }
   ],
   "categories": [

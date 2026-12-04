@@ -6496,7 +6496,16 @@ function go(route, push = true, keepScroll = false) {
     if (state.libTab === "signins" && state.csrf) loadLibrarySignins();
   }
   state.view = view;
+  // Organization lives on System → Sophos Fusion. Route changes don't go through render(), so load it here;
+  // otherwise the card stayed hidden until a full reload.
+  if (view === "system" && state.systemTab === "sophos") window.fusionOrganization?.load();
   if (attackTools) requestAnimationFrame(() => $("#labApps")?.scrollIntoView({ block: "start" }));
+  if (view === "simulations") {
+    const simSections = ["endpoint", "xdr", "itdr", "ai-defense", "firewall", "email", "ndr", "chains", "setup"];
+    const simSection = simSections.includes(section) ? section : "overview";
+    if (simSection !== "overview") path += "/" + simSection;
+    simulationUI.setSection?.(simSection);
+  }
   if (view === "simulations" && state.csrf && state.role === "owner") simulationUI.open();
   if (view !== "simulations") simulationUI.leave();
   if (view === "activity" && state.csrf && state.role === "owner") loadConsoleCleanup();
