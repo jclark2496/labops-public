@@ -6115,6 +6115,7 @@ function confirmGuestOs(id, os) {
     typed: false,
     danger: false,
     confirmLabel: `Use ${label}`,
+    refresh: false,
     body: `<p>LabOps will reach <strong>${esc(name)}</strong> (VM ${id}) as <strong>${label}</strong>, over ${how}.</p>`,
     submit: async () => {
       const result = await api(`/${image ? "image-builds" : "vms"}/${id}/guest-setup/os`, { method: "PUT", body: JSON.stringify({ os }) });
@@ -6146,6 +6147,7 @@ function showAction({
   confirmLabel = "Confirm",
   successMessage = "Started. Follow it in Activity.",
   working = "Working…",
+  refresh = true,
 }) {
   $("#actionTitle").textContent = title;
   $("#actionKicker").textContent = kicker;
@@ -6175,8 +6177,9 @@ function showAction({
     try {
       // The API checks the full action and target captured when this review opened.
       await submit(phrase);
-      // Refresh first so the page already reflects the change when the dialog closes.
-      await loadAll();
+      // Refresh first so the page already reflects the change when the dialog closes,
+      // unless the submit handler already applied the result (refresh: false).
+      if (refresh) await loadAll();
       $("#actionDialog").close();
       notice(typeof successMessage === "function" ? successMessage() : successMessage);
     } catch (error) {
