@@ -1980,6 +1980,14 @@ select:focus-visible{outline:2px solid var(--cyan);outline-offset:1px;border-col
 :root[data-input="pointer"] select:focus-visible{outline:none;border-color:color-mix(in srgb,var(--cyan) 55%,var(--line-strong))}
 select:not([multiple]):not([size]):disabled{opacity:.6;cursor:not-allowed}
 select::-ms-expand{display:none}
+/* Native option lists follow the page theme. color-scheme on the select itself
+   is what macOS and Chrome use for the open popup; option/optgroup colours
+   cover in-page lists and browsers that honour them. The closed control
+   already uses the same background and text as text fields. */
+select{color-scheme:light}
+:root[data-theme="dark"] select{color-scheme:dark}
+select option,select optgroup{background-color:var(--panel);color:var(--text)}
+select optgroup{font-weight:600;color:var(--dim)}
 .tenant-id{font-size:.8125rem;color:var(--dim)}
 .tenant-id>summary{cursor:pointer;width:fit-content}
 .tenant-id code{font:.8125rem var(--mono);user-select:all}

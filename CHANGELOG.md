@@ -3,6 +3,10 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## Unreleased
+
+- **Drop-downs match the theme.** Open combo boxes use the same dark or light colours as the rest of LabOps, including the Machine list on **Install on a machine**.
+
 ## 0.9.7
 
 ### Your own installers, in fewer words
@@ -13,6 +17,7 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 
 ### A clean Simulations search
 - The **Search categories** field is the same height as the filter chips, with one rounded border and a single focus ring in light and dark.
+
 
 ## 0.9.6
 
