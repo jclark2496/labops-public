@@ -94,8 +94,10 @@ class LabBenchGuestJobTests(unittest.TestCase):
         self.assertEqual(status, 202)
         self.assertEqual(self.wait_task(created["task"]["id"], cookie)["outcome"], "ok")
 
-    def test_guest_jobs_are_default_disabled_and_fail_closed(self):
-        server = AuthServer(idle_ms=10000, absolute_ms=30000)
+    def test_guest_jobs_are_disabled_when_set_false(self):
+        server = AuthServer(idle_ms=10000, absolute_ms=30000, extra_env={
+            "LABOPS_GUEST_JOBS_ENABLED": "false",
+        })
         try:
             cookie, csrf = self.authenticate(server)
             status, options, _ = server.request("GET", "/lab-bench/options", headers={"Cookie": cookie})
@@ -107,6 +109,19 @@ class LabBenchGuestJobTests(unittest.TestCase):
             }, {"Cookie": cookie, "X-CSRF-Token": csrf})
             self.assertEqual(status, 409)
             self.assertEqual(result["error"], "Lab Bench guest jobs are disabled")
+        finally:
+            server.close()
+
+    def test_guest_jobs_are_on_when_the_flag_is_unset(self):
+        server = AuthServer(idle_ms=10000, absolute_ms=30000, extra_env={
+            "LABOPS_GUEST_JOBS_ENABLED": None,
+        })
+        try:
+            cookie, _ = self.authenticate(server)
+            status, options, _ = server.request("GET", "/lab-bench/options", headers={"Cookie": cookie})
+            self.assertEqual(status, 200)
+            self.assertNotEqual(options["deployment"]["state"], "disabled")
+            self.assertNotIn("Guest jobs are disabled", options["deployment"].get("reason", ""))
         finally:
             server.close()
 
@@ -174,7 +189,7 @@ class LabBenchGuestJobTests(unittest.TestCase):
         self.assertIn("lab-bench-guest-runner.js /scripts/lab-bench-guest-runner.js", dockerfile)
         self.assertIn("lab-bench-configure.yml /proxmox/ansible/lab-bench-configure.yml", dockerfile)
         self.assertIn("generalize-windows.yml /proxmox/ansible/generalize-windows.yml", dockerfile)
-        self.assertIn("LABOPS_GUEST_JOBS_ENABLED: ${LABOPS_GUEST_JOBS_ENABLED:-false}", compose)
+        self.assertIn("LABOPS_GUEST_JOBS_ENABLED: ${LABOPS_GUEST_JOBS_ENABLED:-true}", compose)
         self.assertIn("LABOPS_GUEST_JOB_VM_IDS: ${LABOPS_GUEST_JOB_VM_IDS:-}", compose)
         self.assertIn("LABOPS_TEMPLATE_PREPARATION_VM_IDS: ${LABOPS_TEMPLATE_PREPARATION_VM_IDS:-}", compose)
         self.assertIn("LABOPS_GUEST_CREDENTIAL_STORE: /var/lib/labops/guest-credentials.enc.json", compose)

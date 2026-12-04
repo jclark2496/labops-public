@@ -10,6 +10,10 @@ const http = require("http"),
   os = require("os"),
   nodePath = require("path");
 const requestActor = new (require("node:async_hooks").AsyncLocalStorage)();
+function envFlag(raw, defaultOn) {
+  if (raw == null || raw === "") return defaultOn;
+  return raw === "true";
+}
 const env = process.env,
   PORT = number(env.PORT || 3000, "PORT", 1, 65535),
   BIND = env.API_BIND_ADDRESS || "127.0.0.1",
@@ -45,7 +49,7 @@ const ENV_PVE_URL = env.PROXMOX_URL || "",
   // With no operator-provided key, LabOps keeps one it generates itself next to its state.
   OWN_CREDENTIAL_KEY_FILE = nodePath.join(nodePath.dirname(STATE_FILE), "guest-credential.key"),
   WINRM_CA_FILE = env.LABOPS_WINRM_CA_FILE || "",
-  GUEST_JOBS_ENABLED = env.LABOPS_GUEST_JOBS_ENABLED === "true",
+  GUEST_JOBS_ENABLED = envFlag(env.LABOPS_GUEST_JOBS_ENABLED, true),
   GUEST_RUNNER = nodePath.join(__dirname, "../scripts/lab-bench-guest-runner.js"),
   TEST_GUEST_FIXTURE_URL = TEST ? (env.LABOPS_TEST_GUEST_FIXTURE_URL || "") : "",
   AGENT_ARTIFACT_URL = env.LABOPS_AGENT_ARTIFACT_URL || "",
@@ -324,7 +328,7 @@ function loadGuestCredentialStore() {
   const keyFile = GUEST_CREDENTIAL_KEY_FILE || (fs.existsSync(OWN_CREDENTIAL_KEY_FILE) ? OWN_CREDENTIAL_KEY_FILE : "");
   if (!keyFile) {
     if (storeExists) throw new Error("Guest credential encryption key is unavailable; encrypted credentials cannot be opened");
-    if (GUEST_JOBS_ENABLED) throw new Error("LABOPS_GUEST_CREDENTIAL_KEY_FILE is required when guest jobs are enabled");
+    // When no key was provided, one is created on first use beside the state file.
     return;
   }
   let stat, key;

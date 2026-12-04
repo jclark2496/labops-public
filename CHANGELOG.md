@@ -6,6 +6,7 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 ## Unreleased
 
 - **Drop-downs match the theme.** Open combo boxes use the same dark or light colours as the rest of LabOps, including the Machine list on **Install on a machine**.
+- **Guest jobs are on by default.** A new install can install or check the Detection Pack, and run other allowlisted in-guest work, without first flipping a hidden switch. Set `LABOPS_GUEST_JOBS_ENABLED=false` to turn them off. You still choose which machines to use.
 
 ## 0.9.7
 

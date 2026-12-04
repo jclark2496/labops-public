@@ -81,7 +81,7 @@ More detail: [docs/INTERFACE_GUIDE.md](INTERFACE_GUIDE.md).
 | `LAB_BIND_ADDRESS`, `NGINX_PORT` | Where the web interface listens. Keep `127.0.0.1` unless an authenticated private ingress has been reviewed |
 | `LABOPS_SETUP_ALLOWED_ORIGINS`, `LABOPS_PUBLIC_ORIGIN`, `LABOPS_SECURE_COOKIES` | Extra origins for first-run setup (the loopback address of `NGINX_PORT` is always allowed, so changing the port needs nothing else), and secure cookies for HTTPS |
 | `LABOPS_CONSOLE_ENABLED`, `LABOPS_CONSOLE_TTL_MS` | Remote consoles, off until reviewed, with a short session lifetime |
-| `LABOPS_GUEST_JOBS_ENABLED`, `LABOPS_GUEST_JOB_VM_IDS` | Guest jobs, off by default, with their own machine allowlist |
+| `LABOPS_GUEST_JOBS_ENABLED`, `LABOPS_GUEST_JOB_VM_IDS` | Guest jobs, on by default (unset means on; `false` disables them), with their own machine allowlist |
 | `LABOPS_AGENT_ARTIFACT_URL` / `_SHA256`, `LABOPS_ENDPOINT_ARTIFACT_URL` / `_SHA256`, `LABOPS_BROWSER_ARTIFACT_URL` / `_SHA256` | The installers offered under **Install software**, each a URL plus a SHA-256 |
 | `LABOPS_UPDATE_CHANNEL` | `stable` or `beta` |
 | `LABOPS_WORLD_DOMAIN` | Optional. Sets the domain used for Populate Fusion's made-up company |
@@ -203,7 +203,7 @@ certificate into the host trust store.
 
 `make init-config` also creates a mode-`0600` empty `config/console-credentials.json` and a private Guacamole broker bootstrap. Copy only the required VM entries from `config/console-credentials.example.json`, keep console mode disabled until that map is reviewed, and never commit either generated file. The bundled Compose topology keeps the database and broker networks internal and does not publish Guacamole or guacd. guacd has one additional outbound-only network, used to reach lab instances for console sessions.
 
-It also creates a mode-`0600` empty `config/guest-credentials.json`. The file is mounted into the API read-only, and for a connection defined in `.env`, Lab Bench guest jobs remain separately disabled by default (see [docs/LAB_BENCH_KEEP_AWAKE_JOB.md](LAB_BENCH_KEEP_AWAKE_JOB.md)).
+It also creates a mode-`0600` empty `config/guest-credentials.json`. The file is mounted into the API read-only. Guest jobs are on by default after install (`LABOPS_GUEST_JOBS_ENABLED` unset or `true`); set it to `false` to turn them off. You still choose which machines they may run on (`LABOPS_GUEST_JOB_VM_IDS`, or pick a VM in the UI). See [docs/LAB_BENCH_KEEP_AWAKE_JOB.md](LAB_BENCH_KEEP_AWAKE_JOB.md).
 
 For a connection made in the browser, guest setup is part of management and needs nothing in `.env`: the Guest setup tab of an instance walks through the sign-in, the guest's WinRM certificate and a connection check. See [docs/INTERFACE_GUIDE.md](INTERFACE_GUIDE.md#guest-setup).
 

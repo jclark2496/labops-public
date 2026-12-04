@@ -50,10 +50,13 @@ class AuthServer:
             "LABOPS_AUTH_FILE": str(self.auth_file),
             "LABOPS_SESSION_IDLE_MS": str(idle_ms),
             "LABOPS_SESSION_ABSOLUTE_MS": str(absolute_ms),
-            **self.extra_env,
+            **{k: v for k, v in self.extra_env.items() if v is not None},
         }
         for name in ("PROXMOX_URL", "PROXMOX_TOKEN_ID", "PROXMOX_TOKEN_SECRET", "PROXMOX_CA_FILE"):
             env.pop(name, None)
+        for name, value in self.extra_env.items():
+            if value is None:
+                env.pop(name, None)
         self.process = subprocess.Popen(
             ["node", str(ROOT / "api/server.js")],
             env=env,
