@@ -14,6 +14,7 @@ PASSWORD = 'Synthetic-Wizard-Password-42'
 CLIENT_ID = '11111111-2222-3333-4444-555555555555'
 CLIENT_SECRET = 'synthetic-sophos-client-secret-never-persist-0123456789'
 ACCESS_TOKEN = 'synthetic-sophos-access-token-never-log'
+TAMPER_PASSWORD = 'synthetic-tamper-password-never-leak'
 VM_MAC = 'BC:24:11:AA:BB:01'
 
 
@@ -29,6 +30,7 @@ class FakeSophos:
         self.requests, self.id_type, self.endpoints, self.read_only = [], 'tenant', [], False
         self.licenses_forbidden = False
         self.reject_tokens, self.busy = False, 0
+        self.policies, self.tamper, self.write_bodies = [], {}, []
 
         class Handler(BaseHTTPRequestHandler):
             def log_message(self, *_):
@@ -80,6 +82,38 @@ class FakeSophos:
                         {'platform': 'windows', 'type': 'computer', 'productName': 'Sophos Endpoint', 'downloadUrl': f'{fake.url}/installers/token-computer/SophosSetup.exe'},
                         {'platform': 'windows', 'type': 'server', 'productName': 'Sophos Server', 'downloadUrl': f'{fake.url}/installers/token-server/SophosSetup.exe'},
                         {'platform': 'linux', 'type': 'server', 'productName': 'Sophos Linux', 'downloadUrl': f'{fake.url}/installers/token-linux/SophosSetup.sh'}]})
+                if parsed.path.startswith('/common/v1/alerts') and self.command == 'GET':
+                    return self.reply(200, {'items': [], 'pages': {}})
+                if parsed.path == '/endpoint/v1/policies' and self.command == 'GET':
+                    wanted = parse_qs(parsed.query).get('policyType', [None])[0]
+                    items = [row for row in fake.policies if not wanted or row.get('type') == wanted]
+                    return self.reply(200, {'items': items, 'pages': {'current': 1, 'total': 1, 'items': len(items)}})
+                if parsed.path.startswith('/endpoint/v1/endpoints/'):
+                    parts = parsed.path.split('/')
+                    if len(parts) >= 5:
+                        endpoint_id = parts[4]
+                        ep = next((row for row in fake.endpoints if row['id'] == endpoint_id), None)
+                        if ep is None:
+                            return self.reply(404, {'error': 'NotFound'})
+                        if len(parts) == 5 and self.command == 'GET':
+                            return self.reply(200, ep)
+                        if len(parts) == 6 and parts[5] == 'isolation' and self.command == 'GET':
+                            enabled = ep.get('isolation', {}).get('adminIsolated') is True
+                            return self.reply(200, {'enabled': bool(enabled)})
+                        if len(parts) == 6 and parts[5] == 'tamper-protection':
+                            state = fake.tamper.setdefault(endpoint_id, {
+                                'enabled': ep.get('tamperProtectionEnabled') is True,
+                            })
+                            if self.command == 'GET':
+                                return self.reply(200, {'enabled': state['enabled'], 'password': TAMPER_PASSWORD,
+                                                        'previousPasswords': [{'password': TAMPER_PASSWORD, 'invalidatedAt': '2026-01-01T00:00:00Z'}]})
+                            if self.command == 'POST':
+                                payload = json.loads(body or '{}')
+                                fake.write_bodies.append({'path': parsed.path, 'body': {'enabled': payload.get('enabled')}})
+                                if 'enabled' in payload:
+                                    state['enabled'] = bool(payload['enabled'])
+                                    ep['tamperProtectionEnabled'] = state['enabled']
+                                return self.reply(201, {'enabled': state['enabled'], 'password': TAMPER_PASSWORD, 'previousPasswords': []})
                 return self.reply(404, {'error': 'NotFound'})
 
             do_GET = do_POST = do_PATCH = do_DELETE = do_PUT = handle_any
@@ -88,11 +122,17 @@ class FakeSophos:
         self.url = f'http://127.0.0.1:{self.server.server_port}'
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
 
-    def endpoint(self, endpoint_id, mac, seen, health='good', group='LabOps', hostname='WIN-LAB-01'):
-        return {'id': endpoint_id, 'type': 'computer', 'hostname': hostname, 'macAddresses': [mac], 'lastSeenAt': seen, 'online': True,
-                'health': {'overall': health, 'threats': {'status': 'good'}, 'services': {'status': 'good'}}, 'os': {'name': 'Windows 11 Pro'},
-                'group': {'id': 'g1', 'name': group}, 'isolation': {'status': 'notIsolated'}, 'tamperProtectionEnabled': True,
+    def endpoint(self, endpoint_id, mac, seen, health='good', group='LabOps', hostname='WIN-LAB-01', **extra):
+        row = {'id': endpoint_id, 'type': 'computer', 'tenant': {'id': 'tenant-lab'}, 'hostname': hostname,
+                'macAddresses': [mac], 'lastSeenAt': seen, 'online': True,
+                'health': {'overall': health, 'threats': {'status': 'good'}, 'services': {'status': 'good'}},
+                'os': {'name': 'Windows 11 Pro', 'platform': 'windows'},
+                'group': {'id': extra.pop('groupId', 'g1'), 'name': group}, 'isolation': {'status': 'notIsolated'},
+                'tamperProtectionEnabled': extra.pop('tamperProtectionEnabled', True),
+                'tamperProtectionSupported': extra.pop('tamperProtectionSupported', True),
                 'assignedProducts': [{'code': 'endpointProtection', 'status': 'installed', 'version': '2025.1'}]}
+        row.update(extra)
+        return row
 
     def writes(self):
         return [item for item in self.requests if item['method'] != 'GET' and item['path'] != '/api/v2/oauth2/token']

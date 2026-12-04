@@ -12,6 +12,12 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 - A new install can install or check the Detection Pack, and run other allowlisted in-guest work, without first flipping a hidden switch. Set `LABOPS_GUEST_JOBS_ENABLED=false` to turn them off. You still choose which machines to use.
 
 
+### Turn tamper protection off, as well as on
+- The Protection tab now shows whether tamper protection is on or off, and uses a switch to change it. Turning it off asks you to confirm, and names the VM, the same way isolation does.
+
+### See which Fusion policies apply to a VM
+- The Protection tab lists the Sophos Fusion policies that apply to the endpoint, by type, with the policy name and whether it is the base policy. If nothing more specific is assigned, LabOps shows the base policy.
+
 ## 0.9.7
 
 ### Your own installers, in fewer words

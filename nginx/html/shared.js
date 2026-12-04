@@ -4018,6 +4018,7 @@ const FUSION_ACTIONS = {
   isolate: { label: "Isolate device", phrase: "ISOLATE VM", impact: "Sophos will restrict network traffic on this VM. Remote desktop, SSH and lab services may lose connectivity." },
   release: { label: "Release isolation", phrase: "RELEASE VM", impact: "Sophos will lift administrator isolation. This VM can communicate with the network again once the endpoint confirms release." },
   "tamper-on": { label: "Turn on tamper protection", phrase: "ENABLE TAMPER PROTECTION ON", impact: "Sophos will protect its local software and settings against unauthorized changes." },
+  "tamper-off": { label: "Turn off tamper protection", phrase: "DISABLE TAMPER PROTECTION ON", impact: "Sophos will no longer protect its local software and settings from unauthorized changes on this VM." },
   clean: { label: "Clean", phrase: "CLEAN ALERT ON", impact: "Sophos will request cleanup for this alert on the matched endpoint. Check Sophos for the remediation result." },
   "policy-apply": { label: "Review policy change", phrase: "APPLY SOPHOS POLICY TO", impact: "This adds the device to the selected policy. Fusion uses policy priority and applicable group or user assignments to decide which settings the endpoint receives." },
   "policy-restore": { label: "Restore prior assignment", phrase: "RESTORE SOPHOS POLICY ON", impact: "LabOps will remove the direct assignment it added after checking the previous memberships." },
@@ -4081,14 +4082,15 @@ function isolationControl(i) {
   if (i.enabled !== isolated) return { state: stateLabel, detail: `Awaiting device confirmation of ${i.enabled ? "isolation" : "release"}.` };
   return { state: stateLabel, action: isolated ? "release" : "isolate", detail: "" };
 }
-const policyTypeName = type => String(type).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ").replace(/^./, s => s.toUpperCase());
+const policyTypeName = type => String(type).replace(/([a-z])([A-Z])/g, "$1 $2").replace(/[._-]+/g, " ").replace(/\bdns\b/gi, "DNS").replace(/^./, s => s.toUpperCase());
 function fusionReviewDetails(data, action, fields) {
   if (!FUSION_ACTIONS[action] || fusionReadOnly(data)) return null;
   const problems = data.problems || {};
   if (action === "isolate" || action === "release") {
     return !problems.isolation && state.sophos?.capabilities?.isolation === true && isolationControl(data.isolation).action === action ? [] : null;
   }
-  if (action === "tamper-on") return !problems.tamper && data.tamper?.supported === true && data.tamper.enabled === false ? [] : null;
+  if (action === "tamper-on") return !problems.tamper && data.tamper?.supported === true && data.tamper.enabled === false ? [["Tamper protection", "Off"]] : null;
+  if (action === "tamper-off") return !problems.tamper && data.tamper?.supported === true && data.tamper.enabled === true ? [["Tamper protection", "On"]] : null;
   if (action === "clean") {
     const alert = data.alerts?.find(a => a.id === fields.alertId);
     return !problems.alerts && ["cleanVirus", "cleanPua"].includes(fields.cleanupAction) && alert?.actions?.includes(fields.cleanupAction)
@@ -4109,7 +4111,7 @@ function fusionReviewDetails(data, action, fields) {
 }
 function fusionButton(data, action, fields = {}, label = FUSION_ACTIONS[action].label) {
   const attributes = Object.entries(fields).map(([key, value]) => `data-${key.replace(/[A-Z]/g, ch => "-" + ch.toLowerCase())}="${esc(value)}"`).join(" ");
-  return `<button type="button" class="btn small" data-fusion-action="${action}" aria-label="${esc(action === "tamper-on" || action === "isolate" || action === "release" ? FUSION_ACTIONS[action].label : label)}" ${attributes} ${fusionReviewDetails(data, action, fields) ? "" : "disabled"}>${esc(label)}</button>`;
+  return `<button type="button" class="btn small" data-fusion-action="${action}" aria-label="${esc(action === "tamper-on" || action === "tamper-off" || action === "isolate" || action === "release" ? FUSION_ACTIONS[action].label : label)}" ${attributes} ${fusionReviewDetails(data, action, fields) ? "" : "disabled"}>${esc(label)}</button>`;
 }
 function fusionProblem(code, subject) {
   const explanations = { "not-permitted": "The Sophos credential lacks permission.", "rate-limited": "Sophos is limiting requests.",
@@ -4119,6 +4121,21 @@ function fusionProblem(code, subject) {
   return `${subject} unavailable. ${explanations[code] || "Refresh controls to check again."}`;
 }
 const fusionNote = message => message ? `<p class="hint">${esc(message)}</p>` : "";
+const POLICY_SOURCE = {
+  base: "Base policy",
+  device: "Assigned to this device",
+  group: "Assigned through this device’s group",
+  user: "Assigned to the signed-in user",
+  "user-group": "Assigned through the user’s group",
+};
+function fusionPolicyMembership(data) {
+  if (data.problems?.policies) return `<p>${esc(fusionProblem(data.problems.policies, "Policies"))}</p>`;
+  const applied = data.policies?.applied || [];
+  if (!applied.length) return fusionNote(data.reason || "Sophos did not return policies that apply to this endpoint.");
+  return `<dl class="fusion-assignments">${applied.map(p => `<div><dt>${esc(policyTypeName(p.type))}</dt>
+    <dd>${esc(p.name)}${p.base || p.source ? `<small>${esc(p.base ? "Base policy" : (POLICY_SOURCE[p.source] || ""))}</small>` : ""}</dd></div>`).join("")}</dl>
+    ${fusionNote((data.policies?.warnings || []).filter(w => w !== "Sophos confirms cloud assignments here. The policy enforced on the endpoint may differ.").join(" "))}`;
+}
 function fusionPolicies(data, view) {
   if (data.problems?.policies) return `<p>${esc(fusionProblem(data.problems.policies, "Policy assignments"))}</p>`;
   const items = data.policies?.items || [], receipts = data.restores || [];
@@ -4166,12 +4183,15 @@ function fusionControls(v) {
   const protect = tamper.enabled === true ? "On" : tamper.enabled === false ? "Off" : "Unknown";
   const isolateReason = state.sophos.capabilities?.isolation !== true ? "The saved connection does not report an isolation entitlement." : readOnly;
   const tamperReason = tamper.supported === false ? "Unsupported on this endpoint."
-    : tamper.supported !== true ? "Fusion has not reported support for enabling tamper protection."
-    : tamper.enabled === true ? ""
-    : tamper.enabled == null ? "The endpoint has not reported its tamper setting." : readOnly;
-  const assignments = (data.policies?.items || []).filter(p => p.direct || p.inherited);
-  const policySummary = problems.policies ? "Unavailable" : assignments.length === 1 ? assignments[0].name :
-    assignments.length ? plural(assignments.length, "assignment") : "None reported";
+    : tamper.supported !== true ? "Fusion has not reported support for a tamper protection change."
+    : tamper.enabled == null ? "The current tamper setting could not be read."
+    : readOnly;
+  const canToggleTamper = !problems.tamper && tamper.supported === true && typeof tamper.enabled === "boolean" &&
+    !!fusionReviewDetails(data, tamper.enabled ? "tamper-off" : "tamper-on", {});
+  const tamperSwitch = canToggleTamper ? `<span class="switch"><input type="checkbox" role="switch" data-fusion-action="${tamper.enabled ? "tamper-off" : "tamper-on"}" aria-checked="${tamper.enabled ? "true" : "false"}" aria-label="${esc(tamper.enabled ? "Turn off tamper protection" : "Turn on tamper protection")}" ${tamper.enabled ? "checked" : ""}><i></i></span>` : "";
+  const applied = data.policies?.applied || [];
+  const policySummary = problems.policies ? "Unavailable" : applied.length ? (applied.length === 1 ? "1 policy" : `${applied.length} policies`) :
+    (data.policies?.items || []).length ? "Base policies" : "None reported";
   return `<section class="fusion-controls" aria-label="Endpoint controls">${header}
     ${last ? `<p class="fusion-message" role="status"><strong>${esc(FUSION_ACTIONS[last.controlAction]?.label || "Last request")}</strong> · ${esc(taskResult(last).friendly)}
       ${failure ? `<br>${esc(failure)}` : ""} <button class="text-link" data-software-activity="${esc(last.id)}">View in Activity</button></p>` : ""}
@@ -4182,11 +4202,14 @@ function fusionControls(v) {
         ${fusionNote(problems.isolation ? fusionProblem(problems.isolation, "Isolation status") : [i.detail, isolateReason].filter(Boolean).join(" "))}</section>
       <section class="fusion-block fusion-action"><div class="control-icon">${ICON.shield}</div><div><h4>Tamper protection</h4>
         ${!problems.tamper ? observation(protect, tamper.reportedAt) : ""}</div>
-        ${!problems.tamper && tamper.supported === true && tamper.enabled === false ? fusionButton(data, "tamper-on", {}, "Turn on")
-          : ""}
+        ${tamperSwitch}
         ${fusionNote(problems.tamper ? fusionProblem(problems.tamper, "Tamper status") : tamperReason)}</section>
     </div>
-    <details id="fusionPolicies" class="fusion-block protection-fold" ${view.policyOpen ? "open" : ""}><summary>Policy assignment<span class="fold-value">${esc(policySummary)}</span></summary>
+    <section class="fusion-block fusion-membership" aria-label="Sophos policies">
+      <div class="fusion-row"><h4>Policies</h4><span class="fold-value">${esc(policySummary)}</span></div>
+      ${fusionPolicyMembership(data)}
+    </section>
+    <details id="fusionPolicies" class="fusion-block protection-fold" ${view.policyOpen ? "open" : ""}><summary>Change policy assignment<span class="fold-value">${esc("Assign or restore")}</span></summary>
       <div class="fold-body">${fusionPolicies(data, view)}</div></details>
     <section class="fusion-block fusion-alert-section"><div class="fusion-row"><h4>Device alerts</h4>${problems.alerts ? "" : `<span class="fold-value">${alerts.length ? plural(alerts.length, "alert") : "None reported"}</span>`}</div>
     ${problems.alerts ? `<p>${esc(fusionProblem(problems.alerts, "Alerts"))}</p>` : alerts.length ? `<ul class="fusion-alerts">${alerts.map(a => {
@@ -4213,7 +4236,7 @@ function reviewFusionAction(button) {
   const impact = receipt?.checkOnly ? receipt.reason || "LabOps will read back the assignment in Fusion." : spec.impact;
   let submitted = false;
   showAction({
-    title: action === "policy-apply" ? "Apply policy to this device?" : `${label}?`, phrase, typed: true, danger: action === "isolate",
+    title: action === "policy-apply" ? "Apply policy to this device?" : `${label}?`, phrase, typed: true, danger: action === "isolate" || action === "tamper-off",
     word: receipt?.checkOnly ? "check" : undefined,
     confirmLabel: label,
     body: `<dl class="facts">${facts.map(([label, value]) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`).join("")}</dl><p>${esc(impact)}</p>
@@ -6622,7 +6645,10 @@ document.addEventListener("click", (event) => {
     return;
   }
   if ((el = hit("data-sophos-retry-check"))) return checkSophosRetry(Number(el.dataset.sophosRetryCheck));
-  if ((el = hit("data-fusion-action"))) return reviewFusionAction(el);
+  if ((el = hit("data-fusion-action"))) {
+    if (el.matches?.("input[type=checkbox]")) event.preventDefault();
+    return reviewFusionAction(el);
+  }
   if (hit("data-protection-refresh")) {
     if (state.sheet?.fusion) refreshFusionControls();
     return loadProtection(true);
