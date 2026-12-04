@@ -902,9 +902,12 @@ function createFusionSimulationsUI(api, esc, username) {
   }
 
   // ----- IA v2: product rail + overview -----
-  let spSection = "overview";
-  const SP_SECTIONS = ["overview", "endpoint", "xdr", "itdr", "ai-defense", "firewall", "email", "ndr", "chains", "setup"];
+  let spSection = "demo";
+  const SP_SECTIONS = ["demo", "live", "overview", "endpoint", "xdr", "itdr", "ai-defense", "firewall", "email", "ndr", "chains", "setup"];
   const SP_ICON = {
+    demo: '<path d="M13 2L4 14h7l-1 8 9-12h-7z"/>',
+    live: '<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1.5"/>',
+    customize: '<path d="M4 6h16M4 12h16M4 18h16"/><circle cx="9" cy="6" r="2"/><circle cx="15" cy="12" r="2"/><circle cx="7" cy="18" r="2"/>',
     overview: '<path d="M10 14a4 4 0 005.7 0l3-3a4 4 0 00-5.7-5.7l-1 1M14 10a4 4 0 00-5.7 0l-3 3a4 4 0 005.7 5.7l1-1"/>',
     endpoint: '<rect x="3" y="4" width="18" height="12" rx="2"/><path d="M8 20h8M12 16v4"/>',
     xdr: '<circle cx="12" cy="12" r="3"/><circle cx="12" cy="12" r="8"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/>',
@@ -919,19 +922,26 @@ function createFusionSimulationsUI(api, esc, username) {
   function spIco(id) { return '<span class="dp-ico sp-ico" aria-hidden="true"><svg class="dp-i" viewBox="0 0 24 24">' + (SP_ICON[id] || SP_ICON.endpoint) + '</svg></span>'; }
   function spHelp(id, label, text) { return '<button type="button" class="help-trigger" data-tip-id="sp-' + id + '" data-tip="' + esc(text) + '" aria-label="' + esc(label) + '" aria-expanded="false"><span aria-hidden="true">i</span></button>'; }
   function spProducts() { return (dpCat && dpCat.products) || []; }
-  function spHref(id) { return id === "overview" ? "#/simulations" : "#/simulations/" + id; }
+  function spHref(id) { return id === "demo" ? "#/simulations" : id === "overview" ? "#/simulations/customize" : "#/simulations/" + id; }
+  // Sections that belong to Customize (the product-first view).
+  const SP_CUSTOMIZE = ["overview", "endpoint", "xdr", "itdr", "ai-defense", "firewall", "email", "ndr", "chains"];
 
   function spRenderRail() {
     const host = pilotEl("Rail"); if (!host) return;
     const prods = spProducts();
     const total = (dpCat && dpCat.total) || prods.reduce((n, p) => n + p.count, 0);
-    const item = (id, label, count, dim) =>
-      '<a href="' + spHref(id) + '" class="' + (spSection === id ? "on " : "") + (dim ? "gap" : "") + '"' + (spSection === id ? ' aria-current="page"' : '') + '>' +
-        spIco(id) + '<span class="lbl">' + esc(label) + '</span><span class="n">' + esc(count) + '</span></a>';
-    let h = item("overview", "Overview", String(total), false);
-    h += '<div class="grp">Products</div>';
-    h += prods.map(p => item(p.id, p.label, p.count ? String(p.count) : "0", p.dim)).join("");
-    h += '<hr>' + item("chains", "Attack chains", String(dpChains.length), false) + item("setup", "Setup", "", false);
+    const inCustomize = SP_CUSTOMIZE.includes(spSection);
+    const item = (id, label, count, dim, on, cls) =>
+      '<a href="' + spHref(id) + '" class="' + (on ? "on " : "") + (dim ? "gap " : "") + (cls || "") + '"' + (on ? ' aria-current="page"' : '') + '>' +
+        spIco(id === "overview" ? "customize" : id) + '<span class="lbl">' + esc(label) + '</span><span class="n">' + esc(count) + '</span></a>';
+    let h = item("demo", "Demo data", "", false, spSection === "demo") + item("live", "Live attacks", "", false, spSection === "live") + '<hr>';
+    h += item("overview", "Customize", String(total), false, spSection === "overview", "top");
+    if (inCustomize) {
+      // The product-first view: every sim, per product. Shown under Customize while you are in it.
+      h += '<div class="sp-sub">' + prods.map(p => item(p.id, p.label, p.count ? String(p.count) : "0", p.dim, spSection === p.id)).join("") +
+        item("chains", "Attack chains", String(dpChains.length), false, spSection === "chains") + '</div>';
+    }
+    h += item("setup", "Setup", "", false, spSection === "setup");
     host.innerHTML = h;
   }
 
@@ -1298,8 +1308,15 @@ function createFusionSimulationsUI(api, esc, username) {
     return '<section class="sp-sec"><div class="sp-sec-head"><h2>' + spIco(icon) + esc(title) + '</h2>' + (p ? spLicenseChip(p) : "") + '</div>' +
       (p ? spCountLine(p.count, p.count === 1 ? "sim" : "sims") : "") + '<p class="sp-empty">' + esc(text) + '</p></section>';
   }
+  let spHomeShown = null;
   function spRenderMain() {
     const host = pilotEl("Main"); if (!host) return;
+    if (pilotNode) pilotNode.classList.toggle("hm-home", spSection === "demo" || spSection === "live"); // those pages have their own run view
+    if (spSection === "demo" || spSection === "live") {
+      if (spHomeShown !== spSection) { spHomeShown = spSection; home.mount(spSection); } else home.repaint(spSection);
+      return;
+    }
+    if (spHomeShown) { spHomeShown = null; home.dispose(); }
     if (spSection === "overview") { host.innerHTML = spRenderOverview(); return; }
     if (spSection === "setup") { host.innerHTML = spSetupPage(); spBindSetup(host); return; }
     if (spSection === "chains") { host.innerHTML = spChainsPage(); spBindChains(host); spShowPreview(); return; }
@@ -1468,7 +1485,7 @@ function createFusionSimulationsUI(api, esc, username) {
 
   function spRender() { spRenderRail(); spRenderMain(); }
   function setSection(section) {
-    const next = SP_SECTIONS.includes(section) ? section : "overview";
+    const next = section === "customize" ? "overview" : SP_SECTIONS.includes(section) ? section : "demo";
     if (next !== spSection) { spSel.clear(); spStatusText = ""; }
     spSection = next;
     if (pilotNode) spRender();
@@ -1477,6 +1494,7 @@ function createFusionSimulationsUI(api, esc, username) {
 
   function pilotUnmount() {
     document.removeEventListener("click", dpCloseMenu);
+    spHomeShown = null; home.dispose();
     if (pilotNode && pilotNode.parentNode) pilotNode.parentNode.removeChild(pilotNode);
     if (dpChainTimer) { clearInterval(dpChainTimer); dpChainTimer = null; }
     if (dpRunTimer) { clearInterval(dpRunTimer); dpRunTimer = null; }
@@ -1486,5 +1504,11 @@ function createFusionSimulationsUI(api, esc, username) {
     dpCatSel.clear(); dpTgtSel.clear(); dpChainSel.clear(); dpItemSel.clear();
   }
 
+  // Demo data and Live attacks (fusion-sim-home.js is loaded before this file).
+  const home = createSimHomeUI({
+    api, esc, spHelp, connected, host: () => pilotEl("Main"),
+    getCat: () => dpCat, getChains: () => dpChains, setChains: v => { dpChains = v || []; },
+    getFusion: () => spFusion, fusionButtonHtml: spFusionCheckButton, bindFusion: spBindFusion,
+  });
   return { open, leave, setSection };
 }

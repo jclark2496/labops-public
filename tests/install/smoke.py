@@ -114,6 +114,15 @@ def main():
           f"no simulation target is assumed on a fresh install ({code}, {targets.get('targets')}, {targets.get('default')})")
     code, catalog = c.call("/api/sophos/simulations/detect-pack/catalog")
     check(code == 200 and len(catalog.get("categories") or []) > 0, "the Detect pack catalog answers with nothing connected")
+    # Demo data and Live attacks (api/demo-data.js ships in the image) answer with nothing connected.
+    code, demo = c.call("/api/sophos/simulations/demo-data")
+    check(code == 200 and demo.get("connected") is False and demo.get("ingestReady") is False
+          and (demo.get("schedule") or {}).get("mode") == "off" and demo.get("lastRun") is None,
+          f"Demo data answers with nothing connected, schedule off and no last run ({code})")
+    code, live = c.call("/api/sophos/simulations/live")
+    check(code == 200 and live.get("targets") == [], f"Live attacks answers with no VM to target ({code})")
+    code, js = c.call("/fusion-sim-home.js", raw=True)
+    check(code == 200 and len(js) > 5000, "the Demo data and Live attacks UI script is served")
     original = version["version"]
 
     # Every install path runs the updater, so Upgrade and Roll back work from the UI.

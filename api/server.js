@@ -3959,6 +3959,11 @@ const fusionOrganization = require("./sim/world/organization.js").createOrganiza
 require("./sim/world/load.js").setOrganizationProvider(fusionOrganization);
 const detectScheduleStore = detectSchedules.createStore({
   file: nodePath.join(nodePath.dirname(STATE_FILE), "detect-schedules.json"), atomicWriteJson });
+// Simulations → Demo data ("Light up Fusion"): persisted schedule, last run and the Organization hash last
+// populated. Pure logic lives in api/demo-data.js. vmBusy enforces one run per VM at a time (Live attacks).
+const demoData = require("./demo-data.js");
+const demoStore = demoData.createDemoStore({ file: nodePath.join(nodePath.dirname(STATE_FILE), "demo-data.json"), atomicWriteJson });
+const vmBusy = demoData.createVmBusy();
 // Category ids available to validate schedule/run requests (vm + log lanes).
 function detectCategoryIds() {
   try {
@@ -4200,6 +4205,19 @@ async function detectTargets() {
   return { targets: out, default: def || null, defaultTarget, settings };
 }
 
+// Live attacks: the detect targets plus whether each VM has the Sophos agent and whether it is busy.
+// agent: "enrolled" | "missing" | "unknown" (unknown when Sophos is not connected or the VM has no address yet).
+async function liveTargets() {
+  const base = await detectTargets();
+  let report = null; try { report = await sophosProtection(); } catch { report = null; }
+  const targets = base.targets.map(t => {
+    const state = report && report.instances && report.instances[t.vmid] && report.instances[t.vmid].state;
+    const agent = PREVIEW ? "enrolled" /* make preview: synthetic agent */ : state === "enrolled" ? "enrolled" : state === "not-enrolled" ? "missing" : "unknown";
+    return { ...t, agent, busy: vmBusy.get(t.vmid) || (t.packBusy === "install" ? { kind: "pack", label: "install" } : null) }; // a quick pack check does not make a VM busy
+  });
+  return { targets, default: base.default, defaultTarget: base.defaultTarget, serverNow: Date.now() };
+}
+
 // Run one or more categories on one or more targets. Categories are the unit; each VM-lane category maps to
 // its pack scenario id(s) via the manifest, then dispatches through the SAME sanctioned per-scenario guest
 // runner (owner-gated, test-lab acknowledged). Log-lane categories are telemetry, not VM runs, so they are
@@ -4278,8 +4296,8 @@ function detectChainsView() {
   return { chains: detectChains().map(c => ({ ...c, lastRun: runs.find(r => r.chainId === c.id) || null })), runs: runs.slice(0, 20) };
 }
 // Latest chain batch (everything started by one Run now click), with per-step state, for the progress panel.
-function detectChainRunsView() {
-  const all = detectScheduleStore.runs().filter(r => r.kind === "chain");
+function detectChainRunsView(vmid) {
+  const all = detectScheduleStore.runs().filter(r => r.kind === "chain" && (!vmid || r.vmid === vmid));
   const nowMs = Date.now(), byId = new Map(detectChains().map(c => [c.id, c]));
   const newest = all[0];
   const batch = !newest ? [] : newest.batchId ? all.filter(r => r.batchId === newest.batchId).sort((a, b) => (a.seq || 0) - (b.seq || 0)) : [newest];
@@ -4331,6 +4349,67 @@ async function populateFusionLogs({ categories, entries, paceMs = 250, owner, on
     entryCount: built.length, lineCount: built.reduce((n, e) => n + e.count, 0),
     accepted, rejected, uncertain: results.filter(x => x.status === "uncertain").length,
     results,
+  };
+}
+
+// ---- Demo data: "Light up Fusion" ----
+// Reuses populateFusionLogs (HTTP Ingest) for the licensed products' log sims. Never runs anything on a VM.
+let demoJob = null;
+function demoPlan(licenses) {
+  let logVariety = []; try { logVariety = containerLogVariety.varietyCatalog(); } catch {}
+  let vmSims = []; try { vmSims = (detectCatalog.loadManifest().scenarios || []).map(x => ({ id: x.id, product: x.product })); } catch {}
+  return demoData.planIngest({ logVariety, vmSims, licenses });
+}
+async function demoLicenses() {
+  try { return await sophos.railLicenses(); } catch { return null; }
+}
+function demoOrgSummary() {
+  const v = fusionOrganization.view();
+  return { hash: v.worldHash, people: (v.people || []).length, devices: (v.devices || []).length, source: v.source };
+}
+async function runLightUp({ owner, trigger = "manual" } = {}) {
+  let grant = null; try { grant = sophos.savedHttpIngest(); } catch { grant = null; }
+  if (!grant) throw Object.assign(err(409, POPULATE_NO_INGEST), { code: "blocked-no-ingest" });
+  if (demoJob && demoJob.status === "running") throw err(409, "Light up Fusion is already running.");
+  if (populateJob && populateJob.status === "running") throw err(409, "Populate Fusion is already running.");
+  const job = demoJob = { status: "running", startedAt: Date.now(), trigger, phase: "starting", sent: 0, total: null };
+  try {
+    const plan = demoPlan(await demoLicenses());
+    job.total = plan.ids.length;
+    const org = { ...demoOrgSummary(), lastHash: demoStore.get().org.hash };
+    let base = 0;
+    const out = await demoData.lightUp({
+      plan, org, trigger,
+      onProgress: p => Object.assign(job, p),
+      send: async (ids) => {
+        const r = await populateFusionLogs({ entries: ids, paceMs: 250, owner, onProgress: p => { job.sent = base + p.sent; } });
+        base += ids.length; return r;
+      },
+    });
+    demoStore.recordRun({ ...out, owner: owner || null });
+    if (out.org.state === "applied") demoStore.setOrg({ hash: org.hash, at: Date.now() });
+    audit("simulations.light_up_fusion", { username: owner || null, trigger, sims: out.sims, events: out.events, result: out.result, org: out.org.state });
+    Object.assign(job, { status: "done", phase: "done", endedAt: out.endedAt, result: out.result });
+    return out;
+  } catch (e) {
+    Object.assign(job, { status: "error", phase: "done", endedAt: Date.now(), error: String((e && e.message) || e).slice(0, 200) });
+    throw e;
+  }
+}
+async function demoDataView() {
+  const licenses = await demoLicenses();
+  const plan = demoPlan(licenses);
+  const st = demoStore.get(), org = demoOrgSummary();
+  const due = demoData.orgDue({ hash: org.hash, lastHash: st.org.hash, hasIdentitySims: plan.orgIds.length > 0 });
+  let grant = null; try { grant = sophos.savedHttpIngest(); } catch { grant = null; }
+  return {
+    ingestReady: Boolean(grant), connected: sophos.connected(),
+    licenses: { status: licenses ? licenses.status : "unknown", checkedAt: licenses ? licenses.checkedAt : null },
+    tiles: plan.tiles.map(t => ({ id: t.id, label: t.label, state: t.state, included: t.included, simCount: t.simCount, vmCount: t.vmCount })),
+    totals: { sims: plan.ids.length, products: plan.productCount },
+    org: { people: org.people, devices: org.devices, due: due.due, reason: due.reason, lastPopulatedAt: st.org.at },
+    schedule: { ...st.schedule, summary: demoData.describeSchedule(st.schedule), nextRunAt: st.nextRunAt }, lastMissedAt: st.lastMissedAt,
+    lastRun: st.lastRun, job: demoJob ? { ...demoJob } : null, serverNow: Date.now(),
   };
 }
 
@@ -4429,6 +4508,16 @@ async function runDetectChains({ chains, targets, owner, source = "manual" }) {
   try { for (const p of plan) results.push(await runOneDetectChain(p.c, p.vmid, source, { runId: p.runId })); }
   finally { plan.forEach(p => activeChainRuns.delete(p.runId)); }
   return { chains: wanted, targets: tgts, results };
+}
+// One run per VM at a time; different VMs can run in parallel. Every caller (routes and the scheduler) goes
+// through these wrappers, so a VM that is busy answers 409 instead of running two things at once.
+async function runDetectCategoriesGuarded(args) {
+  const release = vmBusy.acquire(args && args.targets, { kind: "vm-run", label: [...((args && args.categories) || []), ...((args && args.scenarios) || [])].join(",").slice(0, 80) });
+  try { return await runDetectCategories(args); } finally { release(); }
+}
+async function runDetectChainsGuarded(args) {
+  const release = vmBusy.acquire(args && args.targets, { kind: "chain", label: ((args && args.chains) || []).join(",").slice(0, 80) });
+  try { return await runDetectChains(args); } finally { release(); }
 }
 const realSophos = require("./sophos.js")({
   stateDir: nodePath.dirname(STATE_FILE), test: TEST, testUrl: TEST ? env.LABOPS_TEST_SOPHOS_URL || "" : "",
@@ -7261,6 +7350,10 @@ async function handleRequest(req, res) {
       }
       if (path === "/sophos/simulations/detect-pack/targets" && req.method === "GET")
         return send(res, 200, await detectTargets());
+      if (path === "/sophos/simulations/demo-data" && req.method === "GET")
+        return send(res, 200, await demoDataView());
+      if (path === "/sophos/simulations/live" && req.method === "GET")
+        return send(res, 200, await liveTargets());
       const packVm = path.match(/^\/sophos\/simulations\/detect-pack\/vms\/(\d+)$/);
       if (packVm && req.method === "GET") {
         // Saved pack state for one VM (running or not), for the VM's Software list. No guest contact.
@@ -7278,7 +7371,7 @@ async function handleRequest(req, res) {
         return send(res, 200, await fusionResultsReadback());
       }
       if (path === "/sophos/simulations/detect-pack/chains/status" && req.method === "GET")
-        return send(res, 200, detectChainRunsView());
+        return send(res, 200, detectChainRunsView(Number(url.searchParams.get("vmid")) || 0));
       if (path === "/sophos/simulations/detect-pack/populate-fusion" && req.method === "GET")
         return send(res, 200, populateJob ? { ...populateJob } : { status: "idle" });
       if (path === "/sophos/simulations/detect-pack/log-variety" && req.method === "GET")
@@ -7317,7 +7410,7 @@ async function handleRequest(req, res) {
         return send(res, 202, { status: "running", kind, targets: windows });
       }
       if (path === "/sophos/simulations/detect-pack/run") {
-        const run = await runDetectCategories({ categories: input.categories, targets: input.targets, owner: owner.username, scenarios: input.scenarios });
+        const run = await runDetectCategoriesGuarded({ categories: input.categories, targets: input.targets, owner: owner.username, scenarios: input.scenarios });
         audit("simulations.detect_run", { username: owner.username, runId: run.runId, categories: run.categories, targets: run.targets });
         return send(res, 200, run);
       }
@@ -7330,8 +7423,9 @@ async function handleRequest(req, res) {
         if (!chains.length) throw err(400, "Choose at least one attack chain");
         if (!targets.length) throw err(400, "Choose at least one target");
         if (!simulationOptions.ownerEligible(owner.username)) throw err(403, "Owner access required");
+        vmBusy.assertFree(targets); // answer 409 now, not inside the background run
         audit("simulations.detect_chain_run", { username: owner.username, chains, targets });
-        runDetectChains({ chains, targets, owner: owner.username }).catch(() => audit("simulations.detect_chain_error", { chains, targets }));
+        runDetectChainsGuarded({ chains, targets, owner: owner.username }).catch(() => audit("simulations.detect_chain_error", { chains, targets }));
         return send(res, 202, { status: "running", chains, targets });
       }
       if (path === "/sophos/simulations/detect-pack/schedules" && req.method === "POST") {
@@ -7362,6 +7456,7 @@ async function handleRequest(req, res) {
         let grant = null; try { grant = sophos.savedHttpIngest(); } catch { grant = null; }
         if (!grant) return send(res, 409, { status: "blocked-no-ingest", error: POPULATE_NO_INGEST, message: POPULATE_NO_INGEST });
         if (populateJob && populateJob.status === "running") throw err(409, "Populate Fusion is already running.");
+        if (demoJob && demoJob.status === "running") throw err(409, "Light up Fusion is running. Wait for it to finish.");
         const job = populateJob = { status: "running", startedAt: Date.now(), sent: 0, total: null, accepted: 0, owner: owner.username };
         populateFusionLogs({
           categories: input.categories, entries: input.entries, paceMs: input.paceMs, owner: owner.username,
@@ -7371,6 +7466,21 @@ async function handleRequest(req, res) {
           audit("simulations.populate_fusion", { username: owner.username, entryCount: out.entryCount, accepted: out.accepted, rejected: out.rejected, status: out.status });
         }).catch(e => Object.assign(job, { status: "error", error: String(e && e.message || e).slice(0, 200), endedAt: Date.now() }));
         return send(res, 202, { status: "running", startedAt: job.startedAt });
+      }
+      if (path === "/sophos/simulations/demo-data/run") {
+        if (!simulationOptions.ownerEligible(owner.username)) throw err(403, "Owner access required");
+        let grant = null; try { grant = sophos.savedHttpIngest(); } catch { grant = null; }
+        if (!grant) return send(res, 409, { status: "blocked-no-ingest", error: POPULATE_NO_INGEST, message: POPULATE_NO_INGEST });
+        if ((demoJob && demoJob.status === "running") || (populateJob && populateJob.status === "running")) throw err(409, "Demo data is already being sent.");
+        runLightUp({ owner: owner.username }).catch(() => {});
+        return send(res, 202, { status: "running", startedAt: Date.now() });
+      }
+      if (path === "/sophos/simulations/demo-data/schedule") {
+        if (!simulationOptions.ownerEligible(owner.username)) throw err(403, "Owner access required");
+        const valid = demoData.validateSchedule(input, Date.now());
+        const saved = demoStore.setSchedule(valid);
+        audit("simulations.demo_schedule", { username: owner.username, mode: valid.mode, time: valid.time || null });
+        return send(res, 200, { ...saved.schedule, summary: demoData.describeSchedule(saved.schedule), nextRunAt: saved.nextRunAt });
       }
       if (path === "/sophos/simulations/pilot/preview")
         return send(res, 200, simulations.pilotPreview(input));
@@ -7815,18 +7925,33 @@ initializeOperationsAdapter()
   .then(reconcileStartup)
   .then(() => server.listen(PORT, BIND, () => {
     const timer = setInterval(() => {
+      if ((!DEMO || PREVIEW) && !TEST) {
+        demoData.tick(demoStore, Date.now(), async () => {
+          const owner = authState.users.find(u => u.role === "owner" && !u.disabled && !u.mustChangePassword);
+          if (!owner) return;
+          try { await runLightUp({ owner: owner.username, trigger: "schedule" }); }
+          catch (e) {
+            // Show a skipped or failed scheduled run in the last-run card. "Already running" is not a result.
+            if (e && e.status === 409 && e.code !== "blocked-no-ingest") return;
+            const at = Date.now();
+            demoStore.recordRun({ startedAt: at, endedAt: at, durationMs: 0, trigger: "schedule", sims: 0, events: 0, accepted: 0, rejected: 0,
+              org: { state: "skipped" }, products: {}, notes: [], result: e && e.code === "blocked-no-ingest" ? "blocked" : "failed",
+              message: String((e && e.message) || e).slice(0, 160) });
+          }
+        }).catch(() => audit("simulations.demo_schedule_error", {}));
+      }
       if (!DEMO && runtimeMutations) {
         detectSchedules.tick(detectScheduleStore, Date.now(), async (sched) => {
           const owner = authState.users.find(u => u.role === "owner" && !u.disabled && !u.mustChangePassword);
           if (!owner) return "no-owner";
           const statuses = [];
           if ((sched.categories || []).length) {
-            const r = await runDetectCategories({ categories: sched.categories, targets: sched.targets, owner: owner.username });
+            const r = await runDetectCategoriesGuarded({ categories: sched.categories, targets: sched.targets, owner: owner.username });
             audit("simulations.detect_schedule_fired", { id: sched.id, runId: r.runId, categories: r.categories, targets: r.targets });
             statuses.push(...(r.results || []).map(x => x.status));
           }
           if ((sched.chains || []).length) {
-            const c = await runDetectChains({ chains: sched.chains, targets: sched.targets, owner: owner.username, source: "schedule" });
+            const c = await runDetectChainsGuarded({ chains: sched.chains, targets: sched.targets, owner: owner.username, source: "schedule" });
             audit("simulations.detect_schedule_fired", { id: sched.id, chains: c.chains, targets: c.targets });
             statuses.push(...c.results.map(x => "chain:" + x.status));
           }
