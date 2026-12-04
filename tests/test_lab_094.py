@@ -102,7 +102,8 @@ class Lab094Tests(MediaBrowserTests):
             self.assertLessEqual(box["height"], 40, box)
             self.assertGreaterEqual(box["height"], 34, box)
             self.assertLessEqual(box["width"], 280, box)
-            # Same row as the chips.
+            # Same row and height as the chips.
+            self.assertLess(abs(box["height"] - chip["height"]), 2, (box, chip))
             self.assertLess(abs((box["y"] + box["height"] / 2) - (chip["y"] + chip["height"] / 2)), 6)
             self.assertGreater(chip["x"], box["x"] + box["width"] - 1)
             browser.close()
