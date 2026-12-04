@@ -66,7 +66,9 @@
             "anomaly: tcp_port_scan, 2000 > threshold 300"
           ]
         ]
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "A port-scan / reconnaissance detection from the firewall"
     },
     {
       "id": "fw-c2-beacon-fgt",
@@ -89,7 +91,9 @@
         "name": "utm:webfilter ftgd_blk blocked",
         "severity": 6,
         "crlevel": "critical"
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "A blocked connection to a command-and-control / malicious domain"
     },
     {
       "id": "fw-malware-download",
@@ -156,7 +160,9 @@
             "File is infected."
           ]
         ]
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "A gateway antivirus block of a malicious file download"
     },
     {
       "id": "fw-vpn-bruteforce",
@@ -208,7 +214,9 @@
             "SSL VPN login fail"
           ]
         ]
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "A burst of failed VPN authentications from one source (brute force)"
     },
     {
       "id": "fw-data-exfil",
@@ -283,7 +291,9 @@
             "forward traffic accept, 5.0 GB sent"
           ]
         ]
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "An unusually large outbound data transfer (possible exfiltration)"
     },
     {
       "id": "fw-c2-beacon-pan",
@@ -299,7 +309,9 @@
         "dst": "185.220.101.44",
         "sequenceNo": "7345678901234560001",
         "ruleUuid": "a1b2c3d4-e5f6-4071-8213-c2beacon0001"
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "A denied command-and-control connection reported by Palo Alto"
     },
     {
       "id": "m365-impossible-travel",
@@ -327,7 +339,9 @@
             "delayMin": 7
           }
         ]
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "Two sign-ins from distant locations within minutes (impossible travel)"
     },
     {
       "id": "m365-mfa-fatigue",
@@ -347,7 +361,9 @@
         "state": "Texas",
         "country": "US",
         "ip": "203.0.113.32"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "Many MFA challenges in quick succession (MFA fatigue / prompt bombing)"
     },
     {
       "id": "m365-forwarding-rule",
@@ -361,7 +377,9 @@
         "operation": "New-InboxRule",
         "ruleName": "Forward all",
         "forwardTo": "exfil.collector@proton.me"
-      }
+      },
+      "product": "email",
+      "expectedDetection": "A new inbox rule forwarding mail to an external domain"
     },
     {
       "id": "m365-oauth-consent",
@@ -377,7 +395,9 @@
         "appId": "f0a1b2c3-d4e5-4678-9012-oauthrisky01",
         "adminConsent": false,
         "scopes": "Mail.ReadWrite Files.ReadWrite.All offline_access"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "A user consent grant to a risky OAuth application"
     },
     {
       "id": "m365-mass-download",
@@ -394,7 +414,9 @@
         "intervalMin": 0,
         "site": "finance",
         "file": "Q3-financials.xlsx"
-      }
+      },
+      "product": "xdr",
+      "expectedDetection": "A large number of SharePoint file downloads in a short window"
     },
     {
       "id": "genai-sfos-chatgpt",
@@ -415,7 +437,9 @@
         "category": "Generative AI",
         "bytesOut": 1840,
         "bytesIn": 9200
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for ChatGPT"
     },
     {
       "id": "genai-sfos-upload-chatgpt",
@@ -437,7 +461,9 @@
         "category": "Generative AI",
         "bytesOut": 4500000,
         "bytesIn": 82000
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound transfer to a GenAI API (ChatGPT) \u2014 possible sensitive data paste/upload"
     },
     {
       "id": "genai-sfos-claude",
@@ -458,7 +484,9 @@
         "category": "Generative AI",
         "bytesOut": 1840,
         "bytesIn": 9200
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for Claude"
     },
     {
       "id": "genai-sfos-upload-claude",
@@ -480,7 +508,9 @@
         "category": "Generative AI",
         "bytesOut": 4500000,
         "bytesIn": 82000
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound transfer to a GenAI API (Claude) \u2014 possible sensitive data paste/upload"
     },
     {
       "id": "genai-sfos-gemini",
@@ -501,7 +531,9 @@
         "category": "Generative AI",
         "bytesOut": 1840,
         "bytesIn": 9200
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for Gemini"
     },
     {
       "id": "genai-sfos-upload-gemini",
@@ -523,7 +555,9 @@
         "category": "Generative AI",
         "bytesOut": 4500000,
         "bytesIn": 82000
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound transfer to a GenAI API (Gemini) \u2014 possible sensitive data paste/upload"
     },
     {
       "id": "genai-sfos-copilot",
@@ -544,7 +578,9 @@
         "category": "Generative AI",
         "bytesOut": 1840,
         "bytesIn": 9200
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for Microsoft Copilot"
     },
     {
       "id": "genai-sfos-upload-copilot",
@@ -566,7 +602,9 @@
         "category": "Generative AI",
         "bytesOut": 4500000,
         "bytesIn": 82000
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound transfer to a GenAI API (Microsoft Copilot) \u2014 possible sensitive data paste/upload"
     },
     {
       "id": "genai-sfos-perplexity",
@@ -587,7 +625,9 @@
         "category": "Generative AI",
         "bytesOut": 1840,
         "bytesIn": 9200
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for Perplexity"
     },
     {
       "id": "genai-sfos-upload-perplexity",
@@ -609,7 +649,9 @@
         "category": "Generative AI",
         "bytesOut": 4500000,
         "bytesIn": 82000
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound transfer to a GenAI API (Perplexity) \u2014 possible sensitive data paste/upload"
     },
     {
       "id": "genai-sfos-deepseek",
@@ -630,7 +672,9 @@
         "category": "Generative AI",
         "bytesOut": 1840,
         "bytesIn": 9200
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for DeepSeek"
     },
     {
       "id": "genai-sfos-upload-deepseek",
@@ -652,7 +696,9 @@
         "category": "Generative AI",
         "bytesOut": 4500000,
         "bytesIn": 82000
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound transfer to a GenAI API (DeepSeek) \u2014 possible sensitive data paste/upload"
     },
     {
       "id": "genai-sfos-grok",
@@ -673,7 +719,9 @@
         "category": "Generative AI",
         "bytesOut": 1840,
         "bytesIn": 9200
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for Grok"
     },
     {
       "id": "genai-sfos-upload-grok",
@@ -695,7 +743,9 @@
         "category": "Generative AI",
         "bytesOut": 4500000,
         "bytesIn": 82000
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound transfer to a GenAI API (Grok) \u2014 possible sensitive data paste/upload"
     },
     {
       "id": "genai-sfos-poe",
@@ -716,7 +766,9 @@
         "category": "Generative AI",
         "bytesOut": 1840,
         "bytesIn": 9200
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for Poe"
     },
     {
       "id": "genai-sfos-upload-poe",
@@ -738,7 +790,9 @@
         "category": "Generative AI",
         "bytesOut": 4500000,
         "bytesIn": 82000
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound transfer to a GenAI API (Poe) \u2014 possible sensitive data paste/upload"
     },
     {
       "id": "genai-fgt-chatgpt",
@@ -765,7 +819,9 @@
         "name": "utm:webfilter ftgd_allow passthrough",
         "severity": 1,
         "crlevel": "low"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "FortiGate webfilter Generative AI / IT category hit for ChatGPT"
     },
     {
       "id": "genai-fgt-upload-chatgpt",
@@ -844,7 +900,9 @@
             "forward traffic accept, GenAI API upload to ChatGPT"
           ]
         ]
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound HTTPS volume toward api.openai.com"
     },
     {
       "id": "genai-fgt-claude",
@@ -871,7 +929,9 @@
         "name": "utm:webfilter ftgd_allow passthrough",
         "severity": 1,
         "crlevel": "low"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "FortiGate webfilter Generative AI / IT category hit for Claude"
     },
     {
       "id": "genai-fgt-upload-claude",
@@ -950,7 +1010,9 @@
             "forward traffic accept, GenAI API upload to Claude"
           ]
         ]
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound HTTPS volume toward api.anthropic.com"
     },
     {
       "id": "genai-fgt-gemini",
@@ -977,7 +1039,9 @@
         "name": "utm:webfilter ftgd_allow passthrough",
         "severity": 1,
         "crlevel": "low"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "FortiGate webfilter Generative AI / IT category hit for Gemini"
     },
     {
       "id": "genai-fgt-upload-gemini",
@@ -1056,7 +1120,9 @@
             "forward traffic accept, GenAI API upload to Gemini"
           ]
         ]
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound HTTPS volume toward generativelanguage.googleapis.com"
     },
     {
       "id": "genai-fgt-copilot",
@@ -1083,7 +1149,9 @@
         "name": "utm:webfilter ftgd_allow passthrough",
         "severity": 1,
         "crlevel": "low"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "FortiGate webfilter Generative AI / IT category hit for Microsoft Copilot"
     },
     {
       "id": "genai-fgt-upload-copilot",
@@ -1162,7 +1230,9 @@
             "forward traffic accept, GenAI API upload to Microsoft Copilot"
           ]
         ]
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound HTTPS volume toward api.cognitive.microsoft.com"
     },
     {
       "id": "genai-fgt-perplexity",
@@ -1189,7 +1259,9 @@
         "name": "utm:webfilter ftgd_allow passthrough",
         "severity": 1,
         "crlevel": "low"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "FortiGate webfilter Generative AI / IT category hit for Perplexity"
     },
     {
       "id": "genai-fgt-upload-perplexity",
@@ -1268,7 +1340,9 @@
             "forward traffic accept, GenAI API upload to Perplexity"
           ]
         ]
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound HTTPS volume toward api.perplexity.ai"
     },
     {
       "id": "genai-fgt-deepseek",
@@ -1295,7 +1369,9 @@
         "name": "utm:webfilter ftgd_allow passthrough",
         "severity": 1,
         "crlevel": "low"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "FortiGate webfilter Generative AI / IT category hit for DeepSeek"
     },
     {
       "id": "genai-fgt-upload-deepseek",
@@ -1374,7 +1450,9 @@
             "forward traffic accept, GenAI API upload to DeepSeek"
           ]
         ]
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Large outbound HTTPS volume toward api.deepseek.com"
     },
     {
       "id": "genai-pan-chatgpt",
@@ -1394,7 +1472,9 @@
         "dst": "198.51.100.10",
         "sequenceNo": "834567890123459699",
         "ruleUuid": "a1b2c3d4-e5f6-4071-8213-genaichat"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Palo Alto URL filtering Generative-AI category for ChatGPT"
     },
     {
       "id": "genai-pan-claude",
@@ -1414,7 +1494,9 @@
         "dst": "198.51.100.11",
         "sequenceNo": "834567890123455463",
         "ruleUuid": "a1b2c3d4-e5f6-4071-8213-genaiclau"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Palo Alto URL filtering Generative-AI category for Claude"
     },
     {
       "id": "genai-pan-gemini",
@@ -1434,7 +1516,9 @@
         "dst": "198.51.100.12",
         "sequenceNo": "834567890123455965",
         "ruleUuid": "a1b2c3d4-e5f6-4071-8213-genaigemi"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Palo Alto URL filtering Generative-AI category for Gemini"
     },
     {
       "id": "genai-pan-copilot",
@@ -1454,7 +1538,9 @@
         "dst": "198.51.100.13",
         "sequenceNo": "834567890123452144",
         "ruleUuid": "a1b2c3d4-e5f6-4071-8213-genaicopi"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Palo Alto URL filtering Generative-AI category for Microsoft Copilot"
     },
     {
       "id": "genai-entra-signin-chatgpt",
@@ -1475,7 +1561,9 @@
         "city": "Dallas",
         "state": "Texas",
         "country": "US"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "Authentication to third-party GenAI app ChatGPT"
     },
     {
       "id": "genai-m365-consent-chatgpt",
@@ -1496,7 +1584,9 @@
         "appId": "openai-chatgpt-oauth-01",
         "adminConsent": false,
         "scopes": "openid profile email offline_access"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "OAuth consent grant for GenAI application ChatGPT"
     },
     {
       "id": "genai-entra-signin-claude",
@@ -1517,7 +1607,9 @@
         "city": "Dallas",
         "state": "Texas",
         "country": "US"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "Authentication to third-party GenAI app Claude by Anthropic"
     },
     {
       "id": "genai-m365-consent-claude",
@@ -1538,7 +1630,9 @@
         "appId": "anthropic-claude-oauth-01",
         "adminConsent": false,
         "scopes": "openid profile email"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "OAuth consent grant for GenAI application Claude by Anthropic"
     },
     {
       "id": "genai-entra-signin-gemini",
@@ -1559,7 +1653,9 @@
         "city": "Dallas",
         "state": "Texas",
         "country": "US"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "Authentication to third-party GenAI app Google Gemini"
     },
     {
       "id": "genai-m365-consent-gemini",
@@ -1580,7 +1676,9 @@
         "appId": "google-gemini-oauth-01",
         "adminConsent": false,
         "scopes": "openid email https://www.googleapis.com/auth/cloud-platform"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "OAuth consent grant for GenAI application Google Gemini"
     },
     {
       "id": "genai-entra-signin-copilot",
@@ -1601,7 +1699,9 @@
         "city": "Dallas",
         "state": "Texas",
         "country": "US"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "Authentication to third-party GenAI app Microsoft Copilot"
     },
     {
       "id": "genai-m365-consent-copilot",
@@ -1622,7 +1722,9 @@
         "appId": "ms-copilot-oauth-01",
         "adminConsent": false,
         "scopes": "User.Read Files.Read.All Chat.ReadWrite"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "OAuth consent grant for GenAI application Microsoft Copilot"
     },
     {
       "id": "genai-entra-signin-perplexity",
@@ -1643,7 +1745,9 @@
         "city": "Dallas",
         "state": "Texas",
         "country": "US"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "Authentication to third-party GenAI app Perplexity AI"
     },
     {
       "id": "genai-m365-consent-perplexity",
@@ -1664,7 +1768,9 @@
         "appId": "perplexity-oauth-01",
         "adminConsent": false,
         "scopes": "openid profile email"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "OAuth consent grant for GenAI application Perplexity AI"
     },
     {
       "id": "genai-m365-copilot-m365app",
@@ -1683,7 +1789,9 @@
         "recordType": 261,
         "appHost": "M365App",
         "repeat": 1
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Microsoft Copilot / Purview AI interaction event (Microsoft 365 Copilot)"
     },
     {
       "id": "genai-m365-copilot-teams",
@@ -1702,7 +1810,9 @@
         "recordType": 261,
         "appHost": "Teams",
         "repeat": 1
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Microsoft Copilot / Purview AI interaction event (Copilot in Teams)"
     },
     {
       "id": "genai-m365-copilot-word",
@@ -1721,7 +1831,9 @@
         "recordType": 261,
         "appHost": "Word",
         "repeat": 1
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Microsoft Copilot / Purview AI interaction event (Copilot in Word)"
     },
     {
       "id": "genai-m365-copilot-excel",
@@ -1740,7 +1852,9 @@
         "recordType": 261,
         "appHost": "Excel",
         "repeat": 1
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "Microsoft Copilot / Purview AI interaction event (Copilot in Excel)"
     },
     {
       "id": "genai-m365-purview-dlp",
@@ -1760,7 +1874,9 @@
         "policy": "Block sensitive data to GenAI",
         "ruleName": "Credit card to ChatGPT",
         "file": "customer-cards.xlsx"
-      }
+      },
+      "product": "ai-defense",
+      "expectedDetection": "A DLP / Purview alert for sensitive data shared with an AI tool"
     },
     {
       "id": "fw-dns-tunnel",
@@ -1816,7 +1932,9 @@
             "High rate of TXT queries to odd.labops-sim.example"
           ]
         ]
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "Unusual DNS query pattern / tunneling indicator from the firewall"
     },
     {
       "id": "fw-lateral-smb",
@@ -1883,7 +2001,9 @@
             "internal SMB to non-file-server host"
           ]
         ]
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "East-west SMB connection flagged by the firewall"
     },
     {
       "id": "fw-rdp-bruteforce",
@@ -1948,7 +2068,9 @@
             "anomaly: rdp_bruteforce"
           ]
         ]
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "Repeated blocked RDP attempts from the internet"
     },
     {
       "id": "fw-pan-malware-url",
@@ -1968,7 +2090,9 @@
         "dst": "185.220.101.50",
         "sequenceNo": "7345678901234560099",
         "ruleUuid": "a1b2c3d4-e5f6-4071-8213-malware0001"
-      }
+      },
+      "product": "firewall",
+      "expectedDetection": "Palo Alto threat log denying a malware URL"
     },
     {
       "id": "m365-mailbox-login-fail",
@@ -1991,7 +2115,9 @@
         "state": "Texas",
         "country": "US",
         "ip": "185.220.101.44"
-      }
+      },
+      "product": "itdr",
+      "expectedDetection": "Many failed authentications against a mailbox (password spray / brute force)"
     },
     {
       "id": "m365-teams-external",
@@ -2008,7 +2134,9 @@
         "workload": "MicrosoftTeams",
         "operation": "MemberAdded",
         "recordType": 25
-      }
+      },
+      "product": "email",
+      "expectedDetection": "Microsoft Teams activity involving an external identity"
     },
     {
       "id": "m365-onedrive-share-anon",
@@ -2028,7 +2156,9 @@
         "recordType": 14,
         "file": "roadmap-confidential.docx",
         "site": "engineering"
-      }
+      },
+      "product": "xdr",
+      "expectedDetection": "Creation of an anonymous sharing link (possible data exposure)"
     }
   ]
 }

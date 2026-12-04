@@ -183,9 +183,80 @@ function buildCatalog({ manifest, pilot = [], logVariety = [] } = {}) {
       { ...LANES.logs, scenarios: logs },
     ],
     categories: buildCategories({ manifest, pilot, logVariety }),
+    ...buildProducts({ manifest, logVariety }),
   };
 }
 
+
+// ---- Sophos products (IA v2) ----
+// Every sim belongs to the Sophos product (or detection area) it exercises, independent of how it is
+// delivered. The product comes from the data: `product` on each pack scenario (detect-pack/manifest.json)
+// and each log variant (api/sim/logvariety/container-log-variety.json). The product list itself lives in
+// the manifest (`products`), so adding or renaming a product is a data edit.
+const DEFAULT_PRODUCTS = [
+  { id: "endpoint", label: "Endpoint", title: "Endpoint (Intercept X)", license: "probably" },
+  { id: "xdr", label: "XDR", title: "XDR", license: "probably" },
+  { id: "itdr", label: "ITDR", title: "ITDR", license: "licensed" },
+  { id: "ai-defense", label: "AI Defense", title: "AI Defense", license: "licensed" },
+  { id: "firewall", label: "Firewall", title: "Firewall", license: "probably" },
+  { id: "email", label: "Email & cloud", title: "Email & cloud (M365)", license: "unchecked" },
+  { id: "ndr", label: "NDR", title: "NDR", license: "unchecked" },
+];
+const LICENSE_LABEL = { licensed: "Licensed", probably: "Probably licensed", unchecked: "Not checked" };
+// Shown dimmed in the rail and overview while they have few or no sims (Jason's decision).
+const DIM_WHEN_FEW = { email: 3, ndr: 3 };
+// The AI Defense single event (one synthetic Sophos Firewall ChatGPT record) is a sim of its own.
+const AI_SINGLE_EVENT = {
+  id: "ai-single-event", name: "ChatGPT firewall event (single event)", title: "ChatGPT firewall event (single event)",
+  delivery: "single", product: "ai-defense", expectedDetection: "AI Defense activity for ChatGPT",
+  source: "Sophos Firewall · HTTP Ingest",
+};
+function productsList(manifest) {
+  const list = Array.isArray(manifest && manifest.products) && manifest.products.length ? manifest.products : DEFAULT_PRODUCTS;
+  return list.filter(p => p && typeof p.id === "string").map(p => ({
+    id: p.id, label: p.label || p.id, title: p.title || p.label || p.id,
+    license: LICENSE_LABEL[p.license] ? p.license : "unchecked",
+  }));
+}
+function expectedOf(obj) {
+  if (!obj) return "";
+  if (typeof obj.expectedDetection === "string" && obj.expectedDetection) return obj.expectedDetection;
+  if (typeof obj.sophosShouldShow === "string" && obj.sophosShouldShow) return obj.sophosShouldShow;
+  const e = obj.expect || {};
+  return e.detection || e.sophosShouldShow || RULE_PHRASE[e.rule] || "";
+}
+function vendorLabel(v) {
+  return { sfos: "Sophos Firewall", fortigate: "FortiGate", paloalto: "Palo Alto", entra: "Entra ID", m365: "Microsoft 365" }[v] || (v || "");
+}
+// The product-first view: one entry per product with its sims, each tagged with how it is delivered.
+function buildProducts({ manifest, logVariety = [], includeSingleEvent = true } = {}) {
+  const known = new Set(productsList(manifest).map(p => p.id));
+  const items = [];
+  for (const s of (manifest && manifest.scenarios) || []) {
+    items.push({
+      id: s.id, name: cleanName(s.title), title: s.title, delivery: "vm",
+      product: known.has(s.product) ? s.product : "endpoint", expectedDetection: expectedOf(s),
+      source: "Detection Pack", category: s.category || null,
+    });
+  }
+  for (const e of logVariety || []) {
+    items.push({
+      id: e.id, name: e.title, title: e.title, delivery: "logs",
+      product: known.has(e.product) ? e.product : (e.category === "firewall" ? "firewall" : e.category === "m365" ? "xdr" : "ai-defense"),
+      expectedDetection: expectedOf(e), source: vendorLabel(e.vendor), category: e.category || null,
+    });
+  }
+  if (includeSingleEvent) items.push({ ...AI_SINGLE_EVENT });
+  const products = productsList(manifest).map(p => {
+    const mine = items.filter(i => i.product === p.id);
+    const vm = mine.filter(i => i.delivery === "vm").length;
+    const logs = mine.filter(i => i.delivery === "logs").length;
+    const single = mine.filter(i => i.delivery === "single").length;
+    const dim = p.id in DIM_WHEN_FEW && mine.length < DIM_WHEN_FEW[p.id];
+    return { ...p, licenseLabel: LICENSE_LABEL[p.license], count: mine.length, vm, logs, single, dim, items: mine };
+  });
+  return { products, total: items.length };
+}
 
 // ---- Attack chains (data: detect-pack/LabOpsDetect/chains/*.json) ----
 // A chain is an ordered list of steps; each step names a pack scenario (runs on the VM) OR a
@@ -395,7 +466,7 @@ function comparePackVersions(a, b) {
   return 0;
 }
 
-module.exports = { buildChainRunView, stepState, buildCatalog, buildCategories, varietyItem, loadManifest, loadAiApps, categoryScenarioIds, normalizeStatus, validateDetectRun,
+module.exports = { buildProducts, productsList, AI_SINGLE_EVENT, DEFAULT_PRODUCTS, buildChainRunView, stepState, buildCatalog, buildCategories, varietyItem, loadManifest, loadAiApps, categoryScenarioIds, normalizeStatus, validateDetectRun,
   loadChains, validateChain, buildChains, chainIds, chainsDirFor, DEFAULT_CHAINS_DIR, CHAIN_MAX_STEP_DELAY, CHAIN_MAX_TOTAL_DELAY,
   parseDetectEvidence, summarizePackReport, comparePackVersions,
   DETECT_VERBS, LANES, CATEGORY_META, CATEGORY_ORDER, LOG_MECHANISMS, STATUS_STEPS, DEFAULT_MANIFEST, DEFAULT_AI_APPS };

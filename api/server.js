@@ -4199,6 +4199,12 @@ async function runDetectCategories({ categories, targets, owner }) {
       }
     }
   }
+  // Keep a local record so Simulations → Overview can list recent runs. Local state only.
+  const ok = results.filter(r => ["ran", "detected"].includes(r.status)).length;
+  detectScheduleStore.recordRun({ kind: "vm-run", runId, owner: owner || null, startedAt: Date.now(), endedAt: Date.now(),
+    categories: wanted, targets: tgts, status: ok ? (ok < results.filter(r => r.status !== "skipped").length ? "done-with-failures" : "ran") : "error",
+    scenarios: [...new Set(results.map(r => r.scenario).filter(Boolean))],
+    results: results.map(r => ({ vmid: r.vmid, category: r.category, scenario: r.scenario || null, status: r.status })) });
   return { runId, targets: tgts, categories: wanted, results };
 }
 // ---- Attack chains: an ordered, data-driven sequence of pack scenarios (+ optional container-lane log

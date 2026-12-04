@@ -95,17 +95,13 @@ class Lab094Tests(MediaBrowserTests):
         with sync_playwright() as playwright:
             browser, page = self.login(playwright)
             page.goto(self.origin + "/#/simulations")
-            search = page.locator(".dp-bar > .dp-search")
-            search.wait_for()
-            box = search.bounding_box()
-            chip = page.locator(".dp-bar .dp-chip").first.bounding_box()
-            self.assertLessEqual(box["height"], 40, box)
-            self.assertGreaterEqual(box["height"], 34, box)
-            self.assertLessEqual(box["width"], 280, box)
-            # Same row and height as the chips.
-            self.assertLess(abs(box["height"] - chip["height"]), 2, (box, chip))
-            self.assertLess(abs((box["y"] + box["height"] / 2) - (chip["y"] + chip["height"] / 2)), 6)
-            self.assertGreater(chip["x"], box["x"] + box["width"] - 1)
+            # Simulations IA v2 replaced the category search and filter chips with the product rail.
+            rail = page.locator("#simDpRail")
+            page.locator("#simDpRail a").first.wait_for()
+            # The old category grid (with its search) stays in the page but hidden until phase 2 removes it.
+            self.assertFalse(page.locator(".dp-bar > .dp-search").is_visible())
+            self.assertGreaterEqual(rail.locator("a").count(), 9)
+            page.locator("#simDpMain .sp-sec").first.wait_for()
             browser.close()
 
 
