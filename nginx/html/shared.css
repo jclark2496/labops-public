@@ -2512,9 +2512,29 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .btn.hm-big{min-height:3.1rem;padding:0 1.4rem;font-size:1.02rem;font-weight:600;border-radius:12px;gap:.6rem;box-shadow:0 4px 14px color-mix(in srgb,var(--cobalt) 30%,transparent)}
 .btn.hm-big:disabled{box-shadow:none}
 .btn.hm-big .hm-i{width:1.15rem;height:1.15rem}
-.hm-prog{display:block;width:15rem;height:6px;border-radius:999px;background:var(--s3);overflow:hidden}
-.hm-prog i{display:block;height:100%;background:var(--cobalt);transition:width .4s}
-.hm-two{display:grid;grid-template-columns:1.25fr 1fr;gap:1.1rem;margin-bottom:1.1rem}
+/* Light up Fusion while it runs: full colour with a spinner, never the faded disabled look. */
+.btn.hm-big.is-running,.btn.hm-big.is-running:hover{opacity:1;cursor:progress;filter:none;font-variant-numeric:tabular-nums;min-width:13.5rem;justify-content:center}
+.btn.hm-big.is-running{animation:hm-pulse 1.8s ease-out infinite}
+@keyframes hm-pulse{0%{box-shadow:0 0 0 0 color-mix(in srgb,var(--cobalt) 45%,transparent)}100%{box-shadow:0 0 0 12px transparent}}
+.hm-spin{width:1em;height:1em;flex:none;border-radius:50%;border:2px solid currentColor;border-right-color:transparent;animation:hm-spin .8s linear infinite}
+@keyframes hm-spin{to{transform:rotate(360deg)}}
+@media (prefers-reduced-motion:reduce){.hm-spin{animation-duration:2.4s}.btn.hm-big.is-running{animation:none}}
+.hm-hero .side small.hm-running{color:var(--dim)}
+.hm-step .n .hm-spin{width:.8rem;height:.8rem}
+.hm-step .n.ok{background:var(--ok);color:var(--s1)}
+.hm-step .n.ok .hm-i{width:.8rem;height:.8rem;stroke-width:3}
+.hm-step{font-variant-numeric:tabular-nums}
+.hm-step.is-run{border-color:color-mix(in srgb,var(--cobalt) 45%,transparent);background:linear-gradient(90deg,color-mix(in srgb,var(--cobalt) 15%,var(--s2)) var(--p,0%),var(--s2) var(--p,0%));transition:background .4s}
+.hm-step.is-done{border-color:color-mix(in srgb,var(--ok) 40%,transparent)}
+.hm-step.is-done .hm-st{color:var(--ok);background:var(--ok-bg)}
+.hm-step.is-skip .hm-st,.hm-step.is-muted .hm-st{color:var(--dim);background:color-mix(in srgb,var(--text) 7%,transparent)}
+.hm-step.is-skip>:not(.hm-st){opacity:.7}
+.hm-step.is-bad{border-color:color-mix(in srgb,var(--bad) 40%,transparent)}
+.hm-step.is-bad .hm-st{color:var(--bad);background:color-mix(in srgb,var(--bad) 10%,transparent)}
+.hm-livechip{display:inline-flex;align-items:center;gap:.35rem;font-size:.72rem;font-weight:600}
+.hm-livechip .hm-spin{width:.7rem;height:.7rem;border-width:1.5px}
+.hm-bad{color:var(--bad)}
+.hm-two{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:1.1rem;margin-bottom:1.1rem}
 .hm-two .sp-sec{margin:0}
 .hm-schedrow{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap}
 .hm-seg{display:inline-flex;border:1px solid var(--line-strong);border-radius:10px;padding:3px;background:var(--s2);gap:2px}
@@ -2523,11 +2543,11 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .hm-schedrow input.hm-time,.hm-time{width:auto;flex:none;font:500 .85rem/1 var(--mono);padding:.45rem .55rem;border-radius:8px;border:1px solid var(--line-strong);background:var(--s1);color:var(--text);color-scheme:light dark}
 .hm-next{display:flex;align-items:center;gap:.5rem;margin-top:.95rem;color:var(--dim);font-size:.88rem;flex-wrap:wrap}
 .hm-next b{color:var(--text);font-weight:600}
-.hm-kv{display:grid;grid-template-columns:auto auto auto;justify-content:space-between;gap:1.2rem;margin:0}
+.hm-kv{display:grid;grid-template-columns:repeat(3,minmax(0,auto));justify-content:space-between;gap:1.2rem;margin:0}
 .hm-kv div{display:flex;flex-direction:column;gap:.3rem}
 .hm-kv dt{white-space:nowrap;font-size:.75rem;color:var(--faint);text-transform:uppercase;letter-spacing:.07em;font-weight:600}
-.hm-kv dd{margin:0;font-size:.95rem;white-space:nowrap;font-weight:600;font-variant-numeric:tabular-nums}
-.hm-kv dd small{display:block;white-space:nowrap;font-weight:400;color:var(--dim);font-size:.8rem;margin-top:.15rem}
+.hm-kv dd{margin:0;font-size:.95rem;min-width:0;overflow-wrap:anywhere;font-weight:600;font-variant-numeric:tabular-nums}
+.hm-kv dd small{display:block;font-weight:400;color:var(--dim);font-size:.8rem;margin-top:.15rem}
 .hm-note{margin:.9rem 0 0;font-size:.82rem;color:var(--dim)}
 .hm-note.warn{color:var(--warn)}
 .hm-strip{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:.8rem}
@@ -2616,7 +2636,7 @@ details.setting-group>.toggle { margin-inline:1rem; }
   .hm-hero .side{align-items:flex-start}
   .hm-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
-.hm-schedrow input.hm-time{width:9.5rem}
+.hm-schedrow input.hm-time{width:14.5rem;max-width:100%}
 
 /* ---------- Easy sign-in: passkeys, remembered devices, Tailscale auto-login ---------- */
 .login-remember { margin-top:-.125rem; font-size:.9rem; }

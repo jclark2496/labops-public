@@ -15,6 +15,14 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 - Anything still running, queued or needing you (a manual check, an outcome LabOps couldn't confirm, a clone the Library is still deploying) has no **×**, and **Clear all** leaves it in place and says how many it kept.
 - LabOps still keeps only the newest 200 items, so older finished ones drop off on their own. Clearing only tidies Activity; the audit log records each clear and is never cleared.
 
+### Light up Fusion shows its progress clearly
+- While **Light up Fusion** runs, its button stays in full colour with a spinner and a count (**Sending… 18/65**) instead of looking disabled. The two steps show where the run is: **Organization** is ticked when done or marked skipped when it is up to date, and **Log sims** fills up as sims are sent, with the count inside it. The separate progress bar is gone.
+- **Last run** shows the run in progress (when it started, how many sims were sent and accepted, and which product is being sent) and then the summary. There is no Stop: a run cannot be cancelled once it starts.
+- The step tooltips open below the steps, so they no longer cover the text above, and the Schedule date and time field shows the full date and time.
+
+### Light up runs appear in Activity
+- Every finished Light up Fusion run, manual or scheduled, is now listed in **Activity** with its result and a short summary. **View in Activity** on Demo data opens that run. The last run from before this update is listed too, and a run can be cleared like any other finished item.
+
 ## 1.2.1
 
 ### Getting started remembers simulation setup everywhere
