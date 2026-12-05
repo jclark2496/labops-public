@@ -750,6 +750,19 @@ body { -webkit-font-smoothing:antialiased; }
 .activity-event:only-of-type { border-radius:var(--r-m); }
 .activity-event header { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:baseline; gap:.75rem; }
 .activity-event .task-when { font-variant-numeric:tabular-nums; }
+/* Clearing Activity: a quiet x per finished item (shown on hover or focus) and Clear all with a confirm popover. */
+.activity-event .task-end { display:inline-flex; align-items:center; gap:.35rem; }
+.activity-clear { display:grid; place-items:center; width:1.75rem; height:1.75rem; margin:-.35rem -.45rem -.35rem 0; padding:0; border:0; border-radius:var(--r-s); background:none; color:var(--faint); opacity:0; transition:opacity .12s, background-color .12s, color .12s; cursor:pointer; }
+.activity-clear .ico { width:1rem; height:1rem; }
+.activity-event:hover .activity-clear, .activity-event:focus-within .activity-clear, .activity-clear:focus-visible { opacity:1; }
+.activity-clear:hover { background:color-mix(in srgb,var(--text) 10%,transparent); color:var(--text); }
+@media (hover:none) { .activity-clear { opacity:1; } }
+.activity-tools { position:relative; display:flex; align-items:center; gap:.5rem; }
+.activity-tools[hidden] { display:none; }
+.activity-confirm { position:absolute; top:calc(100% + .5rem); right:0; z-index:30; width:min(19rem,calc(100vw - 2rem)); padding:.9rem 1rem; border:1px solid var(--line-strong); border-radius:var(--r-m); background:var(--s2); box-shadow:var(--shadow); }
+.activity-confirm[hidden] { display:none; }
+.activity-confirm p { margin:0 0 .75rem; color:var(--text); font-size:.9rem; line-height:1.45; }
+.activity-confirm .actions { display:flex; justify-content:flex-end; gap:.5rem; }
 .task-meta { display:flex; align-items:center; flex-wrap:wrap; gap:.25rem .55rem; color:var(--dim); font-size:.8125rem; overflow-wrap:anywhere; }
 .task-meta .chip { line-height:1.4; white-space:normal; }
 .task-message { margin:0; max-width:76ch; color:var(--dim); font-size:.9rem; overflow-wrap:anywhere; }

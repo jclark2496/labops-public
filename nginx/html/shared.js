@@ -2358,6 +2358,40 @@ function activityLog(progress, message, check) {
   return `<details class="task-log"><summary>${check ? "Original installation log" : "Job log"}</summary>
     ${history}${text.trim() ? `<pre>${esc(text)}</pre>` : ""}</details>`;
 }
+/* Clearing Activity (owner only). The server decides what is finished; running, queued and
+   unresolved items never get a clear button and Clear all leaves them in place. */
+const activityClearable = (t) => t.clearable === true && !isActive(t) && !needsAttention(t);
+function closeActivityConfirm() {
+  const pop = $("#activityClearConfirm");
+  if (!pop || pop.hidden) return;
+  pop.hidden = true;
+  $("#activityClearAll").setAttribute("aria-expanded", "false");
+}
+function openActivityConfirm() {
+  const finished = state.tasks.filter(activityClearable).length, kept = state.tasks.length - finished;
+  if (!finished) return;
+  $("#activityClearText").textContent = `Clear ${plural(finished, "finished item")}?` + (kept ? ` ${kept} still running or needing you will stay.` : "");
+  $("#activityClearConfirm").hidden = false;
+  $("#activityClearAll").setAttribute("aria-expanded", "true");
+  $("#activityClearConfirm [data-activity-clear-all]").focus();
+}
+async function clearActivity(id, button) {
+  if (button) button.disabled = true;
+  try {
+    const result = await api("/activity/clear", { method: "POST", body: JSON.stringify(id ? { id } : { all: true }) });
+    closeActivityConfirm();
+    if (id) state.tasks = state.tasks.filter((t) => t.id !== id);
+    else state.tasks = state.tasks.filter((t) => !activityClearable(t));
+    renderActivity();
+    renderChrome();
+    if (id) notice("Cleared from Activity.");
+    else notice(`Cleared ${plural(result.cleared, "item")}.` + (result.kept ? ` Kept ${result.kept} still running or needing you.` : ""));
+    if (!id) $("#activityClearAll").focus();
+  } catch (error) {
+    if (button?.isConnected) button.disabled = false;
+    notice(error.message, "error");
+  }
+}
 function renderActivity() {
   const rows = state.tasks, root = $("#taskList");
   const groups = [
@@ -2366,6 +2400,11 @@ function renderActivity() {
     ["Finished", rows.filter((t) => !isActive(t) && !needsAttention(t)), "finished"],
   ];
   $("#activitySummary").innerHTML = groups.map(([label, list, kind]) => `<div><span><i class="dot ${kind}"></i>${label}</span><strong>${list.length}</strong></div>`).join("");
+  const canClear = state.role === "owner", clearable = canClear ? rows.filter(activityClearable).length : 0;
+  $("#activityTools").hidden = !canClear || !rows.length;
+  $("#activityClearAll").disabled = !clearable;
+  $("#activityClearAll").title = clearable ? "" : "Nothing finished to clear";
+  if (!clearable) closeActivityConfirm();
   if (!rows.length)
     return updateMarkup(root, empty("No activity yet", state.role === "operator" ? "Your power actions will appear here." : "VM operations and their results appear here."));
   const card = (t) => {
@@ -2388,7 +2427,8 @@ function renderActivity() {
     const target = t.vmid == null ? "" : `<span>${subject} ${esc(t.vmid)}${t.targetVmid ? " → " + esc(t.targetVmid) : ""}</span>`;
     const actor = t.requestedBy ? `<span>By ${esc(t.requestedBy)}</span>` : "";
     return `<article class="task activity-event${ambiguous ? " attention" : ""}" data-task-id="${esc(t.id)}" data-op="${esc(t.operation)}" data-status="${esc(statusLabel)}">
-      <header><h3>${esc(opTitle(t))}</h3><time class="task-when" datetime="${esc(t.createdAt)}" title="${esc(new Date(t.createdAt).toLocaleString())}">${esc(ago(t.createdAt))}</time></header>
+      <header><h3>${esc(opTitle(t))}</h3><span class="task-end"><time class="task-when" datetime="${esc(t.createdAt)}" title="${esc(new Date(t.createdAt).toLocaleString())}">${esc(ago(t.createdAt))}</time>${canClear && activityClearable(t)
+        ? `<button type="button" class="activity-clear" data-clear-activity="${esc(t.id)}" data-tip="Clear from Activity" aria-label="Clear ${esc(opTitle(t))} from Activity"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button>` : ""}</span></header>
       <div class="task-meta"><span class="chip ${statusClass}">${esc(friendly)}</span>${target}${actor}</div>
       ${message ? `<p class="task-message">${message}</p>` : ""}${sophosObservation}
       ${isActive(t) || needsAttention(t) ? '<p class="task-message">Until the outcome is confirmed, do not repeat the operation.</p>' : ""}
@@ -6945,6 +6985,7 @@ $("#sheet").addEventListener("input", (event) => {
   if (el.id && el.id !== "vmAccountProfile" && el.type !== "checkbox" && el.type !== "password") state.drafts[el.id] = el.value;
 });
 document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && !$("#activityClearConfirm").hidden) { event.preventDefault(); closeActivityConfirm(); $("#activityClearAll").focus(); return; }
   if (event.key === "Escape" && !$("#navMenu").hidden) {
     closeAccountMenu();
     $("#navBtn").focus();
@@ -7060,6 +7101,15 @@ $("#setupForm").onsubmit = createAdministrator;
 $("#credentialForm").onsubmit = saveGuestCredential;
 $("#newGuestProfile").onclick = () => openGuestProfile();
 document.addEventListener("click", (event) => { if (event.target.closest("[data-new-signin]")) openGuestProfile(); });
+// Activity: clear one finished item, or all of them after a confirm popover.
+document.addEventListener("click", (event) => {
+  const el = event.target.closest?.("[data-clear-activity], [data-activity-clear-all], [data-activity-clear-cancel], #activityClearAll");
+  if (!el) { if (!event.target.closest?.("#activityClearConfirm")) closeActivityConfirm(); return; }
+  if (el.matches("[data-clear-activity]")) return clearActivity(el.dataset.clearActivity, el);
+  if (el.matches("[data-activity-clear-all]")) return clearActivity(null, el);
+  if (el.matches("[data-activity-clear-cancel]")) { closeActivityConfirm(); return $("#activityClearAll").focus(); }
+  return $("#activityClearConfirm").hidden ? openActivityConfirm() : closeActivityConfirm();
+});
 $("#sheet").addEventListener("submit", (event) => {
   if (event.target.id === "installRunForm") { event.preventDefault(); askInstall(event.target); return; }
   if (event.target.id === "installerAddForm") { event.preventDefault(); submitInstallerAdd(event.target); }
