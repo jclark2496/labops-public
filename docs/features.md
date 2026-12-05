@@ -119,6 +119,7 @@ Profiles named **Unmanaged** and **Managed** are labels only. An Activity label 
 
 - **People** (under System): **Owner** and **Operator** roles. Operators are assigned specific machines. Owners can add a user, reset a password, sign out a user's sessions and disable a user.
 - Sessions use HttpOnly cookies with CSRF protection, and end after **30 minutes idle** or **8 hours** in total.
+- **Passkeys & devices** (account menu): add, rename and remove passkeys, and sign in with one on a stable HTTPS name. **Remember this device for 30 days** keeps a browser signed in (sliding, revocable from the device list). Owners can also switch on **Tailscale auto-login** (off by default) under System → People. See the README, "Passkeys and easy sign-in".
 - **Activity** lists every confirmed change and its outcome, grouped into **needs you**, **in progress** and **finished**. A task that needs a manual check says what to verify.
 - Every accepted change is a durable asynchronous task. If an outcome is ambiguous, it is marked `manual-reconciliation` and is never repeated automatically.
 
