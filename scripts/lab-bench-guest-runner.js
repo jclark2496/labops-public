@@ -12,7 +12,7 @@ const { validateDetectRun, loadManifest, chainIds, parseDetectEvidence } = detec
 const { normalizeAccountEvidence, diagnosticExit } = require("./guest-diagnostics.js");
 // An uploaded installer: /…/installers/<item id>/installer.<type>, nothing else.
 const INSTALLER_FILE = /^\/[A-Za-z0-9_.\/-]{0,300}\/installers\/[0-9a-f-]{36}\/installer\.(msi|exe|ps1|deb|rpm|sh)$/;
-const DETECT_JOBS = new Set(["run-detections", "software-labops-detect"]);
+const DETECT_JOBS = new Set(["run-detections", "software-labops-detect", "session-check"]);
 function detectScenarioIds() { try { return loadManifest().scenarios.map(s => s.id); } catch { return []; } }
 function detectChainIds() { try { return chainIds ? chainIds() : []; } catch { return []; } }
 const HOST_KEY = /^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|ssh-rsa) ([A-Za-z0-9+/]{40,1200}={0,2})$/;
@@ -27,7 +27,7 @@ function readInput() {
   if (![undefined, "windows", "linux"].includes(value.os)) throw new Error("invalid bounded guest job");
   if (value.os === "linux" && !["sign-in-check", "sophos-install", "software-install", "vm-accounts"].includes(value.jobType)) throw new Error("this job is not available for Linux guests");
   if (!Array.isArray(value.options) || value.options.length > OPTIONS.size || new Set(value.options).size !== value.options.length || value.options.some(item => !OPTIONS.has(item))) throw new Error("invalid Lab Bench option set");
-  if (!["lab-bench-configure", "template-preparation", "sign-in-check", "sophos-install", "software-install", "run-detections", "software-labops-detect", "vm-accounts"].includes(value.jobType || "lab-bench-configure")) throw new Error("invalid bounded guest job type");
+  if (!["lab-bench-configure", "template-preparation", "sign-in-check", "sophos-install", "software-install", "run-detections", "software-labops-detect", "session-check", "vm-accounts"].includes(value.jobType || "lab-bench-configure")) throw new Error("invalid bounded guest job type");
   if (value.jobType === "sophos-install") {
     // The installer links carry a registration token. They go to the guest and nowhere else.
     const link = (text) => text === "" || (typeof text === "string" && text.length <= 2048 && /^https:\/\/[^\s'"`$]+$/.test(text)) || (process.env.NODE_ENV === "test" && /^http:\/\/127\.0\.0\.1:\d+\/[^\s'"`$]*$/.test(text));
@@ -50,7 +50,7 @@ function readInput() {
   }
   if (DETECT_JOBS.has(value.jobType)) {
     // Detection Pack jobs are Windows-only, carry no Lab Bench options, and (for run-detections) are
-    // validated by the same allowlist-driven checker the API uses. software-labops-detect only installs.
+    // validated by the same allowlist-driven checker the API uses. software-labops-detect only installs; session-check only reads.
     if (value.os === "linux") throw new Error("this job is not available for Linux guests");
     if (value.options.length) throw new Error("a Detection Pack job takes no Lab Bench options");
     if (value.jobType === "run-detections") value.detect = validateDetectRun(value.detect, detectScenarioIds(), detectChainIds());
@@ -290,6 +290,8 @@ async function ansible(input, tunnel) {
   // Detection runs capture the playbook output so the pack's own result (carried in one debug line that holds
   // no secrets; the pack task itself is no_log) can be reported back, and a failure can be classified.
   if (input.jobType === "run-detections") return playbook(input, tunnel, "run-detections-windows.yml", undefined, true);
+  // Read-only: who is signed in at the console and whether it is locked. Signs nobody in, changes nothing.
+  if (input.jobType === "session-check") return playbook(input, tunnel, "session-check-windows.yml", undefined, true);
   if (input.jobType === "sophos-install") return playbook(input, tunnel, input.os === "linux" ? "sophos-install-linux.yml" : "sophos-install-windows.yml");
   if (input.options.length) await playbook(input, tunnel, "lab-bench-configure.yml");
   if (input.jobType === "template-preparation") await playbook(input, tunnel, "generalize-windows.yml", "GENERALIZE WINDOWS GUEST labops-target");

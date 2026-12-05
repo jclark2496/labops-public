@@ -3866,7 +3866,7 @@ function runGuestRunnerOnce(payload, phase, timeoutMs, progressTask) {
       let row;
       try { row = JSON.parse(raw); } catch { return stop("result-invalid"); }
       if (!row || typeof row.phase !== "string" || typeof row.status !== "string" || terminal) return stop("result-invalid");
-      if (row.phase === "detect-report" && ["run-detections", "software-labops-detect"].includes(payload.jobType) && typeof row.status === "string" && row.status.length <= 8000 && Object.keys(row).length === 2) {
+      if (row.phase === "detect-report" && ["run-detections", "software-labops-detect", "session-check"].includes(payload.jobType) && typeof row.status === "string" && row.status.length <= 8000 && Object.keys(row).length === 2) {
         detectReport = row.status; return;
       }
       if (Object.hasOwn(guestProgress, row.phase)) {
@@ -3936,7 +3936,7 @@ function runGuestRunnerOnce(payload, phase, timeoutMs, progressTask) {
         const failed = failure(event.status === "unverified" && code !== 0 && Object.keys(event).length === 3 &&
           diagnosticExit(event.diagnostic) === code ? event.diagnostic : "execution-unknown");
         // A failed Detection Pack job can still carry the pack's own status (for example module-missing).
-        return finish(detectReport && ["run-detections", "software-labops-detect"].includes(payload.jobType) ? { ...failed, report: detectReport } : failed);
+        return finish(detectReport && ["run-detections", "software-labops-detect", "session-check"].includes(payload.jobType) ? { ...failed, report: detectReport } : failed);
       }
       if (phase === "sign-in" && (Object.keys(event).length !== 2 || !["accepted","rejected","unreachable"].includes(event.status)))
         return finish(failure("result-invalid"));
@@ -4331,6 +4331,60 @@ async function dispatchDetectJob(detect, vmid = defaultDetectVmid()) {
     { jobType: "run-detections", vmid: target.id, options: [], ...target.connection, providers: {}, detect: { ...detect, vmid: target.id },
       fixtureUrl: TEST_GUEST_FIXTURE_URL || undefined }, "runner-complete", 13 * 60 * 1000);
 }
+/* ---------- Console session check (read-only) ----------
+   Detection Pack scenarios act in the VM's interactive session, so they need someone signed in and the screen
+   unlocked. This asks the guest, over the same WinRM path as the other bounded guest jobs, who is signed in at
+   the console and whether it is locked. It signs nobody in and changes nothing. The latest answer per VM is kept
+   in memory for the Live attacks page; a run asks again first when the answer is more than two minutes old. */
+const guestSession = require("./guest-session.js");
+const sessionCache = new Map(); // vmid -> view (see guest-session.js)
+const sessionChecks = new Map(); // vmid -> in-flight check
+const SESSION_FRESH_MS = 2 * 60 * 1000, SESSION_CHECK_TIMEOUT_MS = 90 * 1000;
+// make preview: a synthetic console so the page can be shown without a guest. Nothing is contacted.
+const previewSessionFor = vmid => vmid === 201 ? { state: "active", user: "BUILD\\runner", domain: "BUILD", locked: false, sessionCount: 1 }
+  : vmid === 202 ? { state: "locked", user: "QA\\tester", domain: "QA", locked: true, sessionCount: 1 }
+  : { state: "signed-out", user: null, domain: "", locked: false, sessionCount: 0 };
+async function runSessionCheck(vmid) {
+  const checkedAt = new Date().toISOString();
+  if (PREVIEW) { await new Promise(r => setTimeout(r, 400)); return guestSession.sessionView(previewSessionFor(vmid), { checkedAt }); }
+  let target = null, reason = null;
+  try { target = await resolveDetectTarget(vmid); }
+  catch (e) { reason = e.status && e.status < 500 ? e.message : "LabOps could not connect to this VM."; }
+  if (!target && !reason) reason = "The VM must be running, set up as Windows, and have a saved sign-in in Guest setup.";
+  if (!target) return guestSession.sessionView(null, { checkedAt, reason });
+  const event = await runGuestRunnerOnce({ jobType: "session-check", vmid: target.id, options: [], ...target.connection, providers: {},
+    fixtureUrl: TEST_GUEST_FIXTURE_URL || undefined }, "runner-complete", SESSION_CHECK_TIMEOUT_MS);
+  const classified = detectEventOk(event) ? guestSession.classifySessionReport(parseReportText(event.report)) : null;
+  return classified ? guestSession.sessionView(classified, { checkedAt })
+    : guestSession.sessionView(null, { checkedAt, reason: "The session check did not finish. Check the VM's sign-in and connection in Guest setup." });
+}
+// maxAgeMs > 0 reuses a recent answer. Never throws: a failed check is reported as "Not checked" with a reason.
+async function checkConsoleSession(vmid, { maxAgeMs = 0 } = {}) {
+  const cached = sessionCache.get(vmid);
+  if (cached && maxAgeMs > 0 && cached.state !== "unknown" && Date.now() - Date.parse(cached.checkedAt) < maxAgeMs) return cached;
+  if (sessionChecks.has(vmid)) return sessionChecks.get(vmid);
+  const pending = runSessionCheck(vmid)
+    .catch(() => guestSession.sessionView(null, { checkedAt: new Date().toISOString(), reason: "The session check could not run." }))
+    .then(view => { sessionCache.set(vmid, view); return view; })
+    .finally(() => sessionChecks.delete(vmid));
+  sessionChecks.set(vmid, pending);
+  return pending;
+}
+// Before a run: check each target's console and say, per VM, what a person should fix. Non-blocking: the run
+// still goes ahead, because some scenarios do not need the desktop. waitMs bounds how long a run waits for it.
+async function preRunSessionCheck(vmids, { waitMs = 30000 } = {}) {
+  const names = new Map();
+  try { for (const t of (await detectTargets()).targets) names.set(t.vmid, t.name); } catch {}
+  let timer;
+  const timeout = new Promise(resolve => { timer = setTimeout(() => resolve(null), waitMs); });
+  try {
+    return await Promise.all([...new Set(vmids)].map(async vmid => {
+      const view = (await Promise.race([checkConsoleSession(vmid, { maxAgeMs: SESSION_FRESH_MS }), timeout])) || guestSession.sessionView(null, { reason: "The session check took too long." });
+      const name = names.get(vmid) || ("VM " + vmid);
+      return { vmid, name, state: view.state, label: view.label, user: view.user, checkedAt: view.checkedAt, warning: guestSession.preRunWarning(name, view) };
+    }));
+  } finally { clearTimeout(timer); }
+}
 // runGuest for the pilot flow ONLY: owner-gated, default-target-only, pack-scenario-only, test-lab acknowledged.
 async function runDetectionsOnGuest(job, { scenario, owner }) {
   try {
@@ -4504,7 +4558,9 @@ async function fusionResultsReadback() {
     detections = sophos.detectionSearch ? await sophos.detectionSearch({ tenantId: tenant.id, since, limit: 500 }) : [];
   } catch (e) {
     return { ...fusionReadback.buildReadback({ sims, runs, detections: [], checkedAt, aiRun, chainStepSim, nowMs }),
-      tenant, connected: true, queried: false, error: String((e && e.message) || e).slice(0, 200) };
+      tenant, connected: true, queried: false, error: String((e && e.message) || e).slice(0, 400),
+      // What Sophos said, already sanitized in sophos.js (status, error code and a short message; never secrets).
+      errorCode: (e && e.upstream && e.upstream.code) || null, errorStatus: (e && e.upstream && e.upstream.status) || null };
   }
   return { ...fusionReadback.buildReadback({ sims, runs, detections, checkedAt, window: { since, until: checkedAt }, aiRun, chainStepSim, nowMs }),
     tenant, connected: true, queried: true, detectionCount: detections.length };
@@ -4538,7 +4594,7 @@ async function liveTargets() {
   const targets = base.targets.map(t => {
     const state = report && report.instances && report.instances[t.vmid] && report.instances[t.vmid].state;
     const agent = PREVIEW ? "enrolled" /* make preview: synthetic agent */ : state === "enrolled" ? "enrolled" : state === "not-enrolled" ? "missing" : "unknown";
-    return { ...t, agent, busy: vmBusy.get(t.vmid) || (t.packBusy === "install" ? { kind: "pack", label: "install" } : null) }; // a quick pack check does not make a VM busy
+    return { ...t, agent, session: sessionCache.get(t.vmid) || null, busy: vmBusy.get(t.vmid) || (t.packBusy === "install" ? { kind: "pack", label: "install" } : null) }; // a quick pack check does not make a VM busy
   });
   return { targets, default: base.default, defaultTarget: base.defaultTarget, serverNow: Date.now() };
 }
@@ -4572,6 +4628,8 @@ async function runDetectCategories({ categories, targets, owner, scenarios }) {
   }
   const catOf = id => ((manifest.scenarios || []).find(x => x.id === id) || {}).category || null;
   for (const scenarioId of pickedScenarios) jobs.push({ category: catOf(scenarioId), scenarioId });
+  // Read-only: is someone signed in and the screen unlocked on each target? Reported, never blocking.
+  const session = jobs.some(j => j.scenarioId) ? await preRunSessionCheck(tgts) : [];
   for (const vmid of tgts) {
     for (const { category: cat, scenarioId } of jobs) {
       if (!scenarioId) { results.push({ vmid, category: cat, status: "skipped" }); continue; }
@@ -4598,8 +4656,9 @@ async function runDetectCategories({ categories, targets, owner, scenarios }) {
   detectScheduleStore.recordRun({ kind: "vm-run", runId, owner: owner || null, startedAt: Date.now(), endedAt: Date.now(),
     categories: wanted, targets: tgts, status: ok ? (ok < results.filter(r => r.status !== "skipped").length ? "done-with-failures" : "ran") : "error",
     scenarios: [...new Set(results.map(r => r.scenario).filter(Boolean))],
-    results: results.map(r => ({ vmid: r.vmid, category: r.category, scenario: r.scenario || null, status: r.status })) });
-  return { runId, targets: tgts, categories: wanted, results };
+    results: results.map(r => ({ vmid: r.vmid, category: r.category, scenario: r.scenario || null, status: r.status })),
+    ...(session.some(x => x.warning) ? { sessionWarnings: session.filter(x => x.warning).map(x => ({ vmid: x.vmid, state: x.state })) } : {}) });
+  return { runId, targets: tgts, categories: wanted, results, session, sessionWarnings: session.map(x => x.warning).filter(Boolean) };
 }
 // ---- Attack chains: an ordered, data-driven sequence of pack scenarios (+ optional container-lane log
 // steps) run as ONE story on one host. The VM steps run inside a single run-detections guest job (pack
@@ -7771,6 +7830,17 @@ async function handleRequest(req, res) {
         audit("simulations.detect_cleanup", { username: owner.username, vmid, ran: !!event });
         return send(res, 200, { status: event ? detectCatalog.normalizeStatus("ran") : "prepared", vmid });
       }
+      if (path === "/sophos/simulations/live/session") {
+        // Owner-only, read-only: who is signed in at this VM's console, and is it locked. Creates no sign-ins.
+        if (!simulationOptions.ownerEligible(owner.username)) throw err(403, "Owner access required");
+        const vmid = require("./sim-settings.js").validVmid(input.vmid);
+        if (!vmid) throw err(400, "Choose a VM");
+        const { vm } = await guestTarget("vm", vmid);
+        if ((await detectTargetOs(vm)) === "linux") throw err(409, "The console session check is for Windows VMs.");
+        const view = await checkConsoleSession(vmid);
+        audit("simulations.session_check", { username: owner.username, vmid, state: view.state });
+        return send(res, 200, { vmid, session: view });
+      }
       if (path === "/sophos/simulations/detect-pack/install" || path === "/sophos/simulations/detect-pack/probe") {
         // Owner-only. Install/update copies the bundled pack with the software-labops-detect role; probe reads
         // the installed version. Both run in the background; the page polls .../targets for packBusy.
@@ -7802,9 +7872,10 @@ async function handleRequest(req, res) {
         if (!targets.length) throw err(400, "Choose at least one target");
         if (!simulationOptions.ownerEligible(owner.username)) throw err(403, "Owner access required");
         vmBusy.assertFree(targets); // answer 409 now, not inside the background run
+        const session = await preRunSessionCheck(targets); // read-only, non-blocking: says when nobody is signed in or it is locked
         audit("simulations.detect_chain_run", { username: owner.username, chains, targets });
         runDetectChainsGuarded({ chains, targets, owner: owner.username }).catch(() => audit("simulations.detect_chain_error", { chains, targets }));
-        return send(res, 202, { status: "running", chains, targets });
+        return send(res, 202, { status: "running", chains, targets, session, sessionWarnings: session.map(x => x.warning).filter(Boolean) });
       }
       if (path === "/sophos/simulations/detect-pack/schedules" && req.method === "POST") {
         const valid = detectSchedules.validateSchedule(input, { categoryIds: detectCategoryIds(), chainIds: detectChainIds() });

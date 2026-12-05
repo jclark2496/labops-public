@@ -434,7 +434,7 @@ function validateDetectRun(input, scenarioIds, chainIdList) {
 // run-detections, LABOPS_SOFTWARE_LABOPS_DETECT_<b64> for the install role). A failed run-detections task
 // prints "Detection Pack status=<status>" instead (the pack helper reports module-missing when the pack
 // is not on the VM, even after its self-heal backup). Normalize all of that into one small record.
-const DETECT_MARKERS = { "run-detections": "LABOPS_RUN_DETECTIONS_", "software-labops-detect": "LABOPS_SOFTWARE_LABOPS_DETECT_" };
+const DETECT_MARKERS = { "run-detections": "LABOPS_RUN_DETECTIONS_", "software-labops-detect": "LABOPS_SOFTWARE_LABOPS_DETECT_", "session-check": "LABOPS_SESSION_CHECK_" };
 function parseDetectEvidence(output, jobType) {
   const text = String(output || "");
   const markers = jobType && DETECT_MARKERS[jobType] ? [DETECT_MARKERS[jobType]] : Object.values(DETECT_MARKERS);

@@ -27,7 +27,7 @@ COPY --chown=node:node api/sophos.js api/fusion-policies.js api/fusion-controls.
 COPY --chown=node:node api/ai-activity.js api/ai-http-ingest.js api/ai-pilot.js api/fusion-simulations.js ./
 COPY --chown=node:node api/fusion-pilot.js ./
 COPY --chown=node:node api/sim/ ./sim/
-COPY --chown=node:node api/fusion-batch-evidence.js ./
+COPY --chown=node:node api/fusion-batch-evidence.js api/guest-session.js ./
 COPY --chown=node:node api/detect-pack-catalog.js api/detect-pack-install.js api/detect-schedules.js api/container-log-variety.js api/fusion-readback.js api/fusion-licenses.js api/sim-settings.js api/demo-data.js ./
 COPY --chown=node:node api/version.js api/updates.js api/preview-sophos.js ./
 COPY --chown=node:node api/media.js ./
@@ -65,6 +65,9 @@ COPY --chown=node:node proxmox/ansible/files/software_install.sh proxmox/ansible
 COPY --chown=node:node api/detect-pack-catalog.js /scripts/detect-pack-catalog.js
 COPY --chown=node:node proxmox/ansible/software-labops-detect-windows.yml proxmox/ansible/run-detections-windows.yml /proxmox/ansible/
 COPY --chown=node:node proxmox/ansible/files/labops_detect.ps1 /proxmox/ansible/files/
+# Console session check (read-only): who is signed in at a VM's console, and is it locked.
+COPY --chown=node:node proxmox/ansible/session-check-windows.yml /proxmox/ansible/
+COPY --chown=node:node proxmox/ansible/files/session_check.ps1 /proxmox/ansible/files/
 COPY --chown=node:node detect-pack/ /detect-pack/
 USER node
 EXPOSE 3000

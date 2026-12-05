@@ -64,8 +64,8 @@ test("runner forwards detect evidence for both detect jobs, before the terminal 
 
 test("API accepts detect-report for install jobs and keeps it on failed detect jobs", () => {
   const server = read("api/server.js");
-  assert.match(server, /row\.phase === "detect-report" && \["run-detections", "software-labops-detect"\]\.includes\(payload\.jobType\)/);
-  assert.match(server, /return finish\(detectReport && \["run-detections", "software-labops-detect"\]\.includes\(payload\.jobType\) \? \{ \.\.\.failed, report: detectReport \} : failed\);/);
+  assert.match(server, /row\.phase === "detect-report" && \["run-detections", "software-labops-detect", "session-check"\]\.includes\(payload\.jobType\)/);
+  assert.match(server, /return finish\(detectReport && \["run-detections", "software-labops-detect", "session-check"\]\.includes\(payload\.jobType\) \? \{ \.\.\.failed, report: detectReport \} : failed\);/);
 });
 
 test("version probe reports a missing pack without failing the play", () => {

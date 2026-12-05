@@ -1,0 +1,24 @@
+---
+# Read-only: who is signed in at this Windows VM's console, and is the session locked or active.
+# It signs nobody in and changes nothing; the report holds session ids, station names, user names and states.
+- name: Check the console session on the selected Windows VM
+  hosts: labops-target
+  gather_facts: false
+  tasks:
+    - name: Check the guest connection
+      ansible.windows.win_ping:
+
+    - name: Read the console sessions
+      no_log: true
+      ansible.windows.win_powershell:
+        error_action: stop
+        script: |
+          {{ lookup('ansible.builtin.file', playbook_dir + '/files/session_check.ps1') }}
+          $report = Get-LabOpsSessionReport
+          $Ansible.Result = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -Depth 5 -InputObject $report)))
+          $Ansible.Changed = $false
+      register: session_check
+
+    - name: Report the session evidence
+      ansible.builtin.debug:
+        msg: "LABOPS_SESSION_CHECK_{{ session_check.result }}"

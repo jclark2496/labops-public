@@ -141,11 +141,24 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
       if (tokenPending === pending) tokenPending = null;
     }
   }
+  /* What Sophos said about a failed call, made safe to show: its error code (letters, digits, underscores) and a
+     short message with anything token-like removed. Never the raw body, headers or the credential. */
+  const safeUpstreamText = (text, max = 200) => String(text == null ? "" : text)
+    .replace(/Bearer\s+\S+/gi, "Bearer <hidden>").replace(/[A-Za-z0-9_\-+/=.]{32,}/g, "<id>")
+    .replace(/[\u0000-\u001f\u007f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+  const safeUpstreamCode = (code) => typeof code === "string" && /^[A-Za-z][A-Za-z0-9_.-]{1,59}$/.test(code) ? code : null;
+  function upstreamFrom(response) {
+    const data = response && response.data, first = Array.isArray(data?.errors) ? data.errors[0] : null;
+    const code = safeUpstreamCode(first?.extensions?.code || data?.errorCode || (typeof data?.error === "string" ? data.error : null));
+    const message = safeUpstreamText(first?.message || data?.message || data?.error_description || (typeof data?.error === "string" ? data.error : ""));
+    return { status: response && Number.isInteger(response.status) ? response.status : null, code, message: message || null };
+  }
+  const describeUpstream = (u) => !u ? "" : [u.status ? "HTTP " + u.status : "", u.code, u.message].filter(Boolean).join(" · ");
   function checkResponse(response) {
     if (response.status === 401) throw problem("credential-rejected", "Sophos no longer accepts the saved credential. It may have expired or been removed.", 409);
     if (response.status === 403) throw problem("not-permitted", "The Sophos credential isn’t allowed to do that", 409);
     if (response.status === 429) throw problem("rate-limited", "Sophos is limiting requests right now. Try again in a minute.", 503);
-    if (response.status < 200 || response.status >= 300) throw Object.assign(problem("failed", "Sophos returned an error"), {upstreamStatus:response.status});
+    if (response.status < 200 || response.status >= 300) throw Object.assign(problem("failed", "Sophos returned an error"), {upstreamStatus:response.status, upstream: upstreamFrom(response)});
     return response.data;
   }
   /* Bind the credential, request and result to the same connection, including across token renewal. */
@@ -279,6 +292,10 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     return result;
   }
 
+  function detectionFailure(upstream) {
+    const said = describeUpstream(upstream);
+    return Object.assign(problem("failed", "Sophos could not complete the detection search" + (said ? ". Sophos said: " + said : ".")), { upstream });
+  }
   // Poll Fusion detections for the detections-first pilot (US-West GraphQL endpoint; region-independent host).
   // Returns a plain list of { id, title, createdAt, host, sensor } since the given time. Read-only.
   async function detectionSearch({ tenantId, since, host, limit = 200 }) {
@@ -290,20 +307,28 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     const clauses = ["from alert"];
     if (safeHost) clauses.push(`where hostName = '${safeHost}'`);
     const cql = `${clauses.join(" ")} earliest='${earliest}'`;
+    // `entities` is an object ({ entities: [String], relationships }) in Sophos' schema, so it needs a sub-selection.
     const query = `query LabOpsPilotDetections($in: SearchRequestInput) {
-      detectionSearch(in: $in) { status alerts { total_results list {
+      detectionSearch(in: $in) { status reason alerts { total_results list {
         id metadata { title severity created_at { seconds } }
-        entities } } } }`;
-    const body = await tenant("POST", "/graphql", { query, variables: { in: { cql_query: cql, limit, offset: 0 } } }, c);
+        entities { entities } } } } }`;
+    let body;
+    try { body = await tenant("POST", "/graphql", { query, variables: { in: { cql_query: cql, limit, offset: 0 } } }, c); }
+    catch (failure) {
+      // A refused or failed HTTP call: say what Sophos said (status, code, message), never secrets.
+      if (failure.upstream) throw detectionFailure(failure.upstream);
+      throw failure;
+    }
     if (Array.isArray(body?.errors) && body.errors.some(e =>
       ["UNAUTHENTICATED", "FORBIDDEN", "PERMISSION_DENIED", "ACCESS_DENIED"].includes(e?.extensions?.code)))
-      throw problem("not-permitted", "The Sophos credential needs permission to read detections.", 409);
+      throw Object.assign(problem("not-permitted", "The Sophos credential needs permission to read detections. In Sophos Fusion (Global Settings → Access Control → API Credentials), use a role that can run queries, such as Service Principal Read-Only or Super Admin. The Management role cannot.", 409),
+        { upstream: upstreamFrom({ status: 200, data: body }) });
     if (!body?.data || (body.errors !== undefined && (!Array.isArray(body.errors) || body.errors.length > 0)))
-      throw problem("failed", "Sophos could not complete the detection search.");
+      throw detectionFailure(upstreamFrom({ status: 200, data: body }));
     requireCurrent(c);
     const list = body.data.detectionSearch?.alerts?.list || [];
     return list.map(a => {
-      const ents = Array.isArray(a.entities) ? a.entities : [];
+      const ents = Array.isArray(a.entities?.entities) ? a.entities.entities : Array.isArray(a.entities) ? a.entities : [];
       const hostEnt = ents.find(e => typeof e === "string" && e.startsWith("hostName:"));
       return { id: a.id, title: a.metadata?.title || "", severity: a.metadata?.severity ?? null,
         createdAt: a.metadata?.created_at?.seconds ? new Date(a.metadata.created_at.seconds * 1000).toISOString() : null,
