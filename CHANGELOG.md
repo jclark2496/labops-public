@@ -3,7 +3,7 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
-## Unreleased
+## 1.3.0
 
 ### Add installer: upload a file
 - **Software → Your own → Add installer** now starts with **Upload a file**. Drop or choose a `.msi`, `.exe`, `.ps1`, `.deb`, `.rpm` or `.sh` (up to 1 GB). LabOps keeps the file, works out its SHA-256 itself, and copies it to the machine over the connection it already uses to manage it, so a machine never has to reach LabOps or the internet. The name and the operating system are filled in from the file name.
