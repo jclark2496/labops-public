@@ -718,6 +718,7 @@ const BUSY = {
   "media-download": "Downloading media", "media-delete": "Deleting a file", "disk-image-import": "Importing the disk image", "template-version": "Saving a new template version",
 };
 function opTitle(t) {
+  if (t.operation === "light-up-fusion") return t.lightUp?.trigger === "schedule" ? "Light up Fusion (scheduled)" : "Light up Fusion";
   const name = nameOf(t.vmid);
   switch (t.operation) {
     case "software-install": return `Install ${t.install?.name || "software"} on ${t.targetName || name}`;
@@ -1013,7 +1014,8 @@ const labopsTip = (() => {
     let place = "above";
     let top = r.top - th - gap;
     let left = r.left + (r.width / 2) - (tw / 2);
-    if (top < pad) { place = "below"; top = r.bottom + gap; }
+    // data-tip-place="below" keeps a tip off the text above its trigger (for example a heading's subtitle).
+    if (top < pad || (trigger.dataset.tipPlace === "below" && r.bottom + gap + th <= window.innerHeight - pad)) { place = "below"; top = r.bottom + gap; }
     if (top + th > window.innerHeight - pad) {
       // Prefer right of the trigger when vertical space is tight.
       const rightTop = Math.min(Math.max(pad, r.top), window.innerHeight - pad - th);
@@ -1256,7 +1258,19 @@ function drawVms() {
   paintVmUsage(visibleList);
   if (state.flashVm && known.has(state.flashVm)) setTimeout(() => (state.flashVm = null), 2500);
 }
+// A finished Light up Fusion run (Simulations → Demo data), listed in Activity with the tasks.
+function lightUpSummary(t) {
+  const r = t.lightUp || {}, n = (v) => Number(v || 0).toLocaleString();
+  const org = { applied: "Organization updated", unchanged: "Organization unchanged", failed: "Organization step failed", skipped: "Organization skipped" }[r.org];
+  const secs = Math.round((r.durationMs || 0) / 1000), took = secs < 60 ? `${secs} s` : `${Math.floor(secs / 60)} m ${String(secs % 60).padStart(2, "0")} s`;
+  return [r.sims ? `${n(r.events)} events · ${n(r.accepted)} of ${n(r.sims)} sims accepted` : "", org, r.sims ? took : "", r.message, ...(r.notes || [])].filter(Boolean).join(" · ");
+}
 function taskResult(t) {
+  if (t.operation === "light-up-fusion") {
+    const [statusClass, friendly] = ({ succeeded: ["ok", "Sent to Fusion"], partial: ["attention", "Partly sent"],
+      failed: ["failed", "Nothing accepted"], blocked: ["failed", "Blocked"] })[t.outcome] || ["attention", t.outcome || "Unknown"];
+    return { statusLabel: t.outcome || t.state, statusClass, friendly, ambiguous: false };
+  }
   if (t.operation === "sophos-control") {
     const outcome = t.outcome || t.progress?.status;
     const [statusClass, friendly] = ({
@@ -2415,11 +2429,11 @@ function renderActivity() {
     const note = friendly === "Installer did not run"
       ? guidance.replace(/(?:^|\s)The (?:Sophos )?installer did not run\.(?=\s|$)/g, " ").trim()
       : guidance;
-    const message = check ? chromeCheckTime(check) : esc(note);
+    const message = check ? chromeCheckTime(check) : t.operation === "light-up-fusion" ? esc(lightUpSummary(t)) : esc(note);
     const log = activityLog(progress, guidance, check);
     const openSoftware = chromeSoftwareRoute(t)
       ? `<button class="btn small" type="button" data-task-software="${esc(t.id)}">Open ${t.targetType === "image" ? "image" : "VM"} software</button>` : "";
-    const recoveryAction = t.canReconcileAbsentClone && t.targetVmid
+    const recoveryAction = t.operation === "light-up-fusion" ? '<a class="btn small" href="#/simulations">Open Demo data</a>' : t.canReconcileAbsentClone && t.targetVmid
       ? `<button class="btn small" data-reconcile-task="${esc(t.id)}" data-reconcile-target="${esc(t.targetVmid)}">Check that nothing was created</button>` : openSoftware + (chromeCheckButton(t) || accountCheckButton(t));
     const sophosObservation = t.operation === "sophos-install" && progress.lastSeenAt
       ? `<p class="task-message">Health at installation · ${esc(progress.health || "unknown")} · Last seen ${sophosTime(progress.lastSeenAt)}</p>` : "";

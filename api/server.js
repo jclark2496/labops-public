@@ -1099,8 +1099,10 @@ function activityClearable(t) {
 }
 // A cleared item stays hidden only while it is still finished: anything that later needs a person shows again.
 const activityHidden = t => activityCleared.has(t.id) && activityClearable(t);
-// Every row the Activity page lists, before cleared items are hidden.
-const activitySources = () => [...tasks.values()];
+// Every row the Activity page lists, before cleared items are hidden: the tasks, plus finished Light up Fusion
+// runs (read-only rows from the Demo data history), oldest first like the task list.
+const activitySources = () => [...tasks.values(), ...demoData.activityEntries(demoStore.get().runs)]
+  .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
 function ownerSession(req) {
   const auth = activeSession(req);
   if (auth.user.role !== "owner" || auth.user.mustChangePassword) throw err(403, "Owner access required");
@@ -2488,6 +2490,7 @@ function recentAndUnresolved(rows, limit) {
 }
 async function refreshTaskList(rows) {
   return Promise.all(rows.map(async task => {
+    if (!tasks.has(task.id)) return task; // an Activity row that is not a task (a Light up Fusion run): nothing to refresh
     try { return taskView(await refresh(task)); }
     catch { return { ...taskView(task), pollUnavailable: true }; }
   }));
@@ -4655,7 +4658,7 @@ async function populateFusionLogs({ categories, entries, paceMs = 250, owner, on
     }
     results.push({ id: entry.id, category: entry.category, vendor: entry.vendor, count: entry.count,
       status: r.status, httpStatus: r.httpStatus, ...(r.error ? { error: r.error } : {}) });
-    if (onProgress) onProgress({ sent: i + 1, total: built.length, accepted: results.filter(x => x.status === "accepted").length });
+    if (onProgress) onProgress({ sent: i + 1, total: built.length, accepted: results.filter(x => x.status === "accepted").length, id: entry.id });
     if (i + 1 < built.length) await new Promise(res => setTimeout(res, pace));
   }
   const accepted = results.filter(x => x.status === "accepted").length;
@@ -4694,18 +4697,23 @@ async function runLightUp({ owner, trigger = "manual" } = {}) {
   if (!grant) throw Object.assign(err(409, POPULATE_NO_INGEST), { code: "blocked-no-ingest" });
   if (demoJob && demoJob.status === "running") throw err(409, "Light up Fusion is already running.");
   if (populateJob && populateJob.status === "running") throw err(409, "Populate Fusion is already running.");
-  const job = demoJob = { status: "running", startedAt: Date.now(), trigger, phase: "starting", sent: 0, total: null };
+  const job = demoJob = { status: "running", startedAt: Date.now(), trigger, phase: "starting", sent: 0, accepted: 0, failed: 0, product: null, total: null };
   try {
     const plan = demoPlan(await demoLicenses());
     job.total = plan.ids.length;
     const org = { ...demoOrgSummary(), lastHash: demoStore.get().org.hash };
-    let base = 0;
+    let base = 0, baseAccepted = 0;
+    const productOf = id => (plan.tiles.find(t => (t.ingestIds || []).includes(id)) || {}).label || null;
     const out = await demoData.lightUp({
       plan, org, trigger,
-      onProgress: p => Object.assign(job, p),
+      onProgress: p => Object.assign(job, p, p.phase === "organization" ? { product: "Organization" } : {}),
       send: async (ids) => {
-        const r = await populateFusionLogs({ entries: ids, paceMs: 250, owner, onProgress: p => { job.sent = base + p.sent; } });
-        base += ids.length; return r;
+        const r = await populateFusionLogs({ entries: ids, paceMs: 250, owner, onProgress: p => {
+          // Live counts for the Demo data page: sent, accepted, not accepted, and the product being sent.
+          Object.assign(job, { sent: base + p.sent, accepted: baseAccepted + p.accepted, failed: base + p.sent - (baseAccepted + p.accepted) });
+          if (job.phase !== "organization") job.product = productOf(p.id) || job.product;
+        } });
+        base += ids.length; baseAccepted += Number(r && r.accepted) || 0; return r;
       },
     });
     demoStore.recordRun({ ...out, owner: owner || null });

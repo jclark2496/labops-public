@@ -42,7 +42,7 @@ function createSimHomeUI(ctx) {
   function dispose() { stop(); active = null; }
 
   // ===================== Demo data =====================
-  const dm = { view: null, error: "", msg: "", draft: null, starting: false, saving: false };
+  const dm = { view: null, error: "", msg: "", draft: null, starting: false, saving: false, wasRunning: false, finished: null };
   const RESULT = { succeeded: ["ok", "Succeeded"], partial: ["attention", "Partial"], failed: ["failed", "Failed"], blocked: ["failed", "Blocked"] };
   const MODES = [["off", "Off"], ["every6h", "Every 6h"], ["daily", "Daily at"], ["oneoff", "One time"]];
   const pad = n => String(n).padStart(2, "0");
@@ -51,6 +51,10 @@ function createSimHomeUI(ctx) {
   async function loadDemo(quiet) {
     try { dm.view = await api(base + "/demo-data"); dm.error = ""; }
     catch (e) { dm.error = e.message; }
+    const nowRunning = Boolean(dm.view && dm.view.job && dm.view.job.status === "running");
+    if (dm.wasRunning && !nowRunning) dm.finished = Date.now(); // the chips show how this run went
+    if (nowRunning) dm.finished = null;
+    dm.wasRunning = nowRunning;
     if (active !== "demo") return;
     if (!dm.draft && dm.view) dm.draft = { mode: dm.view.schedule.mode, time: dm.view.schedule.time || "07:30", at: dm.view.schedule.at || Date.now() + 3600000 };
     paintDemo(quiet);
@@ -58,27 +62,50 @@ function createSimHomeUI(ctx) {
     if (dm.view && dm.view.job && dm.view.job.status === "running") timer = setTimeout(() => loadDemo(true), 1500);
   }
   function demoRunning() { return Boolean(dm.starting || (dm.view && dm.view.job && dm.view.job.status === "running")); }
+  const spin = '<span class="hm-spin" aria-hidden="true"></span>';
+  // One step chip: its number (or a check / spinner), name, detail and a small state pill. tone: idle, muted, run, done, skip, bad.
+  function stepHtml({ n, icon, name, detail, pill, tone, tipText, pct }) {
+    const mark = tone === "done" ? '<span class="n ok">' + svg("check") + '</span>' : tone === "run" ? '<span class="n">' + spin + '</span>' : '<span class="n">' + n + '</span>';
+    return '<span class="hm-step is-' + tone + '"' + (pct != null ? ' style="--p:' + pct + '%"' : "") + ' data-tip="' + esc(tipText) + '" data-tip-place="below">' +
+      mark + svg(icon) + '<b>' + name + '</b><span class="d">' + detail + '</span>' + (pill ? '<span class="hm-st">' + esc(pill) + '</span>' : "") + '</span>';
+  }
   function heroHtml() {
     const v = dm.view;
     if (!v) return '<section class="sp-sec hm-hero"><p class="sp-empty">' + esc(dm.error || "Loading…") + '</p></section>';
-    const running = demoRunning(), job = v.job || {};
+    const running = demoRunning(), job = (v.job && v.job.status === "running") ? v.job : {};
     const blocked = !ctx.connected() ? "Connect Sophos Fusion first (System → Sophos Fusion)." : !v.ingestReady ? "HTTP Ingest isn’t set up. Add it in System → Sophos Fusion." : "";
     const orgNote = v.org.reason === "never" ? "First time: this seeds your people and devices"
       : v.org.reason === "changed" ? "Organization changed since the last run: updating it first"
       : v.org.reason === "unchanged" ? "Up to date: skipped this time" : "No identity sims in your licensed products";
-    const pct = running && job.total ? Math.min(100, Math.round(100 * (job.sent || 0) / job.total)) : 0;
-    const label = running ? (job.phase === "organization" ? "Updating Organization…" : "Sending " + (job.sent || 0) + " of " + (job.total || v.totals.sims)) : "Light up Fusion";
-    return '<section class="sp-sec hm-hero"><div>' +
+    const total = job.total || v.totals.sims, sent = job.sent || 0;
+    const pct = total ? Math.min(100, Math.round(100 * sent / total)) : 0;
+    const ingesting = running && job.phase === "ingest";
+    // Just finished on this page: the chips show how the run went until the page is opened again.
+    const fin = !running && dm.finished && v.lastRun ? v.lastRun : null;
+    let org;
+    if (running) org = !ingesting ? (v.org.due ? { tone: "run", pill: "Updating" } : { tone: "skip", pill: "Skipped · up to date" })
+      : v.org.due ? { tone: "done", pill: "Done" } : { tone: "skip", pill: "Skipped · up to date" };
+    else if (fin) org = ({ applied: { tone: "done", pill: "Updated" }, failed: { tone: "bad", pill: "Failed" } })[(fin.org || {}).state] || { tone: "skip", pill: "Skipped · up to date" };
+    else org = v.org.due ? { tone: "idle", pill: v.org.reason === "never" ? "New" : "Changed" } : { tone: "muted", pill: "Up to date" };
+    let logs;
+    if (ingesting) logs = { tone: "run", pill: num(sent) + "/" + num(total), pct };
+    else if (running) logs = { tone: "idle", pill: "Next" };
+    else if (fin) logs = fin.result === "failed" || fin.result === "blocked" ? { tone: "bad", pill: "Not sent" } : { tone: "done", pill: num(fin.accepted) + "/" + num(fin.sims) };
+    else logs = { tone: "idle", pill: "" };
+    const phaseLabel = !running ? "Light up Fusion" : job.phase === "organization" ? "Updating Organization…" : ingesting ? "Sending… " + num(sent) + "/" + num(total) : "Starting…";
+    const side = running ? '<small class="hm-running">Running · you can leave this page</small>' : blocked ? '<small class="warn">' + esc(blocked) + '</small>' : '<small>Safe to repeat</small>';
+    return '<section class="sp-sec hm-hero' + (running ? " is-running" : "") + '"><div>' +
       '<h2>Make Fusion look busy ' + help("dm-hero", "About Light up Fusion", "One click fills Fusion with realistic people, devices and detections from every log-based sim your licence covers. It only sends logs. Nothing runs on a VM.") + '</h2>' +
       '<p>Updates Organization first when it has changed, then sends every log sim for your licensed products.</p>' +
       '<div class="hm-flow">' +
-        '<span class="hm-step' + (v.org.due ? "" : " muted") + '" data-tip="' + esc(orgNote) + '"><span class="n">1</span>' + svg("people") + '<b>Organization</b><span class="d">' + num(v.org.people) + ' people · ' + num(v.org.devices) + ' devices</span>' +
-          '<span class="hm-st">' + (v.org.due ? (v.org.reason === "never" ? "New" : "Changed") : "Up to date") + '</span></span>' +
-        '<span class="hm-arrow">→</span>' +
-        '<span class="hm-step" data-tip="' + esc("Every licensed product with log sims. Unknown licence status counts as licensed.") + '"><span class="n">2</span>' + svg("send") + '<b>Log sims</b><span class="d">' + num(v.totals.sims) + ' sims · ' + v.totals.products + ' products</span></span>' +
+        stepHtml({ n: 1, icon: "people", name: "Organization", detail: num(v.org.people) + ' people · ' + num(v.org.devices) + ' devices', tipText: orgNote, ...org }) +
+        '<span class="hm-arrow" aria-hidden="true">→</span>' +
+        stepHtml({ n: 2, icon: "send", name: "Log sims", detail: num(v.totals.sims) + ' sims · ' + v.totals.products + ' products', tipText: "Every licensed product with log sims. Unknown licence status counts as licensed.", ...logs }) +
       '</div></div>' +
-      '<div class="side"><button class="btn btn-primary hm-big" type="button" id="simHomeLight"' + (running || blocked || !v.totals.sims ? " disabled" : "") + '>' + svg("bolt") + esc(label) + '</button>' +
-        (blocked ? '<small class="warn">' + esc(blocked) + '</small>' : running ? '<span class="hm-prog" aria-hidden="true"><i style="width:' + pct + '%"></i></span>' : '<small>Safe to repeat</small>') + '</div>' +
+      '<div class="side">' + (running
+        ? '<button class="btn btn-primary hm-big is-running" type="button" id="simHomeLight" aria-disabled="true">' + spin + '<span>' + esc(phaseLabel) + '</span></button>'
+        : '<button class="btn btn-primary hm-big" type="button" id="simHomeLight"' + (blocked || !v.totals.sims ? " disabled" : "") + '>' + svg("bolt") + esc(phaseLabel) + '</button>') +
+        side + '</div>' +
       (dm.msg ? '<p class="hm-msg" role="status">' + esc(dm.msg) + '</p>' : "") +
     '</section>';
   }
@@ -96,14 +123,25 @@ function createSimHomeUI(ctx) {
       '<div class="hm-schedrow">' + seg + input + (dirty ? '<button type="button" class="btn small btn-primary" id="simHomeSaveSched"' + (dm.saving ? " disabled" : "") + '>' + (dm.saving ? "Saving…" : "Save") + '</button>' : "") + '</div>' +
       '<div class="hm-next">' + svg("clock") + 'Next run ' + next + (v.lastMissedAt ? ' <span class="hm-faint">· last run was skipped (LabOps was off)</span>' : "") + '</div>';
   }
+  const activityLink = r => '<a class="sp-link" href="#/activity' + (r && r.runId ? "/task/" + encodeURIComponent(r.runId) : "") + '">View in Activity</a>';
   function lastHtml() {
     const v = dm.view; if (!v) return "";
+    if (demoRunning()) {
+      // The run in progress, live: when it started, what has been sent, and what is being sent now.
+      const job = (v.job && v.job.status === "running") ? v.job : { startedAt: Date.now(), sent: 0, total: v.totals.sims };
+      const started = job.startedAt || Date.now(), elapsed = Math.max(0, (v.serverNow || Date.now()) - started);
+      const now = job.phase === "organization" ? "Organization" : job.product || (job.phase === "ingest" ? "Log sims" : "Getting ready");
+      return '<div class="sp-sec-head"><h2>Last run <span class="chip busy hm-livechip">' + spin + 'Running</span></h2></div>' +
+        '<dl class="hm-kv"><div><dt>Started</dt><dd>' + esc(clock(started)) + '<small>' + (job.trigger === "schedule" ? "Scheduled" : "Manual") + ' · ' + esc(dur(elapsed)) + ' ago</small></dd></div>' +
+        '<div><dt>Sent</dt><dd>' + num(job.sent) + ' of ' + num(job.total || v.totals.sims) + '<small>' + num(job.accepted) + ' accepted' + (job.failed ? ' · <span class="hm-bad">' + num(job.failed) + ' not accepted</span>' : "") + '</small></dd></div>' +
+        '<div><dt>Now</dt><dd>' + esc(now) + '<small>' + (job.phase === "organization" ? "people and devices" : "sending logs") + '</small></dd></div></dl>';
+    }
     const r = v.lastRun;
     if (!r) return '<div class="sp-sec-head"><h2>Last run</h2></div><p class="sp-empty">Nothing sent yet. Press Light up Fusion.</p>';
     const res = RESULT[r.result] || ["", r.result || ""];
     const orgText = { applied: "Organization updated", unchanged: "Organization unchanged", failed: "Organization step failed", skipped: "Organization skipped" }[(r.org || {}).state] || "";
     const notes = (r.notes || []).concat(r.message ? [r.message] : []);
-    return '<div class="sp-sec-head"><h2>Last run</h2><a class="sp-link" href="#/activity">View in Activity</a></div>' +
+    return '<div class="sp-sec-head"><h2>Last run</h2>' + activityLink(r) + '</div>' +
       '<dl class="hm-kv"><div><dt>When</dt><dd>' + esc(when(r.startedAt)) + '<small>' + (r.trigger === "schedule" ? "Scheduled" : "Manual") + '</small></dd></div>' +
       '<div><dt>Events sent</dt><dd>' + num(r.events) + '<small>' + num(r.accepted) + ' of ' + num(r.sims) + ' sims accepted</small></dd></div>' +
       '<div><dt>Result</dt><dd><span class="chip ' + esc(res[0]) + '">' + esc(res[1]) + '</span><small>' + esc(dur(r.durationMs)) + '</small></dd></div></dl>' +
@@ -147,7 +185,8 @@ function createSimHomeUI(ctx) {
   function bindDemo(h) {
     const light = h.querySelector("#simHomeLight");
     if (light) light.onclick = async () => {
-      dm.starting = true; dm.msg = ""; paintDemo();
+      if (demoRunning()) return; // the running button stays full colour, so it is not disabled: ignore clicks
+      dm.starting = true; dm.finished = null; dm.msg = ""; paintDemo();
       try { await api(base + "/demo-data/run", { method: "POST", body: "{}" }); }
       catch (e) { dm.msg = e.message; }
       dm.starting = false; loadDemo();

@@ -60,8 +60,22 @@ function describeSchedule(s) {
 }
 
 // ---- persisted config + last run ----
+const RUN_HISTORY = 20;
+const withRunId = run => (run && run.runId ? run : { ...run, runId: "light-up-" + (Number(run && run.startedAt) || 0) });
+// Light up Fusion runs as Activity entries (the same shape as a task, read-only, never polled).
+function activityEntries(runs) {
+  const iso = ms => new Date(Number(ms) || 0).toISOString();
+  return (Array.isArray(runs) ? runs : []).filter(r => r && r.runId).map(r => ({
+    id: r.runId, operation: "light-up-fusion", state: "complete", outcome: r.result || "failed",
+    createdAt: iso(r.startedAt), updatedAt: iso(r.endedAt || r.startedAt), requestedBy: r.owner || null, vmid: null,
+    lightUp: { trigger: r.trigger === "schedule" ? "schedule" : "manual", sims: Number(r.sims) || 0, accepted: Number(r.accepted) || 0,
+      rejected: Number(r.rejected) || 0, events: Number(r.events) || 0, durationMs: Number(r.durationMs) || 0,
+      org: (r.org && r.org.state) || null, products: Object.keys(r.products || {}).length,
+      message: r.message ? String(r.message).slice(0, 200) : null, notes: (r.notes || []).slice(0, 3).map(n => String(n).slice(0, 200)) },
+  }));
+}
 function createDemoStore({ file, atomicWriteJson, now = () => Date.now() }) {
-  const blank = () => ({ schedule: { mode: "off" }, nextRunAt: null, lastRun: null, org: { hash: null, at: null }, lastMissedAt: null });
+  const blank = () => ({ schedule: { mode: "off" }, nextRunAt: null, lastRun: null, runs: [], org: { hash: null, at: null }, lastMissedAt: null });
   function load() {
     try {
       const d = JSON.parse(fs.readFileSync(file, "utf8"));
@@ -69,6 +83,10 @@ function createDemoStore({ file, atomicWriteJson, now = () => Date.now() }) {
       const out = { ...blank(), ...d };
       if (!out.schedule || !MODES.includes(out.schedule.mode)) out.schedule = { mode: "off" };
       if (!out.org || typeof out.org !== "object") out.org = { hash: null, at: null };
+      if (!Array.isArray(out.runs)) out.runs = [];
+      // Installs from before the run history kept only the last run: it becomes the first history entry.
+      if (out.lastRun && !out.lastRun.runId) out.lastRun = withRunId(out.lastRun);
+      if (!out.runs.length && out.lastRun) out.runs = [out.lastRun];
       return out;
     } catch { return blank(); }
   }
@@ -95,7 +113,13 @@ function createDemoStore({ file, atomicWriteJson, now = () => Date.now() }) {
       else st.nextRunAt = nextRunFor(st.schedule, nowMs);
       return save(st);
     },
-    recordRun(run) { const st = load(); st.lastRun = run; return save(st); },
+    // Keeps the last run for the Demo data page and a short history for Activity.
+    recordRun(run) {
+      const st = load(), r = withRunId(run);
+      st.lastRun = r;
+      st.runs = [r, ...st.runs.filter(x => x && x.runId !== r.runId)].slice(0, RUN_HISTORY);
+      return save(st);
+    },
     setOrg(org) { const st = load(); st.org = { hash: org.hash || null, at: org.at || now() }; return save(st); },
     due(nowMs) { const st = load(); return st.schedule.mode !== "off" && st.nextRunAt && st.nextRunAt <= nowMs ? st : null; },
   };
@@ -234,4 +258,4 @@ function createVmBusy({ now = () => Date.now() } = {}) {
 }
 
 module.exports = { MODES, TILES, MISSED_GRACE_MS, validateSchedule, nextRunFor, describeSchedule, createDemoStore, tick,
-  licenseState, planIngest, orgDue, lightUp, createVmBusy, sumEvents };
+  licenseState, planIngest, orgDue, lightUp, createVmBusy, sumEvents, activityEntries, RUN_HISTORY };
