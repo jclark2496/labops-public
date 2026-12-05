@@ -1446,7 +1446,7 @@ function createFusionSimulationsUI(api, esc, username) {
   // ----- Result in Fusion per sim (IA v2 phase 3) -----
   // The readback endpoint is a GET that runs one read-only Sophos detection search. It is only called when
   // the owner presses "Check results in Fusion", never on page load.
-  let spFusion = null, spFusionBusy = false, spFusionError = "";
+  let spFusion = null, spFusionBusy = false, spFusionError = "", spFusionAll = null;
   const SP_FUSION_LABEL = { detected: "Detected", waiting: "Waiting", "not-seen": "Not seen", "not-run": "Not run", unavailable: "Unavailable" };
   function spFusionCheckButton() {
     const at = spFusion && spFusion.checkedAt ? new Date(spFusion.checkedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
@@ -1454,7 +1454,22 @@ function createFusionSimulationsUI(api, esc, username) {
       ' title="Reads the detections Fusion has raised since these sims were run or sent, and compares them with each sim\'s expected detection. Read-only: nothing is changed on the tenant.">' +
       (spFusionBusy ? "Checking…" : "Check results in Fusion") + '</button>' +
       (at && !spFusionBusy ? '<span class="sp-when" data-tip="Last time LabOps read detections from Fusion.">Checked ' + esc(at) + '</span>' : "") +
-      '</div>' + spFusionProblem();
+      '</div>' + spFusionProblem() + spFusionAllHtml();
+  }
+  // Every detection Fusion raised in the window, attributed to the sim that caused it or to another (real)
+  // device, so nothing is hidden by the per-sim keyword check.
+  const SP_GROUP_LABEL = { lab: "LabOps sim", "lab-unattributed": "Lab host, no sim", "other-device": "Other device", unattributed: "Unattributed" };
+  function spFusionAllHtml() {
+    if (spFusionBusy || !spFusionAll || !spFusionAll.queried) return "";
+    const rows = spFusionAll.detections || [], g = spFusionAll.groups || {};
+    const fmt = v => v ? new Date(v).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" }) : "";
+    const lab = (g.lab || 0) + (g["lab-unattributed"] || 0), other = (g["other-device"] || 0) + (g.unattributed || 0);
+    return '<details class="sp-fusion-all"><summary>All detections in the window: ' + rows.length + ' (' + lab + ' from LabOps sims, ' + other + ' from other devices)</summary>' +
+      '<table class="sp-table"><thead><tr><th>Time</th><th>Detection</th><th>Host</th><th>Score</th><th>Case</th><th>Attributed to</th></tr></thead><tbody>' +
+      rows.map(r => '<tr><td>' + esc(fmt(r.createdAt)) + '</td><td>' + esc(r.title) + (r.occurrences > 1 ? ' <span class="sp-when">×' + esc(r.occurrences) + '</span>' : "") + '</td><td>' +
+        esc(r.host || "—") + '</td><td>' + esc(r.threatScore ?? "") + '</td><td>' + ((r.caseIds || []).length ? "Yes" : "") + '</td><td>' +
+        esc(r.sim ? r.sim + (r.how === "logs" ? " (logs)" : "") + (r.confidence && r.confidence !== "high" ? " · " + r.confidence : "") : (SP_GROUP_LABEL[r.group] || r.group)) +
+        '</td></tr>').join("") + '</tbody></table></details>';
   }
   // When Sophos refused or failed the read, say so once, with what Sophos said (code and message; never secrets).
   function spFusionProblem() {
@@ -1480,7 +1495,10 @@ function createFusionSimulationsUI(api, esc, username) {
   async function spCheckFusion() {
     if (spFusionBusy) return;
     spFusionBusy = true; spFusionError = ""; spRenderMain();
-    try { spFusion = await dpGet("fusion-results"); spStatusText = ""; }
+    try {
+      spFusion = await dpGet("fusion-results"); spStatusText = "";
+      try { spFusionAll = await dpGet("fusion-detections"); } catch { spFusionAll = null; }
+    }
     catch (e) { spStatusText = e.message; }
     finally { spFusionBusy = false; if (pilotNode) spRenderMain(); }
   }

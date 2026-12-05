@@ -29,14 +29,12 @@ Register-LabOpsScenario -Id 'exfil-ai-web' -Run {
     # put a clearly-fake snippet on the clipboard, then open each AI app and dwell so the firewall/Web
     # Control classifies the visit. Browser is closed at the end to avoid piling up windows.
     $snippet = 'CONFIDENTIAL (FAKE TEST DATA): card 4111 1111 1111 1111, ssn 900-55-1234, Project Apollo roadmap.'
-    $resolve = '$c=@("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe","${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe","$env:ProgramFiles\Google\Chrome\Application\chrome.exe","${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"); $e=$c | Where-Object { Test-Path $_ } | Select-Object -First 1; if(-not $e){ try { $e=(Get-ItemProperty ''HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe'' -ErrorAction Stop).''(default)'' } catch {} }'
-    $parts = @($resolve)
+    $br = Get-LabOpsBrowserSnippets -TaskName ('LabOpsDetect_' + $sc.id)
+    $parts = @($br.Open)
     $parts += ('try { Set-Clipboard -Value ''' + ($snippet -replace "'", "''") + ''' } catch {}')
-    foreach ($u in $urls) {
-        $uu = $u -replace "'", "''"
-        $parts += ('if($e){ Start-Process $e ''' + $uu + ''' } else { Start-Process ''' + $uu + ''' }')
-    }
+    foreach ($u in $urls) { $parts += (Get-LabOpsOpenUrlCommand -Url $u) }
     $parts += ('Start-Sleep -Seconds ' + $dwell)
-    $parts += 'Get-Process msedge,chrome -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue'
-    Invoke-InteractiveOnce -InnerCommand ($parts -join '; ') -TaskName ('LabOpsDetect_' + $sc.id) -DryRun:$ctx.dryRun
+    # Close only this sim's browser profile (never other sims' or the demo user's windows).
+    $parts += $br.Close
+    Invoke-InteractiveOnce -InnerCommand ($parts -join '; ') -TaskName ('LabOpsDetect_' + $sc.id) -WaitSeconds ($dwell + 45) -DryRun:$ctx.dryRun
 }

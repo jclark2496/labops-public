@@ -338,6 +338,16 @@ function buildVariety({ nowMs = Date.now(), ctx = {}, file, worldFile, categorie
     } else if (entry.vendor === "sfos") {
       const dal = actors.find(a => a.siteId === "hq-dallas");
       if (dal) { c.sfosDeviceName = dal.sfosDeviceName; c.sfosSerial = dal.sfosSerial; }
+      // Rotate the user and host for each GenAI SFOS record. Fusion's AI Defense findings and the threat-score
+      // engine treat the same user + same app as a repeat; Jason's proven ai-defense-batch rotated actors.
+      if (/^genai-sfos-/.test(entry.id)) {
+        const pool = actors.filter(a => a.siteId === "hq-dallas" && a.upn);
+        if (pool.length) {
+          const a = pool[hash(entry.id + ":sfos-actor") % pool.length];
+          c.upn = a.upn; c.userName = a.userName || a.upn; c.hostname = a.hostname; c.srcInternal = a.srcInternal;
+          c.personId = a.personId; c.deviceId = a.deviceId; c.isTarget1 = !!a.isTarget1;
+        }
+      }
     }
     const lines = builder(entry, c, nowMs);
     const s = SINK[entry.vendor] || {};

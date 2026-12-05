@@ -2159,6 +2159,144 @@
       },
       "product": "xdr",
       "expectedDetection": "Creation of an anonymous sharing link (possible data exposure)"
+    },
+    {
+      "id": "genai-sfos-firefly",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "SFOS: Adobe Firefly visit",
+      "sophosShouldShow": "AI / Generative AI category activity for Adobe Firefly",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "firefly.adobe.com",
+        "path": "/",
+        "dst": "198.51.100.40",
+        "app": "Adobe Firefly",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for ChatGPT"
+    },
+    {
+      "id": "genai-sfos-eleven",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "SFOS: ElevenLabs visit",
+      "sophosShouldShow": "AI / Generative AI category activity for ElevenLabs",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "elevenlabs.io",
+        "path": "/",
+        "dst": "198.51.100.41",
+        "app": "ElevenLabs",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for ChatGPT"
+    },
+    {
+      "id": "genai-sfos-github",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "SFOS: GitHub Copilot visit",
+      "sophosShouldShow": "AI / Generative AI category activity for GitHub Copilot",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "api.githubcopilot.com",
+        "path": "/suggestions",
+        "dst": "198.51.100.42",
+        "app": "GitHub Copilot",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for ChatGPT"
+    },
+    {
+      "id": "genai-sfos-midjourney",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "SFOS: Midjourney visit",
+      "sophosShouldShow": "AI / Generative AI category activity for Midjourney",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "www.midjourney.com",
+        "path": "/imagine",
+        "dst": "198.51.100.43",
+        "app": "Midjourney",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for ChatGPT"
+    },
+    {
+      "id": "genai-sfos-notion",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "SFOS: Notion AI visit",
+      "sophosShouldShow": "AI / Generative AI category activity for Notion AI",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "www.notion.so",
+        "path": "/",
+        "dst": "198.51.100.44",
+        "app": "Notion AI",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for ChatGPT"
+    },
+    {
+      "id": "genai-sfos-openclaw",
+      "category": "genai-logs",
+      "vendor": "sfos",
+      "kind": "ai-app-visit",
+      "title": "SFOS: OpenClaw visit",
+      "sophosShouldShow": "AI / Generative AI category activity for OpenClaw",
+      "mitre": [
+        "T1071.001"
+      ],
+      "confidence": "proven-source",
+      "build": {
+        "domain": "openclaw.ai",
+        "path": "/",
+        "dst": "198.51.100.45",
+        "app": "OpenClaw",
+        "category": "Generative AI",
+        "bytesOut": 1840,
+        "bytesIn": 9200
+      },
+      "product": "ai-defense",
+      "expectedDetection": "AI / Generative AI category activity for ChatGPT"
     }
   ]
 }

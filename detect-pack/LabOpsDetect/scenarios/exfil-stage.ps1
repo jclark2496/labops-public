@@ -23,6 +23,9 @@ Register-LabOpsScenario -Id 'exfil-stage' -Run {
     if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force -ErrorAction SilentlyContinue }
     Compress-Archive -Path (Join-Path $docs '*') -DestinationPath $zip -Force
     $size = (Get-Item -LiteralPath $zip).Length
+    # Encode the staged archive with certutil, a common pre-exfiltration LOLBin step (T1140/T1027) that endpoint
+    # watchlists flag. Fake data only; the .b64 copy stays in the staged folder and cleanup removes it.
+    try { & certutil.exe -f -encode $zip ($zip + '.b64') 2>&1 | Out-Null } catch {}
     [pscustomobject]@{
         archive = $zip; bytes = $size; sourced = $docs
         note = 'FAKE test corpus compressed for staging (T1074.001/T1560.001)'

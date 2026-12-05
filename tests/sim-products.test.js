@@ -30,10 +30,10 @@ test("log variety: every entry has a known product and an expected detection", (
 test("product coverage matches the approved IA v2 counts", () => {
   const { products, total } = catalog.buildProducts({ manifest, logVariety });
   const counts = Object.fromEntries(products.map(p => [p.id, p.count]));
-  assert.deepEqual(counts, { endpoint: 14, xdr: 2, itdr: 14, "ai-defense": 40, firewall: 10, email: 2, ndr: 0 });
-  assert.equal(total, 82);
+  assert.deepEqual(counts, { endpoint: 14, xdr: 2, itdr: 14, "ai-defense": 46, firewall: 10, email: 2, ndr: 0 });
+  assert.equal(total, 88);
   const ai = products.find(p => p.id === "ai-defense");
-  assert.deepEqual([ai.vm, ai.logs, ai.single], [2, 37, 1]);
+  assert.deepEqual([ai.vm, ai.logs, ai.single], [2, 43, 1]);
   assert.equal(products.find(p => p.id === "endpoint").vm, 14);
 });
 
@@ -51,7 +51,7 @@ test("Email & cloud and NDR are dimmed while they have few or no sims; the catal
 
 test("catalog response carries the product view for the Simulations page", () => {
   const cat = catalog.buildCatalog({ manifest, logVariety });
-  assert.equal(cat.total, 82);
+  assert.equal(cat.total, 88);
   assert.equal(cat.products.length, 7);
   const itdr = cat.products.find(p => p.id === "itdr");
   assert.ok(itdr.items.every(i => i.delivery === "logs" && i.expectedDetection));

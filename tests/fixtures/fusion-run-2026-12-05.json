@@ -1,0 +1,1596 @@
+{
+"detections": [
+{
+"id": "d81",
+"title": "Exchange Inbox Rule Forwards to Suspect Domain",
+"createdAt": "2026-12-05T19:59:41Z",
+"host": null,
+"sensors": [
+"MICROSOFT_OFFICE_MANAGEMENT"
+],
+"detector": "Tactic Graphs\u2122 Detector",
+"threatScore": 4.5,
+"caseIds": [],
+"mitre": [
+"T1114.003",
+"T1564.008"
+],
+"entities": [
+"sourceIpAddress:203.0.113.110"
+],
+"occurrences": 1
+},
+{
+"id": "d82",
+"title": "New Exchange Inbox Rule Creation",
+"createdAt": "2026-12-05T19:59:42Z",
+"host": null,
+"sensors": [
+"MICROSOFT_OFFICE_MANAGEMENT"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 1.0,
+"caseIds": [],
+"mitre": [
+"T1586"
+],
+"entities": [
+"sourceIpAddress:203.0.113.110"
+],
+"occurrences": 1
+},
+{
+"id": "d83",
+"title": "Mal/HTMLGen-A: URL activity blocked (https://www.sophostest.com/web/phishing-and-fraud/index.html)",
+"createdAt": "2026-12-05T20:01:01Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 5.0,
+"caseIds": [
+"case-1"
+],
+"mitre": [],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138",
+"domainName:www.sophostest.com"
+],
+"occurrences": 2
+},
+{
+"id": "d84",
+"title": "EICAR-AV-Test: File activity blocked (C:\\Users\\demo\\AppData\\Local\\Temp\\labops-eicar.com)",
+"createdAt": "2026-12-05T20:01:13Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 9.4,
+"caseIds": [
+"case-1"
+],
+"mitre": [],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 2
+},
+{
+"id": "d85",
+"title": "PowerShell Hidden Encoded Command",
+"createdAt": "2026-12-05T20:01:56Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 5.0,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1027",
+"T1059",
+"T1059.001"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d86",
+"title": "PowerShell StreamReader Command",
+"createdAt": "2026-12-05T20:02:10Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 2.5,
+"caseIds": [],
+"mitre": [
+"T1059",
+"T1059.001"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 4
+},
+{
+"id": "d87",
+"title": "DISCOVERY-INFOGRAB-BURST-1: ProcessCreate activity detected (net  group \"Domain Admins\" /domain)",
+"createdAt": "2026-12-05T20:02:41Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 3.0,
+"caseIds": [],
+"mitre": [
+"T1059.001",
+"T1059.003",
+"T1082"
+],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 1
+},
+{
+"id": "d88",
+"title": "\"net user\" Command Invocation via PowerShell",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 2.0,
+"caseIds": [],
+"mitre": [
+"T1059",
+"T1059.001",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d89",
+"title": "RESEARCH: Suspicious Net Group Command Enumerating Domain Admin",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.0,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d90",
+"title": "Suspicious Net Group Command Enumerating Domain Admin",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 2.5,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d91",
+"title": "Suspicious Net Group Command",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.1,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d92",
+"title": "Permission Groups Discovery - net group \"Domain Admins\" (/domain)",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.1,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069.002"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d93",
+"title": "RESEARCH: Suspicious Net Group Command",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.0,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d94",
+"title": "RESEARCH: Suspicious Net Group Command Enumerating Domain Admin",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.0,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d95",
+"title": "Suspicious Net Group Command",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.1,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d96",
+"title": "Suspicious Net Group Command Enumerating Domain Admin",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 2.5,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d97",
+"title": "RESEARCH: Suspicious Net Group Command",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.0,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d98",
+"title": "RESEARCH: Suspicious Net Group Command",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.0,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d99",
+"title": "RESEARCH: Suspicious Net Group Command Enumerating Domain Admin",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.0,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1069",
+"T1069.002",
+"T1087"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d100",
+"title": "RESEARCH: Host Has Multiple Medium or Low Severity Alerts in One Second",
+"createdAt": "2026-12-05T20:02:53Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Tactic Graphs\u2122 Detector",
+"threatScore": 0.5,
+"caseIds": [],
+"mitre": [
+"T1018",
+"T1059",
+"T1059.001",
+"T1059.003",
+"T1069",
+"T1069.001",
+"T1069.002",
+"T1078",
+"T1078.003",
+"T1082",
+"T1087"
+],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 5
+},
+{
+"id": "d101",
+"title": "Enumerating Hosts via Address Resolution Protocol",
+"createdAt": "2026-12-05T20:02:54Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.1,
+"caseIds": [],
+"mitre": [
+"T1016",
+"T1018"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d102",
+"title": "Mimikatz Activity - privilege",
+"createdAt": "2026-12-05T20:03:11Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 8.9,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1068",
+"T1134"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d103",
+"title": "Mimikatz Activity - sekurlsa",
+"createdAt": "2026-12-05T20:03:11Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 8.9,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1003",
+"T1550.002"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d104",
+"title": "Mimikatz Activity - commandline",
+"createdAt": "2026-12-05T20:03:11Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 5.1,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1003"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d105",
+"title": "RESEARCH: Multiple Net.exe Commands and Whoami.exe",
+"createdAt": "2026-12-05T20:03:31Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Tactic Graphs\u2122 Detector",
+"threatScore": 0.5,
+"caseIds": [],
+"mitre": [
+"T1007",
+"T1018",
+"T1021.002",
+"T1049",
+"T1069.001",
+"T1069.002",
+"T1087.001",
+"T1087.002",
+"T1098.007",
+"T1135",
+"T1201"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 4
+},
+{
+"id": "d106",
+"title": "Encoded PowerShell Spawning Rundll32",
+"createdAt": "2026-12-05T20:03:39Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 5.1,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1027",
+"T1059",
+"T1059.001",
+"T1218",
+"T1218.011"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 1
+},
+{
+"id": "d107",
+"title": "DLL Export MiniDump Used to Dump Process Memory 2",
+"createdAt": "2026-12-05T20:03:39Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 9.1,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1003",
+"T1218",
+"T1218.011"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d108",
+"title": "PowerShell Loads DLL from Suspicious Directory",
+"createdAt": "2026-12-05T20:03:39Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 5.1,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1059",
+"T1059.001",
+"T1129",
+"T1202",
+"T1218",
+"T1218.011"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d109",
+"title": "T1003.001: ProcessCreate_ProcDump activity detected (rundll32.exe)",
+"createdAt": "2026-12-05T20:03:40Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 3.0,
+"caseIds": [],
+"mitre": [
+"T1003.001"
+],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 2
+},
+{
+"id": "d110",
+"title": "Creds_4b (T1003.001): Process activity blocked (C:\\Windows\\System32\\rundll32.exe)",
+"createdAt": "2026-12-05T20:03:40Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 9.1,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1003.001"
+],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 2
+},
+{
+"id": "d111",
+"title": "Service Deleted Manually using sc.exe",
+"createdAt": "2026-12-05T20:03:57Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 4.0,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1070",
+"T1569",
+"T1569.002"
+],
+"entities": [
+"hostName:target1"
+],
+"occurrences": 2
+},
+{
+"id": "d112",
+"title": "IMPACT-DELETE-VOLUME-SHADOWCOPY-1: ProcessCreate activity detected (vssadmin.exe  delete shadows /for=Z: /quiet)",
+"createdAt": "2026-12-05T20:06:25Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 3.0,
+"caseIds": [],
+"mitre": [
+"T1059.001",
+"T1059.003",
+"T1070.004",
+"T1490"
+],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 1
+},
+{
+"id": "d113",
+"title": "IMPACT-DELETE-VOLUME-SHADOWCOPY-1: ProcessCreate activity detected (\"C:\\WINDOWS\\system32\\cmd.exe\" /c \"vssadmin.exe delete shadows /for=Z: /quiet\")",
+"createdAt": "2026-12-05T20:06:25Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 3.0,
+"caseIds": [],
+"mitre": [
+"T1059.001",
+"T1059.003",
+"T1070.004",
+"T1490"
+],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 1
+},
+{
+"id": "d114",
+"title": "AMSI/Mimikatz-D: Process activity blocked (C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe)",
+"createdAt": "2026-12-05T20:09:40Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 9.5,
+"caseIds": [
+"case-1"
+],
+"mitre": [],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 1
+},
+{
+"id": "d115",
+"title": "Cleanup_2a (T1059.001): File activity blocked (c:\\programdata\\labopsdetect\\chain-tmp\\step-f8ce135b6e5b.ps1)",
+"createdAt": "2026-12-05T20:09:40Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 9.5,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1059.001"
+],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 1
+},
+{
+"id": "d116",
+"title": "Cleanup_3a (T1059.001): File activity blocked (c:\\programdata\\labopsdetect\\chain-tmp\\step-a4b5a1fe2bf9.ps1)",
+"createdAt": "2026-12-05T20:09:59Z",
+"host": "target1",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 9.6,
+"caseIds": [
+"case-1"
+],
+"mitre": [
+"T1059.001"
+],
+"entities": [
+"hostName:target1",
+"sourceIpAddress:192.168.1.138"
+],
+"occurrences": 1
+},
+{
+"id": "d117",
+"title": "URL activity blocked (https://gs.wandzcdn.com)",
+"createdAt": "2026-12-05T20:34:47Z",
+"host": "Mac mini",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 4.0,
+"caseIds": [],
+"mitre": [],
+"entities": [
+"hostName:Mac mini",
+"domainName:gs.wandzcdn.com"
+],
+"occurrences": 1
+},
+{
+"id": "d118",
+"title": "Unsanctioned AI service in use: Gamma",
+"createdAt": "2026-12-05T20:36:58Z",
+"host": null,
+"sensors": [
+"Sophos SFOS"
+],
+"detector": "AI Defense Findings",
+"threatScore": 5.0,
+"caseIds": [],
+"mitre": [],
+"entities": [
+"sourceIpAddress:192.168.1.138",
+"domainName:events.api.gamma.app"
+],
+"occurrences": 1
+},
+{
+"id": "d119",
+"title": "Unsanctioned AI service in use: Kimi",
+"createdAt": "2026-12-05T20:36:59Z",
+"host": null,
+"sensors": [
+"Sophos SFOS"
+],
+"detector": "AI Defense Findings",
+"threatScore": 5.0,
+"caseIds": [],
+"mitre": [],
+"entities": [
+"sourceIpAddress:192.168.1.138",
+"domainName:kimi.com"
+],
+"occurrences": 1
+},
+{
+"id": "d120",
+"title": "High-risk AI activity: Kimi",
+"createdAt": "2026-12-05T20:37:00Z",
+"host": null,
+"sensors": [
+"Sophos SFOS"
+],
+"detector": "AI Defense Findings",
+"threatScore": 5.0,
+"caseIds": [],
+"mitre": [],
+"entities": [
+"sourceIpAddress:192.168.1.138",
+"domainName:kimi.com"
+],
+"occurrences": 1
+},
+{
+"id": "d121",
+"title": "For Loop Interacting with Cron",
+"createdAt": "2026-12-05T20:50:25Z",
+"host": "Mac mini",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.1,
+"caseIds": [],
+"mitre": [
+"T1053.003"
+],
+"entities": [
+"hostName:Mac mini"
+],
+"occurrences": 4
+},
+{
+"id": "d122",
+"title": "RESEARCH: Python Script Executing from Temporary Directory",
+"createdAt": "2026-12-05T21:55:46Z",
+"host": "Mac mini",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.0,
+"caseIds": [],
+"mitre": [
+"T1059"
+],
+"entities": [
+"hostName:Mac mini"
+],
+"occurrences": 9
+},
+{
+"id": "d123",
+"title": "RESEARCH: Python Script Executing from Temporary Directory",
+"createdAt": "2026-12-05T21:55:46Z",
+"host": "Mac mini",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.0,
+"caseIds": [],
+"mitre": [
+"T1059"
+],
+"entities": [
+"hostName:Mac mini"
+],
+"occurrences": 9
+},
+{
+"id": "d124",
+"title": "URL activity blocked (https://play.google.com)",
+"createdAt": "2026-12-05T22:09:25Z",
+"host": "Dev",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Sophos Endpoint Watchlist",
+"threatScore": 4.0,
+"caseIds": [],
+"mitre": [],
+"entities": [
+"hostName:Dev",
+"domainName:play.google.com"
+],
+"occurrences": 1
+},
+{
+"id": "d125",
+"title": "Searching for String in Arp Cache",
+"createdAt": "2026-12-05T22:44:46Z",
+"host": "Mac mini",
+"sensors": [
+"ENDPOINT_SOPHOS"
+],
+"detector": "Taegis Watchlist",
+"threatScore": 0.1,
+"caseIds": [],
+"mitre": [
+"T1016"
+],
+"entities": [
+"hostName:Mac mini"
+],
+"occurrences": 1
+}
+],
+"runs": [
+{
+"kind": "vm-run",
+"id": "run-1796500828836",
+"startedAt": 1796500828000,
+"endedAt": 1796500844000,
+"results": [
+{
+"vmid": 200,
+"scenario": "web-filter-block",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796500845117",
+"startedAt": 1796500844000,
+"endedAt": 1796500869000,
+"results": [
+{
+"vmid": 200,
+"scenario": "eicar-av",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796500870336",
+"startedAt": 1796500870000,
+"endedAt": 1796500889000,
+"results": [
+{
+"vmid": 200,
+"scenario": "amsi",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796500890289",
+"startedAt": 1796500890000,
+"endedAt": 1796500908000,
+"results": [
+{
+"vmid": 200,
+"scenario": "ps-hidden-encoded",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796500909440",
+"startedAt": 1796500909000,
+"endedAt": 1796500926000,
+"results": [
+{
+"vmid": 200,
+"scenario": "ps-streamreader",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796500937889",
+"startedAt": 1796500937000,
+"endedAt": 1796500969000,
+"results": [
+{
+"vmid": 200,
+"scenario": "lm-recon",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796500970255",
+"startedAt": 1796500970000,
+"endedAt": 1796500987000,
+"results": [
+{
+"vmid": 200,
+"scenario": "cred-dump-signature",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796500988196",
+"startedAt": 1796500988000,
+"endedAt": 1796501004000,
+"results": [
+{
+"vmid": 200,
+"scenario": "cred-lsass-dump",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796501006006",
+"startedAt": 1796501005000,
+"endedAt": 1796501024000,
+"results": [
+{
+"vmid": 200,
+"scenario": "lm-remote-service",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796501024643",
+"startedAt": 1796501024000,
+"endedAt": 1796501041000,
+"results": [
+{
+"vmid": 200,
+"scenario": "exfil-collect",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796501053101",
+"startedAt": 1796501052000,
+"endedAt": 1796501070000,
+"results": [
+{
+"vmid": 200,
+"scenario": "exfil-stage",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796501071024",
+"startedAt": 1796501070000,
+"endedAt": 1796501088000,
+"results": [
+{
+"vmid": 200,
+"scenario": "exfil-cloud-web",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796501089445",
+"startedAt": 1796501089000,
+"endedAt": 1796501109000,
+"results": [
+{
+"vmid": 200,
+"scenario": "exfil-ai-web",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796501110251",
+"startedAt": 1796501110000,
+"endedAt": 1796501134000,
+"results": [
+{
+"vmid": 200,
+"scenario": "ai-apps",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796501152853",
+"startedAt": 1796501152000,
+"endedAt": 1796501175000,
+"results": [
+{
+"vmid": 200,
+"scenario": "ransom-vss-delete",
+"status": "ran"
+}
+]
+},
+{
+"kind": "vm-run",
+"id": "run-1796501175772",
+"startedAt": 1796501175000,
+"endedAt": 1796501194000,
+"results": [
+{
+"vmid": 200,
+"scenario": "ransom-canary",
+"status": "ran"
+}
+]
+},
+{
+"kind": "chain",
+"chainId": "ransomware-intrusion",
+"vmid": 200,
+"startedAt": 1796501205927,
+"endedAt": 1796501466608,
+"steps": [
+{
+"stepId": "initial-access-web",
+"scenario": "web-filter-block",
+"status": "ran",
+"at": 1796501226991
+},
+{
+"stepId": "initial-access-drop",
+"scenario": "eicar-av",
+"status": "ran",
+"at": 1796501264343
+},
+{
+"stepId": "execution-encoded",
+"scenario": "ps-hidden-encoded",
+"status": "ran",
+"at": 1796501287320
+},
+{
+"stepId": "execution-download",
+"scenario": "ps-streamreader",
+"status": "ran",
+"at": 1796501312624
+},
+{
+"stepId": "discovery",
+"scenario": "lm-recon",
+"status": "ran",
+"at": 1796501348505
+},
+{
+"stepId": "cred-signature",
+"scenario": "cred-dump-signature",
+"status": "ran",
+"at": 1796501368169
+},
+{
+"stepId": "cred-lsass",
+"scenario": "cred-lsass-dump",
+"status": "ran",
+"at": 1796501391585
+},
+{
+"stepId": "lateral-service",
+"scenario": "lm-remote-service",
+"status": "ran",
+"at": 1796501416493
+},
+{
+"stepId": "impact-vss",
+"scenario": "ransom-vss-delete",
+"status": "ran",
+"at": 1796501440003
+},
+{
+"stepId": "impact-encrypt",
+"scenario": "ransom-canary",
+"status": "ran",
+"at": 1796501466604
+}
+],
+"logSteps": [
+{
+"stepId": "c2-beacon",
+"logVariant": "fw-c2-beacon-fgt",
+"status": "accepted",
+"at": 1796501313152
+}
+]
+},
+{
+"kind": "chain",
+"chainId": "ai-data-exfil",
+"vmid": 200,
+"startedAt": 1796501485251,
+"endedAt": 1796501583569,
+"steps": [
+{
+"stepId": "collection-discover",
+"scenario": "exfil-collect",
+"status": "ran",
+"at": 1796501510020
+},
+{
+"stepId": "staging-archive",
+"scenario": "exfil-stage",
+"status": "ran",
+"at": 1796501534668
+},
+{
+"stepId": "exfil-ai-tools",
+"scenario": "exfil-ai-web",
+"status": "ran",
+"at": 1796501556911
+},
+{
+"stepId": "exfil-personal-cloud",
+"scenario": "exfil-cloud-web",
+"status": "ran",
+"at": 1796501582439
+}
+],
+"logSteps": [
+{
+"stepId": "exfil-network",
+"logVariant": "fw-data-exfil",
+"status": "accepted",
+"at": 1796501583049
+},
+{
+"stepId": "exfil-m365",
+"logVariant": "m365-mass-download",
+"status": "accepted",
+"at": 1796501583560
+}
+]
+},
+{
+"kind": "populate-fusion",
+"id": "L1-itdr",
+"startedAt": 1796500467563,
+"endedAt": 1796500477891,
+"results": [
+{
+"id": "m365-impossible-travel",
+"status": "accepted"
+},
+{
+"id": "m365-mfa-fatigue",
+"status": "accepted"
+},
+{
+"id": "m365-oauth-consent",
+"status": "accepted"
+},
+{
+"id": "genai-entra-signin-chatgpt",
+"status": "accepted"
+},
+{
+"id": "genai-m365-consent-chatgpt",
+"status": "accepted"
+},
+{
+"id": "genai-entra-signin-claude",
+"status": "accepted"
+},
+{
+"id": "genai-m365-consent-claude",
+"status": "accepted"
+},
+{
+"id": "genai-entra-signin-gemini",
+"status": "accepted"
+},
+{
+"id": "genai-m365-consent-gemini",
+"status": "accepted"
+},
+{
+"id": "genai-entra-signin-copilot",
+"status": "accepted"
+},
+{
+"id": "genai-m365-consent-copilot",
+"status": "accepted"
+},
+{
+"id": "genai-entra-signin-perplexity",
+"status": "accepted"
+},
+{
+"id": "genai-m365-consent-perplexity",
+"status": "accepted"
+},
+{
+"id": "m365-mailbox-login-fail",
+"status": "accepted"
+}
+]
+},
+{
+"kind": "populate-fusion",
+"id": "L2-xdr-email",
+"startedAt": 1796500769324,
+"endedAt": 1796500772302,
+"results": [
+{
+"id": "m365-forwarding-rule",
+"status": "accepted"
+},
+{
+"id": "m365-mass-download",
+"status": "accepted"
+},
+{
+"id": "m365-teams-external",
+"status": "accepted"
+},
+{
+"id": "m365-onedrive-share-anon",
+"status": "accepted"
+}
+]
+},
+{
+"kind": "populate-fusion",
+"id": "L3-ai-defense",
+"startedAt": 1796500774995,
+"endedAt": 1796500802638,
+"results": [
+{
+"id": "genai-sfos-chatgpt",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-upload-chatgpt",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-claude",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-upload-claude",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-gemini",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-upload-gemini",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-copilot",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-upload-copilot",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-perplexity",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-upload-perplexity",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-deepseek",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-upload-deepseek",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-grok",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-upload-grok",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-poe",
+"status": "accepted"
+},
+{
+"id": "genai-sfos-upload-poe",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-chatgpt",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-upload-chatgpt",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-claude",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-upload-claude",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-gemini",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-upload-gemini",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-copilot",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-upload-copilot",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-perplexity",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-upload-perplexity",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-deepseek",
+"status": "accepted"
+},
+{
+"id": "genai-fgt-upload-deepseek",
+"status": "accepted"
+},
+{
+"id": "genai-pan-chatgpt",
+"status": "accepted"
+},
+{
+"id": "genai-pan-claude",
+"status": "accepted"
+},
+{
+"id": "genai-pan-gemini",
+"status": "accepted"
+},
+{
+"id": "genai-pan-copilot",
+"status": "accepted"
+},
+{
+"id": "genai-m365-copilot-m365app",
+"status": "accepted"
+},
+{
+"id": "genai-m365-copilot-teams",
+"status": "accepted"
+},
+{
+"id": "genai-m365-copilot-word",
+"status": "accepted"
+},
+{
+"id": "genai-m365-copilot-excel",
+"status": "accepted"
+},
+{
+"id": "genai-m365-purview-dlp",
+"status": "accepted"
+}
+]
+},
+{
+"kind": "populate-fusion",
+"id": "L4-firewall",
+"startedAt": 1796500807329,
+"endedAt": 1796500815673,
+"results": [
+{
+"id": "fw-port-scan",
+"status": "accepted"
+},
+{
+"id": "fw-c2-beacon-fgt",
+"status": "accepted"
+},
+{
+"id": "fw-malware-download",
+"status": "accepted"
+},
+{
+"id": "fw-vpn-bruteforce",
+"status": "accepted"
+},
+{
+"id": "fw-data-exfil",
+"status": "accepted"
+},
+{
+"id": "fw-c2-beacon-pan",
+"status": "accepted"
+},
+{
+"id": "fw-dns-tunnel",
+"status": "accepted"
+},
+{
+"id": "fw-lateral-smb",
+"status": "accepted"
+},
+{
+"id": "fw-rdp-bruteforce",
+"status": "accepted"
+},
+{
+"id": "fw-pan-malware-url",
+"status": "accepted"
+}
+]
+}
+],
+"_note": "Fusion detections 2026-12-05 19:44-22:45 UTC (export, emails removed) and the LabOps run history of the TARGET1 verification run."
+}
