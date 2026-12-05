@@ -106,9 +106,9 @@ test("Live attacks shows the console session with a tooltip, a Check button and 
   assert.match(read("api/server.js"), /session: sessionCache\.get\(t\.vmid\) \|\| null/);
 });
 
-test("the changelog announces both changes under Unreleased", () => {
+test("the changelog announces both changes (Unreleased, then the release that shipped them)", () => {
   const log = read("CHANGELOG.md");
-  const section = log.slice(log.indexOf("## Unreleased"), log.indexOf("## 1.3.0"));
+  const section = log.slice(log.search(/^## (Unreleased|1\.3\.1)\b/m), log.indexOf("## 1.3.0"));
   assert.match(section, /Check results in Fusion/);
   assert.match(section, /Console session/);
 });
