@@ -1069,6 +1069,38 @@ function readOnboarding() {
     return { wizardDone: v.wizardDone === true, checklistDismissed: v.checklistDismissed === true, simSetupSeen: v.simSetupSeen === true };
   } catch { return { wizardDone: false, checklistDismissed: false, simSetupSeen: false }; }
 }
+/* Activity: the owner can clear finished items, one at a time or all at once. Anything running,
+   queued or still needing a person (manual reconciliation, an ambiguous outcome, a pending clone
+   follow-up, a clone the Library is still deploying or checking) is never cleared. Cleared IDs are
+   kept beside the LabOps state so they stay cleared after a restart; the task records themselves stay
+   for the rest of LabOps (and still age out after TASK_HISTORY_LIMIT), and the audit log is untouched. */
+const ACTIVITY_FILE = nodePath.join(nodePath.dirname(STATE_FILE), "activity.json");
+const ACTIVITY_CLEARED_LIMIT = 2000;
+function readActivityCleared() {
+  try {
+    const v = JSON.parse(fs.readFileSync(ACTIVITY_FILE, "utf8"));
+    return new Set((Array.isArray(v.cleared) ? v.cleared : []).filter(id => typeof id === "string" && id.length > 0 && id.length <= 100));
+  } catch { return new Set(); }
+}
+let activityCleared = readActivityCleared();
+function saveActivityCleared() {
+  const ids = [...activityCleared].slice(-ACTIVITY_CLEARED_LIMIT);
+  activityCleared = new Set(ids);
+  atomicWriteJson(ACTIVITY_FILE, { cleared: ids, updatedAt: new Date().toISOString() });
+}
+function activityClearable(t) {
+  if (!t || t.state !== "complete" || t.outcome === "ambiguous" || t.outcome === "unverified") return false;
+  if (t.followup && t.followup.phase !== "applied") return false;
+  if (t.operation === "clone") {
+    const instance = durableState.instances.find(i => i.taskId === t.id || (t.instanceId && i.id === t.instanceId));
+    if (instance && ["deploying", "manual-reconciliation"].includes(instance.state)) return false;
+  }
+  return true;
+}
+// A cleared item stays hidden only while it is still finished: anything that later needs a person shows again.
+const activityHidden = t => activityCleared.has(t.id) && activityClearable(t);
+// Every row the Activity page lists, before cleared items are hidden.
+const activitySources = () => [...tasks.values()];
 function ownerSession(req) {
   const auth = activeSession(req);
   if (auth.user.role !== "owner" || auth.user.mustChangePassword) throw err(403, "Owner access required");
@@ -1201,7 +1233,7 @@ async function operatorRoute(req, res, path, auth) {
     return send(res, 200, { vms, nodes: [], synthetic: DEMO, mutationsEnabled: runtimeMutations });
   }
   if (path === "/tasks" && req.method === "GET") {
-    const assignedTasks = [...tasks.values()].filter(t => t.requestedBy === user.username &&
+    const assignedTasks = [...tasks.values()].filter(t => !activityHidden(t) && t.requestedBy === user.username &&
       user.grants.some(g => g.vmid === t.vmid && g.key === t.assignmentKey));
     const mine = recentAndUnresolved(assignedTasks, 50).reverse();
     const current = await refreshTaskList(mine);
@@ -8068,8 +8100,30 @@ async function handleRequest(req, res) {
         })),
       });
     if (path === "/tasks" && req.method === "GET") {
-      const current = recentAndUnresolved([...tasks.values()], 50).reverse();
-      return send(res, 200, { tasks: await refreshTaskList(current) });
+      const current = recentAndUnresolved(activitySources().filter(t => !activityHidden(t)), 50).reverse();
+      const rows = await refreshTaskList(current);
+      return send(res, 200, { tasks: rows.map(row => ({ ...row, clearable: activityClearable(tasks.get(row.id) || row) })) });
+    }
+    if (path === "/activity/clear" && req.method === "POST") {
+      if (auth.type !== "session") throw err(403, "Owner access required");
+      const owner = ownerSession(req), input = await body(req);
+      const all = input && input.all === true, id = input && typeof input.id === "string" ? input.id : null;
+      if (!all && !id) throw err(400, "Choose an Activity item to clear, or clear all");
+      const visible = activitySources().filter(t => !activityHidden(t));
+      let cleared = 0, kept = 0;
+      if (all) {
+        for (const t of visible) {
+          if (activityClearable(t)) { activityCleared.add(t.id); cleared += 1; } else kept += 1;
+        }
+      } else {
+        const t = visible.find(row => row.id === id);
+        if (!t) throw err(404, "That Activity item is no longer listed");
+        if (!activityClearable(t)) throw err(409, "This item is still running or needs you, so it stays in Activity until it is finished");
+        activityCleared.add(t.id); cleared = 1;
+      }
+      if (cleared) saveActivityCleared();
+      audit("activity.cleared", { username: owner.user.username, scope: all ? "all" : "one", ...(all ? {} : { taskId: id }), cleared, kept });
+      return send(res, 200, { cleared, kept });
     }
     let m = path.match(/^\/tasks\/([0-9a-f-]+)$/);
     if (m && req.method === "GET") {

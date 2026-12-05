@@ -10,6 +10,11 @@ notes for that version. Write it for people using LabOps: what they can do now, 
 - **From a web address** is still there, and its SHA-256 checksum is now optional. Leave it blank and the installer is marked **Not verified**: the machine downloads and runs whatever is at the address, and the result in Activity says the download wasn't checked.
 - An uploaded file or an installer with no checksum can be run on any machine, but it can't be used in place of LabOps's own agent, endpoint or browser installer; that still needs a web address and a checksum. Removing an uploaded installer deletes the file LabOps holds.
 
+### Clear Activity
+- Owners can clear **Activity** now. Hover a finished item and click its **×** to clear it, or use **Clear all** at the top (it asks first). Cleared items stay cleared after a restart and on every browser.
+- Anything still running, queued or needing you (a manual check, an outcome LabOps couldn't confirm, a clone the Library is still deploying) has no **×**, and **Clear all** leaves it in place and says how many it kept.
+- LabOps still keeps only the newest 200 items, so older finished ones drop off on their own. Clearing only tidies Activity; the audit log records each clear and is never cleared.
+
 ## 1.2.1
 
 ### Getting started remembers simulation setup everywhere

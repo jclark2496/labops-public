@@ -1416,6 +1416,71 @@ class RestartRecoveryTests(unittest.TestCase):
         _, recovery = api.request('/recovery')
         return recovery['tasks'][0]
 
+    def test_owner_clears_finished_activity_but_never_running_or_unresolved_items(self):
+        api = RealApiProcess(self.pve, state_file=self.state_file)
+        try:
+            api.create_browser_admin()
+            finished = []
+            for _ in range(2):
+                status, result = api.request('/vms/201/actions', 'POST', {'action': 'start', 'confirmation': 'START 201'})
+                self.assertEqual(status, 202)
+                finished.append(api.wait_task(result['task']['id'])['id'])
+            unresolved = self.rejected_clone_task(api)['id']
+            self.pve.server.state['hold_tasks'] = True
+            status, result = api.request('/vms/201/actions', 'POST', {'action': 'start', 'confirmation': 'START 201'})
+            self.assertEqual(status, 202)
+            running = result['task']['id']
+            _, listed = api.browser_request('/tasks')
+            clearable = {row['id']: row['clearable'] for row in listed['tasks']}
+            self.assertEqual(clearable, {finished[0]: True, finished[1]: True, unresolved: False, running: False})
+
+            # Owner only: the service key, a missing CSRF token, or no session cannot clear anything.
+            status, _ = api.request('/activity/clear', 'POST', {'all': True})
+            self.assertEqual(status, 403)
+            status, _, _ = api._browser_exchange('/activity/clear', 'POST', {'all': True},
+                                                 {'Cookie': api.browser_cookie, 'Origin': api.browser_origin, 'X-Forwarded-Proto': 'http'})
+            self.assertEqual(status, 403)
+            status, _ = api.request('/activity/clear', 'POST', {'all': True}, auth=False)
+            self.assertEqual(status, 401)
+            # Running and unresolved items refuse a single clear; unknown items are 404.
+            for task_id in (running, unresolved):
+                status, result = api.browser_request('/activity/clear', 'POST', {'id': task_id})
+                self.assertEqual(status, 409, task_id)
+                self.assertIn('still running or needs you', result['error'])
+            status, _ = api.browser_request('/activity/clear', 'POST', {'id': '00000000-0000-0000-0000-000000000000'})
+            self.assertEqual(status, 404)
+            status, _ = api.browser_request('/activity/clear', 'POST', {})
+            self.assertEqual(status, 400)
+
+            status, result = api.browser_request('/activity/clear', 'POST', {'id': finished[0]})
+            self.assertEqual((status, result), (200, {'cleared': 1, 'kept': 0}))
+            _, listed = api.browser_request('/tasks')
+            self.assertNotIn(finished[0], [row['id'] for row in listed['tasks']])
+            status, result = api.browser_request('/activity/clear', 'POST', {'all': True})
+            self.assertEqual((status, result), (200, {'cleared': 1, 'kept': 2}))
+            _, listed = api.browser_request('/tasks')
+            self.assertEqual({row['id'] for row in listed['tasks']}, {unresolved, running})
+            # The task records stay for the rest of LabOps; only Activity hides them.
+            status, result = api.request(f'/tasks/{finished[0]}')
+            self.assertEqual((status, result['task']['state']), (200, 'complete'))
+            saved = json.loads((self.root / 'activity.json').read_text())
+            self.assertEqual(set(saved['cleared']), set(finished))
+            self.assertEqual((self.root / 'activity.json').stat().st_mode & 0o777, 0o600)
+        finally:
+            api.close()
+        audits = [json.loads(line) for line in api.captured_output.splitlines() if '"activity.cleared"' in line]
+        self.assertEqual([(a['scope'], a['cleared'], a['kept'], a['username']) for a in audits],
+                         [('one', 1, 0, 'wizard-admin'), ('all', 1, 2, 'wizard-admin')])
+        # Cleared items stay cleared after a restart; running and unresolved items are still listed.
+        again = RealApiProcess(self.pve, state_file=self.state_file)
+        try:
+            _, listed = again.request('/tasks')
+            ids = {row['id'] for row in listed['tasks']}
+            self.assertTrue(ids.isdisjoint(finished))
+            self.assertIn(unresolved, ids)
+        finally:
+            again.close()
+
     def test_owner_reconciliation_is_authenticated_audited_and_preserves_history(self):
         api = RealApiProcess(self.pve, state_file=self.state_file)
         try:

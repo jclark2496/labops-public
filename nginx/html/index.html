@@ -171,6 +171,14 @@
         <section id="activity" class="view" aria-labelledby="activityTitle">
           <header class="view-head">
             <div><h1 id="activityTitle">Activity</h1></div>
+            <div class="activity-tools" id="activityTools" hidden>
+              <button type="button" class="help-trigger" data-tip-id="activityHistoryHelp" data-tip="LabOps keeps the newest 200 items. Older finished items drop off on their own. Anything still running or needing you is never cleared." aria-label="About Activity history" aria-expanded="false"><span aria-hidden="true">i</span></button>
+              <button type="button" class="btn small" id="activityClearAll" aria-haspopup="dialog" aria-expanded="false" aria-controls="activityClearConfirm">Clear all</button>
+              <div class="activity-confirm" id="activityClearConfirm" role="dialog" aria-label="Clear Activity" hidden>
+                <p id="activityClearText">Clear finished items?</p>
+                <div class="actions"><button type="button" class="btn small" data-activity-clear-cancel>Cancel</button><button type="button" class="btn small btn-primary" data-activity-clear-all>Clear</button></div>
+              </div>
+            </div>
           </header>
           <div id="activitySummary" class="activity-summary"></div>
           <section id="consoleCleanup" class="task-group" aria-label="Console cleanup" hidden></section>
