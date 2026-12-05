@@ -3,7 +3,7 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
-## Unreleased
+## 1.3.1
 
 ### Check results in Fusion works again, and says why when it can't
 - **Check results in Fusion** no longer fails with "Sophos could not complete the detection search". Sophos changed how a detection lists the machines and users it involves, and LabOps's search asked for it the old way. LabOps now asks the new way and still understands the old one. Nothing needs to change in Sophos Central.
