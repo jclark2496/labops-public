@@ -2874,8 +2874,29 @@ async function saveOnboarding(change) {
   catch { state.onboardingPrefs = { ...(state.onboardingPrefs || {}), ...change }; }
   renderGettingStarted();
 }
-// The checklist's simulation item is done once the owner has opened Simulations → Setup in this browser.
-function simSetupSeen() { try { return localStorage.getItem("labops.simSetupSeen") === "1"; } catch { return false; } }
+// The checklist's simulation item is done once an owner has opened Simulations → Setup. It is saved on the server
+// (onboarding.json, per installation), so it does not reset on another address, browser or device.
+const SIM_SETUP_SEEN_KEY = "labops.simSetupSeen"; // where 1.2.0 and earlier kept it, per browser
+let simSetupMarked = false; // opened here before the saved preferences arrived
+function simSetupSeen() { return simSetupMarked || state.onboardingPrefs?.simSetupSeen === true; }
+function markSimSetupSeen() {
+  if (state.role !== "owner" || !state.csrf || simSetupSeen()) return;
+  simSetupMarked = true;
+  saveOnboarding({ simSetupSeen: true });
+}
+// One-time move of the old per-browser flag to the server; the browser copy is removed once the server has it.
+async function migrateSimSetupSeen() {
+  let old = false;
+  try { old = localStorage.getItem(SIM_SETUP_SEEN_KEY) === "1"; } catch {}
+  if (!old) return false;
+  let changed = false;
+  if (!simSetupSeen()) {
+    try { state.onboardingPrefs = await api("/onboarding", { method: "POST", body: JSON.stringify({ simSetupSeen: true }) }); changed = true; }
+    catch { return false; } // try again next time
+  }
+  try { localStorage.removeItem(SIM_SETUP_SEEN_KEY); } catch {}
+  return changed;
+}
 async function maybeStartWizard() {
   if (state.role !== "owner" || state.mustChangePassword || !state.config || state.config.mode === "demo") return;
   let prefs;
@@ -2884,6 +2905,7 @@ async function maybeStartWizard() {
   // Set the preferences and decide on the setup steps in the same tick, so nothing sees one without the other.
   state.onboardingPrefs = prefs;
   renderGettingStarted();
+  migrateSimSetupSeen().then((changed) => { if (changed) renderGettingStarted(); });
   if (state.onboardingPrefs.wizardDone || state.setupConnect || state.setupSophos) return;
   // An installation that is already connected has nothing to walk through.
   if (state.adapterActive) return saveOnboarding({ wizardDone: true });
@@ -6518,7 +6540,7 @@ function go(route, push = true, keepScroll = false) {
     const simSection = simSections.includes(section) ? section : "demo"; // Demo data is the landing page
     if (simSection !== "demo") path += "/" + simSection;
     simulationUI.setSection?.(simSection);
-    if (simSection === "setup") { try { localStorage.setItem("labops.simSetupSeen", "1"); } catch {} }
+    if (simSection === "setup") markSimSetupSeen();
   }
   if (view === "simulations" && state.csrf && state.role === "owner") simulationUI.open();
   if (view !== "simulations") simulationUI.leave();

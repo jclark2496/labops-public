@@ -64,3 +64,19 @@ test("setup checklist points to Simulations → Setup", () => {
   assert.match(shared, /label: "Check simulation setup \(optional\)", done: simSetupSeen\(\), href: "#\/simulations\/setup"/);
   assert.ok(!shared.includes("Choose a default simulation target"));
 });
+
+test("simulation setup seen is saved on the server, with a one-time move of the old browser flag", () => {
+  const server = read("api/server.js");
+  // Read from the server's onboarding preferences, never from localStorage.
+  assert.match(shared, /function simSetupSeen\(\) \{ return simSetupMarked \|\| state\.onboardingPrefs\?\.simSetupSeen === true; \}/);
+  assert.match(shared, /if \(simSection === "setup"\) markSimSetupSeen\(\);/);
+  assert.match(shared, /saveOnboarding\(\{ simSetupSeen: true \}\)/);
+  assert.ok(!shared.includes('localStorage.setItem("labops.simSetupSeen"'), "the flag is no longer written per browser");
+  // Migration: an old browser flag is pushed to the server once, then removed from the browser.
+  assert.match(shared, /async function migrateSimSetupSeen\(\)/);
+  assert.match(shared, /localStorage\.removeItem\(SIM_SETUP_SEEN_KEY\)/);
+  assert.match(shared, /migrateSimSetupSeen\(\)\.then\(\(changed\) => \{ if \(changed\) renderGettingStarted\(\); \}\)/);
+  // The server keeps it with the other onboarding preferences (onboarding.json beside the state).
+  assert.match(server, /for \(const key of \["wizardDone", "checklistDismissed", "simSetupSeen"\]\)/);
+  assert.match(server, /simSetupSeen: v\.simSetupSeen === true/);
+});
