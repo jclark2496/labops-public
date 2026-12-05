@@ -3,6 +3,13 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## Unreleased
+
+### Add installer: upload a file
+- **Software → Your own → Add installer** now starts with **Upload a file**. Drop or choose a `.msi`, `.exe`, `.ps1`, `.deb`, `.rpm` or `.sh` (up to 1 GB). LabOps keeps the file, works out its SHA-256 itself, and copies it to the machine over the connection it already uses to manage it, so a machine never has to reach LabOps or the internet. The name and the operating system are filled in from the file name.
+- **From a web address** is still there, and its SHA-256 checksum is now optional. Leave it blank and the installer is marked **Not verified**: the machine downloads and runs whatever is at the address, and the result in Activity says the download wasn't checked.
+- An uploaded file or an installer with no checksum can be run on any machine, but it can't be used in place of LabOps's own agent, endpoint or browser installer; that still needs a web address and a checksum. Removing an uploaded installer deletes the file LabOps holds.
+
 ## 1.2.1
 
 ### Getting started remembers simulation setup everywhere

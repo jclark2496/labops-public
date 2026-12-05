@@ -2662,3 +2662,22 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .ts-save { display:flex; align-items:flex-end; gap:.75rem; flex-wrap:wrap; }
 .ts-save label { flex:1 1 14rem; }
 @media (max-width:640px) { .ts-row { grid-template-columns:1fr auto; } .ts-arrow { display:none; } .ts-row .ts-user { grid-column:1; } }
+
+/* Add installer: source switch, drop zone and upload progress */
+.installer-source-row { display:flex; align-items:center; gap:.5rem; }
+.installer-add #installerSrcUrl, .installer-add #installerUseWrap { display:grid; gap:.875rem; }
+.installer-add #installerSrcUrl[hidden], .installer-add #installerUseWrap[hidden] { display:none; }
+.drop-zone { display:grid; grid-template-columns:auto 1fr; align-items:center; gap:.125rem .75rem; padding:1rem 1.125rem; border:1.5px dashed var(--line-strong, var(--line)); border-radius:.75rem; background:var(--well, transparent); cursor:pointer; font-weight:400; transition:border-color .15s, background-color .15s; }
+.drop-zone:hover, .drop-zone.dragging { border-color:var(--cyan); background:color-mix(in srgb, var(--cyan) 7%, transparent); }
+.drop-zone:has(input:focus-visible) { outline:2px solid var(--cyan); outline-offset:2px; }
+.drop-zone.has-file { border-style:solid; }
+.drop-zone .drop-icon { grid-row:1 / span 2; display:grid; place-items:center; width:2.25rem; height:2.25rem; border-radius:.625rem; color:var(--cyan); background:color-mix(in srgb, var(--cyan) 12%, transparent); }
+.drop-zone .drop-icon svg { width:1.25rem; height:1.25rem; }
+.drop-zone .drop-copy { min-width:0; overflow-wrap:anywhere; }
+.drop-zone .text-link { color:var(--cyan); text-decoration:underline; text-underline-offset:2px; }
+.drop-zone small { color:var(--faint); font-size:.8125rem; }
+.upload-progress { display:grid; gap:.375rem; }
+.upload-bar { height:.375rem; border-radius:6.1875rem; background:color-mix(in srgb, var(--text) 14%, transparent); overflow:hidden; }
+.upload-bar i { display:block; height:100%; width:0; border-radius:inherit; background:var(--cyan); transition:width .2s linear; }
+.upload-progress small { color:var(--dim); font-size:.8125rem; }
+@media (prefers-reduced-motion:reduce) { .upload-bar i, .drop-zone { transition:none; } }

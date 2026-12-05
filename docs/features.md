@@ -77,7 +77,11 @@ The **Manage** tab is where LabOps goes beyond Proxmox. It reaches into a runnin
 
 **Accounts.** List the guest's local accounts and create a user, disable a user or reset a password. Each action asks for its own typed phrase (`CREATE USER`, `DISABLE USER`, `RESET PASSWORD ON VM <id>`).
 
-**Install software.** Install from a package or from a URL with a SHA-256 checksum.
+**Install software.** Install from a package, an uploaded file, or a web address.
+
+- **Your own installers** (Library, Software). **Add installer** defaults to **Upload a file**: a `.msi`, `.exe` or `.ps1` for Windows, or a `.deb`, `.rpm` or `.sh` for Linux, up to 1 GB (raise it, up to 4 GB, with `LABOPS_INSTALLER_UPLOAD_MAX_MB` on the API). LabOps stores the file in its state volume (`/var/lib/labops/installers/<id>/`, owner-only), computes the SHA-256 itself and checks it again before every install. The runner copies the file to the machine over the same WinRM or SSH connection that manages it, into a private folder that is deleted afterwards, so nothing on the lab network needs to reach LabOps. WinRM copies are slower than SSH; a 1 GB file can take several minutes.
+- **From a web address** downloads on the machine itself over https. The SHA-256 is optional: with none, the installer shows **Not verified** and Activity says the download wasn't checked.
+- An uploaded or unverified installer can be run on a machine, but cannot be set as **Use as** the security-test agent, endpoint protection or browser installer, which need a web address and a checksum.
 
 | Item | What it does |
 | --- | --- |

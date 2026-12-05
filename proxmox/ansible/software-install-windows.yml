@@ -1,11 +1,33 @@
-- name: Download, verify and run an installer on the selected Windows VM
+- name: Download or receive, verify and run an installer on the selected Windows VM
   hosts: labops-target
   gather_facts: false
+  vars:
+    install_stage_dir: "C:\\ProgramData\\LabOps\\installers\\{{ install_stage }}"
+    install_stage_file: "{{ install_stage_dir }}\\installer.{{ install_kind }}"
   tasks:
     - name: Check the guest connection
       ansible.windows.win_ping:
 
-    - name: Download over https, check the SHA-256, run the installer and report its exit code
+    # An uploaded installer is copied over this same connection, so the machine never has to reach LabOps.
+    # If the copy fails the script below finds no file and reports it, so a half-copied file is never run.
+    - name: Copy the uploaded installer to the machine
+      when: install_file | length > 0
+      block:
+        - name: Make a private folder for it
+          ansible.windows.win_file:
+            path: "{{ install_stage_dir }}"
+            state: directory
+          no_log: true
+        - name: Copy the file
+          ansible.windows.win_copy:
+            src: "{{ install_file }}"
+            dest: "{{ install_stage_file }}"
+          no_log: true
+      rescue:
+        - name: Carry on so the failure is reported as one
+          ansible.builtin.meta: noop
+
+    - name: Download over https (or take the copied file), check the SHA-256 when there is one, run the installer and report its exit code
       no_log: true
       ansible.windows.win_powershell:
         error_action: stop
@@ -14,9 +36,10 @@
           Sha256: "{{ install_sha256 }}"
           Kind: "{{ install_kind }}"
           InstallArgs: "{{ install_args }}"
+          StagedFile: "{{ install_stage_file if install_file | length > 0 else '' }}"
         script: |
           {{ lookup('ansible.builtin.file', playbook_dir + '/files/software_install.ps1') }}
-          $report = Invoke-LabOpsInstall -Url $Url -Sha256 $Sha256 -Kind $Kind -InstallArgs $InstallArgs
+          $report = Invoke-LabOpsInstall -Url $Url -Sha256 $Sha256 -Kind $Kind -InstallArgs $InstallArgs -StagedFile $StagedFile
           $Ansible.Result = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes((ConvertTo-Json -Compress -InputObject $report)))
           $Ansible.Changed = $report.status -ne 'failed'
       register: install_report

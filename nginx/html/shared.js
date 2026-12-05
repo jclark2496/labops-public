@@ -109,6 +109,7 @@ const ago = (iso) => {
 const svg = (d) => `<svg class="ico" viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
 const ICON = {
   template: svg('<path d="M12 4l8 4-8 4-8-4zM4 12l8 4 8-4M4 16l8 4 8-4"/>'),
+  upload: svg('<path d="M12 16V5M7.5 9.5L12 5l4.5 4.5M5 19h14"/>'),
   build: svg('<path d="M14 6l4 4-9 9H5v-4zM13 7l4 4"/>'),
   media: svg('<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/>'),
   app: svg('<path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/>'),
@@ -2046,7 +2047,7 @@ function retryInstall(taskId) {
   renderSheet(); $("[data-install-go]")?.focus();
 }
 function installFormHtml(item, sheet) {
-  const kinds = INSTALL_OS_KINDS[item.os] || INSTALL_OS_KINDS.any, draft = sheet.installDraft || {};
+  const kinds = item.upload ? [item.installKind] : INSTALL_OS_KINDS[item.os] || INSTALL_OS_KINDS.any, draft = sheet.installDraft || {};
   const kind = draft.kind || item.installKind && kinds.includes(item.installKind) && item.installKind || "";
   const machines = installMachines(), owner = state.role === "owner", off = !owner || !machines.some((v) => v.status === "running");
   const options = machines.map((v) => `<option value="${v.vmid}" ${v.status !== "running" ? "disabled" : ""} ${String(draft.machine) === String(v.vmid) ? "selected" : ""}>${esc(v.name)} · VM ${v.vmid} · ${esc(v.status)}</option>`).join("");
@@ -2054,7 +2055,7 @@ function installFormHtml(item, sheet) {
   return `<form id="installRunForm" class="form" data-installer-id="${esc(item.id)}" autocomplete="off">
     <label>Machine<select id="installMachine" required ${off ? "disabled" : ""}><option value="">Choose a running machine</option>${options}</select></label>
     <label>Installer type<select id="installKind" required ${off ? "disabled" : ""}>${kind ? "" : '<option value="">Choose the type of file</option>'}${kinds.map((k) => `<option value="${k}" ${k === kind ? "selected" : ""}>${esc(INSTALL_KINDS[k])}</option>`).join("")}</select>
-      <span class="field-help">${item.installKind ? `Taken from the web address (.${esc(item.installKind)}). Change it if the file is a different type.` : "The web address doesn’t end in a known type, so say what the file is."}</span></label>
+      <span class="field-help">${item.installKind ? `Taken from the ${item.upload ? "file name" : "web address"} (.${esc(item.installKind)}). ${item.upload ? "" : "Change it if the file is a different type."}` : "The web address doesn’t end in a known type, so say what the file is."}</span></label>
     <div id="installArgsWrap" ${installTakesArgs(kind) ? "" : "hidden"}>
       <label id="installPresetLabel" ${kind === "exe" ? "" : "hidden"}>Silent switches for<select id="installPreset"><option value="">Custom</option>${Object.entries(INSTALL_PRESETS).map(([k, [label, value]]) => `<option value="${k}" ${value === args ? "selected" : ""}>${esc(label)} · ${esc(value)}</option>`).join("")}</select></label>
       <label>Arguments <span class="optional">(optional)</span><input id="installArgs" maxlength="400" spellcheck="false" value="${esc(args)}" placeholder="/S"><span id="installArgsHelp" class="field-help">${esc(installHelp(kind))}</span></label></div>
@@ -2065,7 +2066,7 @@ function installFormHtml(item, sheet) {
 }
 function installConfirmHtml(item, sheet) {
   const d = sheet.installConfirm, v = vmById(d.vmid), where = v ? `${v.name} (VM ${d.vmid})` : `VM ${d.vmid}`;
-  return `<div class="confirm-box install-confirm" role="group" aria-label="Confirm install"><p><strong>Install ${esc(item.name)} on ${esc(where)}?</strong> The machine downloads the file over https, LabOps checks its SHA-256, and the installer runs with administrator rights${d.args ? ` and these arguments: <code>${esc(d.args)}</code>` : ""}.
+  return `<div class="confirm-box install-confirm" role="group" aria-label="Confirm install"><p><strong>Install ${esc(item.name)} on ${esc(where)}?</strong> ${item.upload ? "LabOps copies the file to the machine and checks its SHA-256" : item.verified ? "The machine downloads the file over https, LabOps checks its SHA-256" : "The machine downloads the file over https. It has no checksum, so the download isn’t verified"}, and the installer runs with administrator rights${d.args ? ` and these arguments: <code>${esc(d.args)}</code>` : ""}.
     An exit code of 0 or 3010 counts as success. 3010 means the machine needs a restart; LabOps won’t do that for you.</p>
     <div class="actions"><button type="button" class="btn btn-primary" data-install-go ${gate()}>Install ${esc(item.name)}</button><button type="button" class="btn btn-quiet" data-install-cancel>Cancel</button></div></div>`;
 }
@@ -2077,23 +2078,25 @@ SHEETS.installerItem = (sheet) => {
   const role = item.useAs ? INSTALLER_ROLE[item.useAs] : null;
   return sheetHead(libTile(item.name, item.os === "windows" ? "win" : item.os === "linux" ? "lin" : ""), item.name, "Software · your own") +
     `<div class="sheet-status"><span class="chip">${esc(os)}</span> ${serverSet ? libPill("muted", "Set on the server") : item.useAs ? libPill("ok", `Used as ${role.short}`) : libPill("ok", "Ready to install")}</div>
-    <p class="lede">${role ? esc(role.text) : serverSet ? "This installer comes from the server’s configuration, so it can’t be changed here." : "An installer you added. You can run it on any machine below. LabOps downloads it inside the machine and checks its SHA-256 before it runs."}</p>` +
+    <p class="lede">${role ? esc(role.text) : serverSet ? "This installer comes from the server’s configuration, so it can’t be changed here." : item.upload ? "An installer you uploaded. LabOps copies it to the machine you pick and checks its SHA-256 before it runs." : item.verified ? "An installer you added. You can run it on any machine below. LabOps downloads it inside the machine and checks its SHA-256 before it runs." : "An installer you added. You can run it on any machine below. It has no checksum, so the download isn’t verified."}</p>` +
     (serverSet ? "" : `<div class="sheet-section"><dl class="facts">
-      <div><dt>Web address</dt><dd class="wrap"><a href="${esc(item.artifactUrl)}" target="_blank" rel="noopener noreferrer">${esc(item.artifactUrl)}</a></dd></div>
-      <div><dt>SHA-256</dt><dd><code class="wrap">${esc(item.sha256)}</code> <button type="button" class="btn small btn-quiet" data-copy-text="${esc(item.sha256)}">Copy</button></dd></div>
+      ${item.upload ? `<div><dt>File</dt><dd class="wrap">${esc(item.upload.filename)} · ${esc(fileSize(item.upload.size))}</dd></div>`
+        : `<div><dt>Web address</dt><dd class="wrap"><a href="${esc(item.artifactUrl)}" target="_blank" rel="noopener noreferrer">${esc(item.artifactUrl)}</a></dd></div>`}
+      <div><dt>SHA-256</dt><dd>${item.verified ? `<code class="wrap">${esc(item.sha256)}</code> <button type="button" class="btn small btn-quiet" data-copy-text="${esc(item.sha256)}">Copy</button>`
+        : `<span class="muted">Not verified</span> ${helpButton("installerUnverifiedHelp", "About an unverified installer", "No checksum was saved, so LabOps can’t tell whether the download is the file you meant. It still runs.")}`}</dd></div>
       ${item.serverUrl ? `<div><dt>Reports to</dt><dd class="wrap">${esc(item.serverUrl)}</dd></div>` : ""}
       <div><dt>Added</dt><dd>${esc(new Date(item.addedAt).toLocaleString())}</dd></div></dl></div>
-    <div class="sheet-section"><h3>Install on a machine</h3><p class="muted">Run it on any running machine, whatever it is. LabOps downloads it there, checks the checksum and runs it.</p>
+    <div class="sheet-section"><h3>Install on a machine</h3><p class="muted">Run it on any running machine, whatever it is. ${item.upload ? "LabOps copies it there, checks the checksum and runs it." : item.verified ? "LabOps downloads it there, checks the checksum and runs it." : "The machine downloads it and runs it."}</p>
       ${sheet.installConfirm ? installConfirmHtml(item, sheet) : installFormHtml(item, sheet)}<div id="installStatus">${installStatusHtml(item)}</div></div>
     <div class="sheet-section"><h3>Used by</h3>${usedBy.length ? `<div class="chips">${usedBy.map((u) => `<span class="chip">${esc(u)}</span>`).join(" ")}</div>`
       : `<p class="muted">Nothing. That’s fine; you don’t need a role to run an installer.</p>`}</div>
-    <div class="sheet-section"><h3>Use as <span class="optional">(optional)</span></h3><p class="muted">Only if you want LabOps to use this in place of its own agent, endpoint or browser installer when it sets up a machine.</p>
+    ${item.upload || !item.verified ? "" : `<div class="sheet-section"><h3>Use as <span class="optional">(optional)</span></h3><p class="muted">Only if you want LabOps to use this in place of its own agent, endpoint or browser installer when it sets up a machine.</p>
       <form id="installerUseForm" class="form" data-installer-id="${esc(item.id)}"><label>Use as<select id="installerUseAs">${roleOptions(item.useAs)}</select></label>
         <label id="installerUseServerLabel" ${item.useAs === "agent" ? "" : "hidden"}>Server address the agent reports to<input id="installerUseServer" type="url" maxlength="2048" value="${esc(item.serverUrl || "")}" placeholder="https://caldera.example.org:8443" spellcheck="false"></label>
         <label>Your LabOps password<input id="installerUsePassword" type="password" autocomplete="current-password" required><span class="field-help">Installers run with administrator rights on machines, so LabOps asks again.</span></label>
         <p id="installerUseError" class="form-error" role="alert">${esc(sheet.useError || "")}</p>
-        <div class="actions"><button class="btn btn-primary" ${gate()}>Save</button></div></form></div>
-    <div class="sheet-section"><h3>Remove</h3>${sheet.confirm ? `<div class="confirm-box" role="group" aria-label="Confirm remove"><p><strong>Remove ${esc(item.name)}?</strong> LabOps forgets the address and checksum. The file itself isn’t touched.</p>
+        <div class="actions"><button class="btn btn-primary" ${gate()}>Save</button></div></form></div>`}
+    <div class="sheet-section"><h3>Remove</h3>${sheet.confirm ? `<div class="confirm-box" role="group" aria-label="Confirm remove"><p><strong>Remove ${esc(item.name)}?</strong> ${item.upload ? "LabOps deletes the file it holds." : "LabOps forgets the address and checksum. The file itself isn’t touched."}</p>
       ${sheet.removeError ? `<p class="form-error" role="alert">${esc(sheet.removeError)}</p>` : ""}
       <div class="actions"><button class="btn btn-danger" type="button" data-installer-item-remove="${esc(item.id)}">Remove installer</button><button class="btn btn-quiet" type="button" data-installer-item-remove-cancel>Keep it</button></div></div>`
       : `<div class="actions"><button class="btn btn-danger-quiet" type="button" data-installer-item-remove-ask>Remove installer…</button></div>`}</div>`);
@@ -2110,47 +2113,140 @@ SHEETS.installerItem.bind = () => {
   $("#installArgs")?.addEventListener("input", (e) => { const hit = Object.entries(INSTALL_PRESETS).find(([, [, value]]) => value === e.target.value); $("#installPreset").value = hit ? hit[0] : ""; });
   $("#installerUseAs")?.addEventListener("change", (e) => { $("#installerUseServerLabel").hidden = e.target.value !== "agent"; $("#installerUseServer").required = e.target.value === "agent"; });
 };
+const INSTALLER_TYPES = ".msi,.exe,.ps1,.deb,.rpm,.sh";
+const installerTypeOf = (name) => (/\.(msi|exe|ps1|deb|rpm|sh)$/i.exec(String(name || "")) || [])[1]?.toLowerCase() || "";
+const installerOsGuess = (type) => ({ msi: "windows", exe: "windows", ps1: "windows", deb: "linux", rpm: "linux", sh: "linux" })[type] || "";
+const installerNameGuess = (file) => String(file || "").replace(/\.[A-Za-z0-9]+$/, "").replace(/[_]+/g, " ").replace(/\s+/g, " ").trim().slice(0, 60);
+const fileSize = (bytes) => bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB` : bytes >= 1048576 ? `${Math.round(bytes / 1048576)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+const installerUploadMax = () => state.installers?.uploadMaxBytes || 1073741824;
+let installerUpload = { file: null, id: null, xhr: null };
 SHEETS.installerAdd = () => sheetHead("", "Add installer", "Software · your own") +
-  `<p class="lede">Any installer you want to run on a machine: .msi, .exe or .ps1 on Windows, .deb, .rpm or .sh on Linux. LabOps keeps the web address and checksum, and checks the file when a machine downloads it. You choose the machine afterwards, from the installer’s panel.</p>
-  <form id="installerAddForm" class="form sheet-section" autocomplete="off">${readOnlyHint()}
+  `<form id="installerAddForm" class="form sheet-section installer-add" autocomplete="off">${readOnlyHint()}
+    <div class="installer-source-row"><div class="seg" role="group" aria-label="Where the installer comes from">
+      <button type="button" class="seg-btn active" data-installer-source="upload" aria-pressed="true">Upload a file</button>
+      <button type="button" class="seg-btn" data-installer-source="url" aria-pressed="false">From a web address</button></div>
+      ${helpButton("installerAddHelp", "About adding an installer", "A .msi, .exe or .ps1 for Windows, or a .deb, .rpm or .sh for Linux. An uploaded file is kept by LabOps and copied to a machine when you install it. A web address is downloaded by the machine itself.")}</div>
+    <div id="installerSrcUpload">
+      <label class="drop-zone" id="installerDrop"><input id="installerFile" class="sr-only" type="file" accept="${INSTALLER_TYPES}">
+        <span class="drop-icon" aria-hidden="true">${ICON.upload || "⬆"}</span>
+        <span class="drop-copy" id="installerDropCopy"><strong>Drop a file here</strong> or <span class="text-link">browse</span></span>
+        <small id="installerDropNote">${INSTALLER_TYPES.replaceAll(",", " ")} · up to ${esc(fileSize(installerUploadMax()))}</small></label>
+    </div>
+    <div id="installerSrcUrl" hidden>
+      <label>Web address<input id="installerAddUrl" type="url" maxlength="2048" placeholder="https://example.org/downloads/installer.msi" spellcheck="false"><span class="field-help">Must start with https://</span></label>
+      <label>SHA-256 checksum <span class="optional">(optional)</span><input id="installerAddSha" spellcheck="false" pattern="[0-9A-Fa-f]{64}" placeholder="64 characters, from the publisher’s download page">
+        <span class="field-help" id="installerShaNote">Without one, the download isn’t verified.</span></label>
+    </div>
     <label>Name<input id="installerName" required maxlength="60" placeholder="Wireshark 4.4" data-autofocus></label>
     <label>Runs on<select id="installerOs"><option value="windows">Windows</option><option value="linux">Linux</option><option value="any">Any operating system</option></select></label>
-    <label>Web address<input id="installerAddUrl" type="url" required maxlength="2048" placeholder="https://example.org/downloads/installer.msi" spellcheck="false"><span class="field-help">Must start with https://</span></label>
-    <label>SHA-256 checksum<input id="installerAddSha" required spellcheck="false" pattern="[0-9A-Fa-f]{64}" placeholder="64 characters, from the publisher’s download page"></label>
-    <div class="file-hash"><label class="btn small file-pick">Have the file? Fill in the checksum from it<input id="installerFile" type="file" hidden></label><span id="installerFileNote" class="field-help" aria-live="polite"></span></div>
-    <label>Silent arguments <span class="optional">(optional)</span><input id="installerAddArgs" maxlength="400" spellcheck="false" placeholder="/S or /VERYSILENT /NORESTART"><span class="field-help">Saved as the default for an .exe, .ps1 or .sh. You can change them each time you install. An .msi runs with /qn /norestart.</span></label>
-    <label>Use as <span class="optional">(optional, leave it alone to just keep the installer)</span><select id="installerAddUseAs">${roleOptions("")}</select><span class="field-help">Only for replacing what LabOps normally uses, such as endpoint protection. Any installer can be run on a machine without it.</span></label>
-    <label id="installerAddServerLabel" hidden>Server address the agent reports to<input id="installerAddServer" type="url" maxlength="2048" placeholder="https://caldera.example.org:8443" spellcheck="false"></label>
-    <label>Your LabOps password<input id="installerAddPassword" type="password" autocomplete="current-password" required><span class="field-help">Installers run with administrator rights on machines, so LabOps asks again.</span></label>
+    <label>Silent arguments <span class="optional">(optional)</span> ${helpButton("installerArgsHelp", "About silent arguments", "Saved as the default for an .exe, .ps1 or .sh, and you can change them each time you install. An .msi always runs with /qn /norestart.")}<input id="installerAddArgs" maxlength="400" spellcheck="false" placeholder="/S or /VERYSILENT /NORESTART"></label>
+    <div id="installerUseWrap" hidden>
+      <label>Use as <span class="optional">(optional)</span> ${helpButton("installerUseHelp", "About Use as", "Only to replace what LabOps normally uses, such as its endpoint protection installer. It needs a web address and a checksum. Any installer can be run on a machine without it.")}<select id="installerAddUseAs">${roleOptions("")}</select></label>
+      <label id="installerAddServerLabel" hidden>Server address the agent reports to<input id="installerAddServer" type="url" maxlength="2048" placeholder="https://caldera.example.org:8443" spellcheck="false"></label>
+    </div>
+    <label>Your LabOps password ${helpButton("installerPwHelp", "Why LabOps asks for your password", "Installers run with administrator rights on machines, so LabOps asks again.")}<input id="installerAddPassword" type="password" autocomplete="current-password" required></label>
+    <div id="installerProgress" class="upload-progress" hidden role="status" aria-live="polite"><div class="upload-bar"><i id="installerProgressBar"></i></div><small id="installerProgressText"></small></div>
     <p id="installerAddError" class="form-error" role="alert"></p>
     <div class="actions"><button id="installerAddSubmit" class="btn btn-primary" ${gate()}>Add installer</button><button type="button" class="btn btn-quiet" data-close-sheet>Cancel</button></div>
   </form>`;
+function installerSourceMode() { return $("#installerSrcUrl")?.hidden === false ? "url" : "upload"; }
+function setInstallerSource(mode) {
+  const url = mode === "url";
+  $("#installerSrcUpload").hidden = url; $("#installerSrcUrl").hidden = !url; $("#installerUseWrap").hidden = !url;
+  $("#installerAddUrl").required = url;
+  document.querySelectorAll("[data-installer-source]").forEach((b) => { const on = b.dataset.installerSource === mode; b.classList.toggle("active", on); b.setAttribute("aria-pressed", String(on)); });
+  if (!url) { $("#installerAddUseAs").value = ""; $("#installerAddServerLabel").hidden = true; $("#installerAddServer").required = false; }
+  $("#installerAddError").textContent = "";
+}
+// A file name or web address says what the installer is and where it runs; fill those in until the person changes them.
+function suggestInstaller(fileName) {
+  const type = installerTypeOf(fileName), name = $("#installerName"), os = $("#installerOs");
+  if (name && (!name.value.trim() || name.dataset.auto === name.value)) { const guess = installerNameGuess(fileName); name.value = guess; name.dataset.auto = guess; }
+  if (os && os.dataset.touched !== "1" && installerOsGuess(type)) os.value = installerOsGuess(type);
+}
+function chooseInstallerFile(file) {
+  const copy = $("#installerDropCopy"), note = $("#installerDropNote"), err = $("#installerAddError");
+  err.textContent = "";
+  installerUpload = { file: null, id: null, xhr: null };
+  $("#installerDrop").classList.remove("has-file");
+  if (!file) { copy.innerHTML = '<strong>Drop a file here</strong> or <span class="text-link">browse</span>'; note.textContent = `${INSTALLER_TYPES.replaceAll(",", " ")} · up to ${fileSize(installerUploadMax())}`; return; }
+  if (!installerTypeOf(file.name)) { err.textContent = "Choose a .msi, .exe, .ps1, .deb, .rpm or .sh file."; return; }
+  if (file.size > installerUploadMax()) { err.textContent = `That file is ${fileSize(file.size)}. LabOps accepts up to ${fileSize(installerUploadMax())}; add it from a web address instead.`; return; }
+  if (!file.size) { err.textContent = "That file is empty."; return; }
+  installerUpload.file = file;
+  $("#installerDrop").classList.add("has-file");
+  copy.innerHTML = `<strong>${esc(file.name)}</strong> <span class="text-link">Change</span>`;
+  note.textContent = `${fileSize(file.size)} · LabOps works out the checksum`;
+  suggestInstaller(file.name);
+}
 SHEETS.installerAdd.bind = () => {
   $("#installerAddUseAs").addEventListener("change", (e) => { $("#installerAddServerLabel").hidden = e.target.value !== "agent"; $("#installerAddServer").required = e.target.value === "agent"; });
+  $("#installerOs").addEventListener("change", (e) => { e.target.dataset.touched = "1"; });
+  $("#installerAddUrl").addEventListener("input", (e) => { try { suggestInstaller(decodeURIComponent(new URL(e.target.value).pathname.split("/").pop() || "")); } catch {} });
+  const drop = $("#installerDrop");
+  for (const type of ["dragenter", "dragover"]) drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.add("dragging"); });
+  for (const type of ["dragleave", "drop"]) drop.addEventListener(type, (e) => { e.preventDefault(); drop.classList.remove("dragging"); });
+  drop.addEventListener("drop", (e) => { const file = e.dataTransfer?.files?.[0]; if (file) chooseInstallerFile(file); });
 };
-async function hashChosenFile(input) {
-  const note = $("#installerFileNote"), file = input.files?.[0];
-  if (!file) return;
-  if (file.size > 600 * 1024 * 1024) { note.textContent = "That file is too big to check here. Paste the checksum from the publisher instead."; return; }
-  note.textContent = `Reading ${file.name}…`;
-  try {
-    const digest = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-    $("#installerAddSha").value = [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, "0")).join("");
-    note.textContent = `Checksum filled in from ${file.name}. The file stays on your computer; LabOps still needs the web address.`;
-  } catch { note.textContent = "Couldn’t read that file. Paste the checksum instead."; }
+/* The file goes up as the raw request body, so the browser can report progress and LabOps can hash it as it arrives. */
+function uploadInstallerFile(file, onProgress) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    installerUpload.xhr = xhr;
+    xhr.open("POST", `/api/settings/installer-uploads?filename=${encodeURIComponent(file.name)}`);
+    xhr.setRequestHeader("Content-Type", "application/octet-stream");
+    if (state.csrf) xhr.setRequestHeader("X-CSRF-Token", state.csrf);
+    xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress(e.loaded / e.total); };
+    xhr.onerror = () => reject(new Error("The upload didn’t finish. Check your connection and try again."));
+    xhr.onabort = () => reject(Object.assign(new Error("Upload cancelled"), { cancelled: true }));
+    xhr.onload = () => {
+      let data = {}; try { data = JSON.parse(xhr.responseText); } catch {}
+      if (xhr.status === 401) { showLogin(); return reject(new Error("Your session ended. Sign in again.")); }
+      if (xhr.status >= 200 && xhr.status < 300 && data.uploadId) return resolve(data);
+      reject(new Error(xhr.status === 413 && !data.error ? "That file is larger than LabOps accepts." : data.error || `The upload failed (${xhr.status})`));
+    };
+    xhr.send(file);
+  });
+}
+// Closing the form drops a half-finished upload, and tells LabOps to delete a finished one nobody added.
+function abortInstallerUpload() {
+  try { installerUpload.xhr?.abort(); } catch {}
+  if (installerUpload.id) api(`/settings/installer-uploads/${installerUpload.id}`, { method: "DELETE" }).catch(() => {});
+  installerUpload = { file: null, id: null, xhr: null };
 }
 async function submitInstallerAdd(form) {
-  const button = $("#installerAddSubmit"), err = $("#installerAddError");
-  err.textContent = ""; button.disabled = true;
-  const useAs = $("#installerAddUseAs").value;
+  const button = $("#installerAddSubmit"), err = $("#installerAddError"), mode = installerSourceMode();
+  err.textContent = "";
+  const useAs = mode === "url" ? $("#installerAddUseAs").value : "", sha = $("#installerAddSha").value.trim();
+  if (mode === "upload" && !installerUpload.file) { err.textContent = "Choose a file to upload, or use a web address."; return; }
+  if (mode === "url" && useAs && !sha) { err.textContent = "Add the SHA-256 checksum to use this in place of LabOps’s own installer."; return; }
+  button.disabled = true;
+  const bar = $("#installerProgress"), fill = $("#installerProgressBar"), text = $("#installerProgressText");
   try {
-    state.installers = await api("/settings/installer-items", { method: "POST", body: JSON.stringify({
-      name: $("#installerName").value.trim(), os: $("#installerOs").value, artifactUrl: $("#installerAddUrl").value.trim(), sha256: $("#installerAddSha").value.trim(),
-      useAs, ...($("#installerAddArgs").value.trim() ? { args: $("#installerAddArgs").value.trim() } : {}), ...(useAs === "agent" ? { serverUrl: $("#installerAddServer").value.trim() } : {}), password: $("#installerAddPassword").value }) });
+    let source;
+    if (mode === "upload") {
+      if (!installerUpload.id) {
+        bar.hidden = false; fill.style.width = "0%"; text.textContent = "Uploading…"; button.textContent = "Uploading…";
+        const up = await uploadInstallerFile(installerUpload.file, (f) => { const pct = Math.round(f * 100); fill.style.width = `${pct}%`; text.textContent = `Uploading ${installerUpload.file.name} · ${pct}%`; button.textContent = `Uploading ${pct}%`; });
+        installerUpload.id = up.uploadId; installerUpload.xhr = null;
+      }
+      bar.hidden = true; button.textContent = "Adding…";
+      source = { uploadId: installerUpload.id };
+    } else source = { artifactUrl: $("#installerAddUrl").value.trim(), ...(sha ? { sha256: sha } : {}) };
     const name = $("#installerName").value.trim();
+    state.installers = await api("/settings/installer-items", { method: "POST", body: JSON.stringify({
+      name, os: $("#installerOs").value, ...source,
+      useAs, ...($("#installerAddArgs").value.trim() ? { args: $("#installerAddArgs").value.trim() } : {}), ...(useAs === "agent" ? { serverUrl: $("#installerAddServer").value.trim() } : {}), password: $("#installerAddPassword").value }) });
+    installerUpload = { file: null, id: null, xhr: null };
     closeSheet(); state.labBenchFor = null; render();
-    notice(`${name} added. LabOps hasn’t downloaded it; a machine does, and checks the checksum, when you use it.`);
-  } catch (error) { $("#installerAddPassword").value = ""; err.textContent = error.message; button.disabled = false; }
+    notice(mode === "upload" ? `${name} uploaded and added.` : `${name} added. A machine downloads it when you use it.`);
+  } catch (error) {
+    if (error.cancelled) return;
+    bar.hidden = true; button.textContent = "Add installer";
+    // A wrong password keeps the uploaded file for another try; an expired one is uploaded again.
+    if (error.status === 409) installerUpload.id = null;
+    $("#installerAddPassword").value = ""; err.textContent = error.message; button.disabled = false;
+  }
 }
 async function submitInstallerUse(form) {
   const id = form.dataset.installerId, useAs = $("#installerUseAs").value;
@@ -2327,12 +2423,12 @@ function renderInstallers() {
   if (add) add.hidden = !items.length;
   root.classList.toggle("library-list", items.length > 0);
   if (!list) return updateMarkup(root, '<div class="lib-empty compact"><p>Your installers couldn’t be loaded. Refresh to try again.</p></div>');
-  if (!items.length) return updateMarkup(root, `<div class="lib-empty"><div><h3>Add any installer ${helpButton("customInstallerHelp", "About your own installers", "Any .msi, .exe, .ps1, .deb, .rpm or .sh. Give LabOps a web address and its SHA-256 checksum, then install it on a running machine from its panel. LabOps checks the file before it runs.")}</h3><p>Run your own installer on any machine.</p></div>
+  if (!items.length) return updateMarkup(root, `<div class="lib-empty"><div><h3>Add any installer ${helpButton("customInstallerHelp", "About your own installers", "Any .msi, .exe, .ps1, .deb, .rpm or .sh. Upload the file, or give LabOps a web address, then install it on a running machine from its panel. LabOps checks the file’s SHA-256 before it runs.")}</h3><p>Run your own installer on any machine.</p></div>
     <div class="actions"><button type="button" class="btn btn-primary" data-add-installer>Add installer</button></div></div>`);
   updateMarkup(root, items.map((item) => {
     const os = { windows: "Windows", linux: "Linux", any: "Any OS" }[item.os] || item.os;
-    const pill = item.source === "server-configuration" ? libPill("muted", "Set on the server") : item.useAs ? libPill("ok", `Used as ${INSTALLER_ROLE[item.useAs].short}`) : "";
-    const where = item.artifactUrl ? new URL(item.artifactUrl).hostname : "Set in the server’s configuration";
+    const pill = item.source === "server-configuration" ? libPill("muted", "Set on the server") : item.useAs ? libPill("ok", `Used as ${INSTALLER_ROLE[item.useAs].short}`) : item.verified === false ? libPill("muted", "Not verified") : "";
+    const where = item.upload ? `Uploaded · ${item.upload.filename} · ${fileSize(item.upload.size)}` : item.artifactUrl ? new URL(item.artifactUrl).hostname : "Set in the server’s configuration";
     return `<div class="library-row rowlink" data-installer-item="${esc(item.id)}" data-use-as="${esc(item.useAs || "")}">${libTile(item.name, item.os === "windows" ? "win" : item.os === "linux" ? "lin" : "")}
       <div class="library-copy"><span class="library-title">${rowLink(esc(item.name), `data-open-installer-item="${esc(item.id)}"`)}<span class="chip">${esc(os)}</span>${pill}</span>
         <small>${esc(where)}${item.addedAt ? ` · added ${esc(new Date(item.addedAt).toLocaleDateString([], { dateStyle: "medium" }))}` : ""}</small></div>${CHEVRON}</div>`;
@@ -3238,6 +3334,7 @@ function syncSheetAccess() {
 }
 function closeSheet() {
   if (!state.sheet) return;
+  if (state.sheet.type === "installerAdd") abortInstallerUpload();
   state.sheet = null;
   syncSheetAccess();
   state.drafts = {};
@@ -6769,6 +6866,7 @@ document.addEventListener("click", (event) => {
   if ((el = hit("data-open-software"))) return openSheet({ type: "software", pkg: el.dataset.openSoftware });
   if ((el = hit("data-open-installer-item"))) return openSheet({ type: "installerItem", id: el.dataset.openInstallerItem });
   if (hit("data-add-installer")) return openSheet({ type: "installerAdd" });
+  if ((el = hit("data-installer-source"))) return setInstallerSource(el.dataset.installerSource);
   if (hit("data-install-go")) return runInstall();
   if (hit("data-install-cancel")) { state.sheet.installConfirm = null; return renderSheet(); }
   if ((el = hit("data-install-retry"))) return retryInstall(el.dataset.installRetry);
@@ -6967,7 +7065,7 @@ $("#sheet").addEventListener("submit", (event) => {
   if (event.target.id === "installerAddForm") { event.preventDefault(); submitInstallerAdd(event.target); }
   else if (event.target.id === "installerUseForm") { event.preventDefault(); submitInstallerUse(event.target); }
 });
-$("#sheet").addEventListener("change", (event) => { if (event.target.id === "installerFile") hashChosenFile(event.target); });
+$("#sheet").addEventListener("change", (event) => { if (event.target.id === "installerFile") chooseInstallerFile(event.target.files?.[0] || null); });
 $("#profilePlatform").onchange = () => { $("#profileDomainField").hidden = $("#profilePlatform").value !== "Windows"; };
 $("#profileForm").onsubmit = saveGuestProfile;
 $("#profileDialog").addEventListener("close", () => { $("#profileForm").reset(); state.editGuestProfile = null; });

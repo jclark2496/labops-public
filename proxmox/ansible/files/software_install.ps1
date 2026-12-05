@@ -1,7 +1,8 @@
-# Download an installer over https, check its SHA-256, run it and report the exit code.
+# Take an installer (downloaded over https, or already copied here by LabOps), check its SHA-256 when there is one,
+# run it and report the exit code.
 # The values arrive as parameters, never as text that is run. The report is one object: status, exitCode, reason.
 # 0 means installed and 3010 means installed with a restart needed. LabOps does not restart the machine.
-param([string]$Url, [string]$Sha256, [string]$Kind, [string]$InstallArgs)
+param([string]$Url, [string]$Sha256, [string]$Kind, [string]$InstallArgs, [string]$StagedFile)
 $ErrorActionPreference = 'Stop'
 function New-InstallReport([string]$Status, $ExitCode, [string]$Reason) {
   $report = [ordered]@{ status = $Status }
@@ -10,20 +11,38 @@ function New-InstallReport([string]$Status, $ExitCode, [string]$Reason) {
   return $report
 }
 function Invoke-LabOpsInstall {
-  param([string]$Url, [string]$Sha256, [string]$Kind, [string]$InstallArgs)
-  if ($Url -notmatch '^https://' -or $Sha256 -notmatch '^[0-9a-fA-F]{64}$' -or @('msi', 'exe', 'ps1') -notcontains $Kind) {
+  param([string]$Url, [string]$Sha256, [string]$Kind, [string]$InstallArgs, [string]$StagedFile)
+  # A web address may come with no checksum. A file LabOps copied here always has one.
+  $hashOk = [string]::IsNullOrEmpty($Sha256) -or $Sha256 -match '^[0-9a-fA-F]{64}$'
+  $sourceOk = if ($StagedFile) { (-not $Url) -and (-not [string]::IsNullOrEmpty($Sha256)) } else { $Url -match '^https://' }
+  if (-not $sourceOk -or -not $hashOk -or @('msi', 'exe', 'ps1') -notcontains $Kind) {
     return New-InstallReport 'failed' $null 'unsupported'
   }
-  $staging = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) ('LabOps\installers\' + [guid]::NewGuid().ToString('N'))
+  $root = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'LabOps\installers'
+  if ($StagedFile) {
+    # Only LabOps' own folder is accepted, and it is removed afterwards whatever happens.
+    $full = [IO.Path]::GetFullPath($StagedFile)
+    if (-not $full.StartsWith($root + '\', [StringComparison]::OrdinalIgnoreCase) -or $full -notmatch ('\\installer\.' + $Kind + '$')) { return New-InstallReport 'failed' $null 'unsupported' }
+    $staging = Split-Path -Parent $full
+  } else {
+    $staging = Join-Path $root ([guid]::NewGuid().ToString('N'))
+  }
   try {
-    New-Item -ItemType Directory -Path $staging -Force | Out-Null
-    $file = Join-Path $staging ('installer.' + $Kind)
-    try {
-      [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-      Invoke-WebRequest -Uri $Url -OutFile $file -UseBasicParsing -TimeoutSec 900
-    } catch { return New-InstallReport 'failed' $null 'download' }
-    $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
-    if ($actual -ne $Sha256.ToLowerInvariant()) { return New-InstallReport 'failed' $null 'checksum' }
+    if ($StagedFile) {
+      $file = $full
+      if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { return New-InstallReport 'failed' $null 'download' }
+    } else {
+      New-Item -ItemType Directory -Path $staging -Force | Out-Null
+      $file = Join-Path $staging ('installer.' + $Kind)
+      try {
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $Url -OutFile $file -UseBasicParsing -TimeoutSec 900
+      } catch { return New-InstallReport 'failed' $null 'download' }
+    }
+    if ($Sha256) {
+      $actual = (Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash.ToLowerInvariant()
+      if ($actual -ne $Sha256.ToLowerInvariant()) { return New-InstallReport 'failed' $null 'checksum' }
+    }
     $process = $null
     try {
       if ($Kind -eq 'msi') {

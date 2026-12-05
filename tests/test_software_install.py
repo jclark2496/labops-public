@@ -7,6 +7,7 @@ Ansible playbooks cannot run here (no pwsh, no Windows guest); they get static c
 """
 import base64
 import hashlib
+import http.client
 import json
 import os
 import re
@@ -17,6 +18,7 @@ import tempfile
 import threading
 import time
 import unittest
+import urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -36,6 +38,7 @@ digest = lambda data: hashlib.sha256(data).hexdigest()
 class FakeGuest(BaseHTTPRequestHandler):
     """A machine that follows the install contract. `exit` in the arguments picks the installer's exit code."""
     requests = []
+    files = []
     served = {HOST + name: data for name, data in FILES.items()}
 
     def do_POST(self):
@@ -51,10 +54,16 @@ class FakeGuest(BaseHTTPRequestHandler):
         self.send_response(200); self.end_headers(); self.wfile.write(json.dumps(report).encode())
 
     def install(self, job):
+        if job.get('file'):
+            # An uploaded file: the runner copied it over the connection it already had, so there is no address to fetch.
+            self.__class__.files.append({'size': job.get('size'), 'sha256': job['sha256'], 'kind': job['kind'], 'url': job.get('url')})
+            match = re.search(r'--exit (\d+)', job['args'])
+            code = int(match.group(1)) if match else 0
+            return {'status': 'installed', 'exitCode': 0} if code == 0 else {'status': 'failed', 'reason': 'exit-code', 'exitCode': code}
         data = self.served.get(job['url'])
         if data is None:
             return {'status': 'failed', 'reason': 'download'}
-        if digest(data) != job['sha256']:
+        if job['sha256'] and digest(data) != job['sha256']:
             return {'status': 'failed', 'reason': 'checksum'}
         match = re.search(r'--exit (\d+)', job['args'])
         code = int(match.group(1)) if match else (3010 if job['url'].endswith('reboot.exe') else 1603 if job['url'].endswith('fails.exe') else 0)
@@ -275,6 +284,133 @@ class SoftwareInstallTests(unittest.TestCase):
         self.assertEqual(self.install(package, kind='deb', args='--force')[0], 400)   # a package takes no arguments
         self.assertEqual(self.install(package, kind='exe')[0], 409)
 
+    # ---- Add installer: upload a file (the default), or a web address whose checksum is optional ----
+    def raw_upload(self, filename, data, headers=None, declared=None):
+        """POST a file as the raw request body, the way the browser does."""
+        connection = http.client.HTTPConnection('127.0.0.1', self.api.port, timeout=10)
+        request = {'Host': f'127.0.0.1:{self.api.port}', 'Cookie': self.api.browser_cookie, 'Origin': self.api.browser_origin, 'X-CSRF-Token': self.api.browser_csrf,
+                   'Content-Type': 'application/octet-stream', 'Content-Length': str(len(data) if declared is None else declared), **(headers or {})}
+        try:
+            connection.putrequest('POST', f'/settings/installer-uploads?filename={urllib.parse.quote(filename)}', skip_host=True, skip_accept_encoding=True)
+            for key, value in request.items():
+                connection.putheader(key, value)
+            connection.endheaders()
+            if declared is None:
+                connection.send(data)
+            response = connection.getresponse()
+            return response.status, json.loads(response.read() or b'{}')
+        finally:
+            connection.close()
+
+    def add_upload(self, name, upload_id, **extra):
+        body = {'name': name, 'os': 'any', 'uploadId': upload_id, 'useAs': '', 'password': PASSWORD, **extra}
+        return self.call('/settings/installer-items', 'POST', body)
+
+    def test_30_an_uploaded_file_is_stored_hashed_by_labops_and_installed_without_a_web_address(self):
+        data = b'#!/bin/sh\necho uploaded\n' * 5000
+        status, up = self.raw_upload('Tool 1.0.sh', data)
+        self.assertEqual(status, 201, up)
+        self.assertEqual((up['sha256'], up['size'], up['kind']), (digest(data), len(data), 'sh'))
+        status, added = self.add_upload('Uploaded tool', up['uploadId'], os='linux', args='--quiet')
+        self.assertEqual(status, 201, added)
+        item = next(entry for entry in added['items'] if entry['name'] == 'Uploaded tool')
+        self.assertEqual((item['sha256'], item['verified'], item['artifactUrl'], item['installKind']), (digest(data), True, None, 'sh'))
+        self.assertEqual(item['upload'], {'filename': 'Tool 1.0.sh', 'size': len(data)})
+        self.assertEqual(added['uploadMaxBytes'], 1024 * 1024 * 1024)
+        stored = self.root / 'installers' / item['id'] / 'installer.sh'
+        self.assertEqual(stored.read_bytes(), data)
+        self.assertEqual(stored.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list((self.root / 'installers' / 'pending').glob('*')), [])
+        before = len(FakeGuest.files)
+        task = self.run_install(item, kind='sh', args='--quiet')
+        self.assertEqual(task['outcome'], 'installed')
+        self.assertEqual(task['install']['host'], 'LabOps')
+        sent = FakeGuest.files[before:]
+        self.assertEqual(sent, [{'size': len(data), 'sha256': digest(data), 'kind': 'sh', 'url': None}])
+        self.assertNotIn(str(self.root), json.dumps(task))
+        self.assertEqual(self.install(item, kind='deb')[0], 400)            # an uploaded .sh can only run as a .sh
+        self.items['upload'] = item
+
+    def test_31_what_an_upload_must_be(self):
+        self.assertEqual(self.raw_upload('notes.txt', b'hello')[0], 400)
+        self.assertEqual(self.raw_upload('a\\b<c>.exe', b'hello')[0], 400)
+        self.assertEqual(self.raw_upload('empty.exe', b'')[0], 411)
+        status, refused = self.raw_upload('huge.exe', b'', declared=2 * 1024 ** 3)
+        self.assertEqual(status, 413)
+        self.assertIn('1024 MB', refused['error'])
+        self.assertEqual(list((self.root / 'installers' / 'pending').glob('*.part')), [])
+
+    def test_32_an_upload_needs_the_password_and_cannot_stand_in_for_labops_own_installers(self):
+        data = b'#!/bin/sh\necho hi\n'
+        status, up = self.raw_upload('hello.sh', data)
+        self.assertEqual(status, 201, up)
+        status, wrong = self.add_upload('Wrong password', up['uploadId'], password='nope-nope-nope-1')
+        self.assertIn(status, (401, 403), wrong)
+        status, bad = self.add_upload('Role', up['uploadId'], useAs='endpoint')
+        self.assertEqual(status, 400)
+        self.assertIn('web address', bad['error'])
+        self.assertEqual(self.add_upload('Both', up['uploadId'], artifactUrl=HOST + 'x.exe')[0], 400)
+        self.assertEqual(self.add_upload('Sum', up['uploadId'], sha256=digest(data))[0], 400)
+        self.assertEqual(self.add_upload('Unknown', 'f' * 32)[0], 409)
+        status, ok = self.add_upload('Hello script', up['uploadId'], os='linux')    # the file is still there after the refusals
+        self.assertEqual(status, 201, ok)
+        self.assertEqual(self.add_upload('Again', up['uploadId'])[0], 409)           # one upload, one installer
+        item = next(entry for entry in ok['items'] if entry['name'] == 'Hello script')
+        status, role = self.call(f"/settings/installer-items/{item['id']}", 'PUT', {'useAs': 'browser', 'password': PASSWORD})
+        self.assertEqual(status, 400)
+        # Removing the installer deletes the file LabOps held.
+        folder = self.root / 'installers' / item['id']
+        self.assertTrue(folder.exists())
+        self.assertEqual(self.call(f"/settings/installer-items/{item['id']}", 'DELETE')[0], 200)
+        self.assertFalse(folder.exists())
+
+    def test_33_a_web_address_needs_no_checksum_and_says_it_is_unverified(self):
+        body = {'name': 'No checksum', 'os': 'linux', 'artifactUrl': HOST + 'good.deb', 'useAs': '', 'password': PASSWORD}
+        status, result = self.call('/settings/installer-items', 'POST', body)
+        self.assertEqual(status, 201, result)
+        item = next(entry for entry in result['items'] if entry['name'] == 'No checksum')
+        self.assertEqual((item['sha256'], item['verified'], item['upload']), ('', False, None))
+        self.assertEqual(self.call('/settings/installer-items', 'POST', {**body, 'name': 'Bad sum', 'sha256': 'zz'})[0], 400)
+        status, role = self.call('/settings/installer-items', 'POST', {**body, 'name': 'Role no sum', 'useAs': 'browser'})
+        self.assertEqual(status, 400)
+        self.assertIn('checksum', role['error'])
+        self.assertEqual(self.call(f"/settings/installer-items/{item['id']}", 'PUT', {'useAs': 'browser', 'password': PASSWORD})[0], 400)
+        task = self.run_install(item, kind='deb')
+        self.assertEqual(task['outcome'], 'installed')
+        self.assertFalse(task['install']['verified'])
+        self.assertIn('download wasn’t checked', ' '.join(task['progress']['lines']))
+        self.assertEqual(FakeGuest.requests[-1]['body']['install']['sha256'], '')
+        # With a checksum it is verified, as before.
+        sha = self.add('Has checksum', 'good.deb', 'linux')
+        self.assertTrue(sha['verified'])
+
+    def test_34_a_file_that_changed_on_disk_is_not_sent_to_a_machine(self):
+        data = b'original bytes'
+        status, up = self.raw_upload('swap.sh', data)
+        item = next(entry for entry in self.add_upload('Swapped', up['uploadId'], os='linux')[1]['items'] if entry['name'] == 'Swapped')
+        (self.root / 'installers' / item['id'] / 'installer.sh').write_bytes(b'tampered bytes')
+        before = len(FakeGuest.files)
+        task = self.run_install(item, kind='sh')
+        self.assertEqual((task['outcome'], task['install']['reason']), ('failed', 'checksum'))
+        self.assertEqual(len(FakeGuest.files), before)                       # nothing reached the machine
+        (self.root / 'installers' / item['id'] / 'installer.sh').unlink()
+        status, gone = self.install(item, kind='sh')
+        self.assertEqual(status, 409)                                         # LabOps says the file is gone
+
+    def test_35_an_upload_nobody_adds_can_be_discarded_and_only_a_few_wait_at_once(self):
+        first = self.raw_upload('one.sh', b'echo 1\n')[1]
+        second = self.raw_upload('two.sh', b'echo 2\n')[1]
+        status, refused = self.raw_upload('three.sh', b'echo 3\n')
+        self.assertEqual(status, 429, refused)
+        self.assertEqual(self.call(f"/settings/installer-uploads/{first['uploadId']}", 'DELETE')[0], 200)
+        self.assertEqual(self.add_upload('Discarded', first['uploadId'])[0], 409)
+        self.assertEqual(len(list((self.root / 'installers' / 'pending').glob('*.part'))), 1)
+        status, third = self.raw_upload('three.sh', b'echo 3\n')
+        self.assertEqual(status, 201, third)
+        for entry in (second, third):
+            self.assertEqual(self.call(f"/settings/installer-uploads/{entry['uploadId']}", 'DELETE')[0], 200)
+        self.assertEqual(list((self.root / 'installers' / 'pending').glob('*.part')), [])
+
 
 class GuestScriptTests(unittest.TestCase):
     """The real Linux guest script, against a loopback https server. It needs curl and sha256sum."""
@@ -328,6 +464,51 @@ class GuestScriptTests(unittest.TestCase):
         line = next(line for line in done.stdout.splitlines() if line.startswith('LABOPS_SOFTWARE_INSTALL_'))
         return json.loads(base64.b64decode(line.removeprefix('LABOPS_SOFTWARE_INSTALL_')))
 
+    def run_staged(self, data, sha, staged=None, kind='sh', args=''):
+        """A file LabOps copied here: no address, a private folder under /tmp, removed afterwards."""
+        folder = Path(tempfile.mkdtemp(prefix='labops-install.', dir='/tmp'))
+        path = staged or str(folder / f'installer.{kind}')
+        if data is not None:
+            (folder / f'installer.{kind}').write_bytes(data)
+        env = {**os.environ, 'LABOPS_URL': '', 'LABOPS_STAGED': path, 'LABOPS_SHA256': sha, 'LABOPS_KIND': kind, 'LABOPS_ARGS': args}
+        try:
+            done = subprocess.run(['sh', str(ROOT / 'proxmox/ansible/files/software_install.sh')], env=env, capture_output=True, text=True, timeout=60)
+            self.assertEqual(done.returncode, 0, done.stderr)
+            line = next(line for line in done.stdout.splitlines() if line.startswith('LABOPS_SOFTWARE_INSTALL_'))
+            return json.loads(base64.b64decode(line.removeprefix('LABOPS_SOFTWARE_INSTALL_'))), folder.exists()
+        finally:
+            shutil.rmtree(folder, ignore_errors=True)
+
+    def test_a_copied_file_is_checked_run_and_its_folder_removed(self):
+        data = f'echo "ran $@" > "{self.marker}"\n'.encode()
+        report, left_behind = self.run_staged(data, digest(data), args='--copied')
+        self.assertFalse(left_behind)
+        self.assertEqual(report, {'status': 'installed', 'exitCode': 0})
+        self.assertEqual(self.marker.read_text().strip(), 'ran --copied')
+        report, left_behind = self.run_staged(b'exit 7\n', digest(b'exit 7\n'))
+        self.assertFalse(left_behind)
+        self.assertEqual(report, {'status': 'failed', 'exitCode': 7, 'reason': 'exit-code'})
+
+    def test_a_copied_file_with_the_wrong_checksum_or_no_checksum_runs_nothing(self):
+        self.marker.unlink(missing_ok=True)
+        data = f'echo ran > "{self.marker}"\n'.encode()
+        self.assertEqual(self.run_staged(data, digest(b'other'))[0], {'status': 'failed', 'reason': 'checksum'})
+        self.assertEqual(self.run_staged(data, '')[0], {'status': 'failed', 'reason': 'checksum'})   # an uploaded file always has one
+        self.assertFalse(self.marker.exists())
+
+    def test_a_copied_file_must_be_in_labops_own_folder_and_must_exist(self):
+        self.assertEqual(self.run_staged(b'exit 0\n', digest(b'exit 0\n'), staged='/etc/hosts')[0], {'status': 'failed', 'reason': 'unsupported'})
+        self.assertEqual(self.run_staged(b'exit 0\n', digest(b'exit 0\n'), staged='/tmp/labops-install.x/../../etc/installer.sh')[0], {'status': 'failed', 'reason': 'unsupported'})
+        self.assertEqual(self.run_staged(None, 'a' * 64, staged='/tmp/labops-install.missing/installer.sh')[0], {'status': 'failed', 'reason': 'download'})
+
+    def test_a_web_address_with_no_checksum_is_downloaded_and_run_unverified(self):
+        self.marker.unlink(missing_ok=True)
+        env = {**os.environ, 'CURL_CA_BUNDLE': str(self.cert), 'LABOPS_URL': f'https://127.0.0.1:{self.server.server_port}/ok.sh', 'LABOPS_SHA256': '', 'LABOPS_KIND': 'sh', 'LABOPS_ARGS': '--blank'}
+        done = subprocess.run(['sh', str(ROOT / 'proxmox/ansible/files/software_install.sh')], env=env, capture_output=True, text=True, timeout=60)
+        line = next(line for line in done.stdout.splitlines() if line.startswith('LABOPS_SOFTWARE_INSTALL_'))
+        self.assertEqual(json.loads(base64.b64decode(line.removeprefix('LABOPS_SOFTWARE_INSTALL_'))), {'status': 'installed', 'exitCode': 0})
+        self.assertEqual(self.marker.read_text().strip(), 'ran --blank')
+
     def test_success_runs_the_file_with_its_arguments_and_cleans_up(self):
         before = set(Path('/tmp').glob('labops-install.*'))
         self.assertEqual(self.run_script('/ok.sh', args='--one two'), {'status': 'installed', 'exitCode': 0})
@@ -379,10 +560,40 @@ class StaticChecks(unittest.TestCase):
         for value in ('install_url', 'install_sha256', 'install_kind', 'install_args'):
             self.assertIn(value, windows)
             self.assertIn(value, linux)
-        self.assertEqual(re.findall(r'\{\{\s*install_\w+\s*\}\}', windows).__len__(), 4)
+        params = windows.split('parameters:')[1].split('script:')[0]
+        self.assertEqual(re.findall(r'\{\{\s*install_\w+\s*\}\}', params).__len__(), 4)
+        self.assertIn('StagedFile:', params)                                    # the copied file's path is a parameter too
+        for value in ('install_file', 'install_stage'):
+            self.assertIn(value, windows)
+            self.assertIn(value, linux)
         self.assertNotIn('install_args', ''.join(re.findall(r'script: \|.*', windows, re.S)))
         self.assertIn('environment:', linux)
         self.assertEqual(self.read('proxmox/ansible/files/software_install.sh').count('eval '), 0)
+
+    def test_an_uploaded_file_is_copied_over_the_existing_connection_and_never_fetched_by_the_machine(self):
+        windows = self.read('proxmox/ansible/software-install-windows.yml')
+        linux = self.read('proxmox/ansible/software-install-linux.yml')
+        self.assertIn('ansible.windows.win_copy', windows)
+        self.assertIn('ansible.builtin.copy', linux)
+        self.assertIn('install_file | length > 0', windows)
+        script = self.read('proxmox/ansible/files/software_install.ps1')
+        self.assertIn('StagedFile', script)
+        self.assertIn("'LabOps\\installers'", script)                            # only LabOps' own folder is accepted
+        self.assertIn('IsNullOrEmpty($Sha256)', script)                          # a web address may have no checksum
+        shell = self.read('proxmox/ansible/files/software_install.sh')
+        self.assertIn('/tmp/labops-install.*/installer.deb', shell)
+
+    def test_the_runner_takes_a_labops_file_or_an_address_never_both(self):
+        runner = ROOT / 'scripts/lab-bench-guest-runner.js'
+        base = {'jobType': 'software-install', 'vmid': 201, 'options': [], 'os': 'windows', 'address': '127.0.0.1', 'port': 5986,
+                'trust': {'mode': 'confirmed-certificate', 'certSha256': 'a' * 64}, 'credential': {'username': 'u', 'password': 'p', 'transport': 'ntlm'}}
+        folder = '/var/lib/labops/installers/' + '0123abcd-0123-4abc-8def-0123456789ab'
+        good = {'name': 'Tool', 'kind': 'exe', 'file': folder + '/installer.exe', 'sha256': 'a' * 64, 'args': ''}
+        for install in ({**good, 'file': '/etc/passwd'}, {**good, 'file': folder + '/../x/installer.exe'}, {**good, 'file': folder + '/installer.msi'},
+                        {**good, 'url': 'https://example.org/t.exe'}, {**good, 'sha256': ''}, {**good, 'file': 'installers/x/installer.exe'}):
+            done = subprocess.run(['node', str(runner)], input=json.dumps({**base, 'install': install}), capture_output=True, text=True, timeout=30)
+            self.assertNotEqual(done.returncode, 0, install)
+            self.assertNotIn('"phase":"software-install"', done.stdout)
 
     def test_the_image_ships_the_playbooks_and_scripts(self):
         docker = self.read('api/Dockerfile')

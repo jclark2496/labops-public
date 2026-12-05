@@ -474,6 +474,13 @@ function updateGuestProfile(req, id, data, remove = false) {
    file so the encrypted sign-in store keeps a single purpose. */
 const GUEST_SETUP_FILE = nodePath.join(nodePath.dirname(STATE_FILE), "guest-setup.json");
 const INSTALLER_KINDS = ["agent", "endpoint", "browser"];
+/* Installer files an administrator uploaded. Each lives in its own folder in the state volume; the guest runner
+   copies it to the machine over the connection it already has, so a machine never has to reach back to LabOps. */
+const INSTALLERS_DIR = nodePath.join(nodePath.dirname(STATE_FILE), "installers");
+const INSTALLER_UPLOAD_MAX = Math.max(1, Math.min(4096, Number(env.LABOPS_INSTALLER_UPLOAD_MAX_MB) || 1024)) * 1024 * 1024;
+const INSTALLER_UPLOAD_TTL_MS = 30 * 60 * 1000;
+const pendingInstallerUploads = new Map();
+const INSTALLER_FILE_TYPES = ["msi", "exe", "ps1", "deb", "rpm", "sh"];
 const SSH_HOST_KEY = /^(ssh-ed25519|ecdsa-sha2-nistp(?:256|384|521)|ssh-rsa) ([A-Za-z0-9+/]{40,1200}={0,2})$/;
 let guestSetupState = { schemaVersion: 1, targets: {}, installers: {}, customInstallers: [] };
 const guestChecks = new Map();
@@ -2672,9 +2679,19 @@ const INSTALLER_USES = {
    (installers[kind]), so nothing about how jobs run changed. Slots saved before rows existed become rows. */
 const INSTALLER_OS = ["windows", "linux", "any"];
 const INSTALLER_SLOT_NAMES = { agent: "Security-test agent", endpoint: "Endpoint protection installer", browser: "Browser installer" };
+/* Either a web address (its checksum is optional) or a file LabOps holds (its checksum is always known). */
+function validInstallerSource(item) {
+  if (item.upload !== undefined) {
+    const u = item.upload;
+    return item.artifactUrl === undefined && /^[0-9a-f]{64}$/.test(item.sha256 || "") && u && typeof u === "object" && !Array.isArray(u) &&
+      typeof u.filename === "string" && u.filename.length >= 1 && u.filename.length <= 120 && INSTALLER_FILE_TYPES.includes(fileTypeOf(u.filename)) &&
+      Number.isInteger(u.size) && u.size >= 0 && u.size <= 4096 * 1024 * 1024;
+  }
+  return validHttpsBinding(item.artifactUrl) && (item.sha256 === undefined || item.sha256 === "" || /^[0-9a-f]{64}$/.test(item.sha256));
+}
 function validInstallerItem(item) {
   return item && typeof item === "object" && !Array.isArray(item) && /^[0-9a-f-]{36}$/.test(item.id) && typeof item.name === "string" && item.name.length >= 1 && item.name.length <= 60 &&
-    INSTALLER_OS.includes(item.os) && validHttpsBinding(item.artifactUrl) && /^[0-9a-f]{64}$/.test(item.sha256 || "") && validTime(item.addedAt) &&
+    INSTALLER_OS.includes(item.os) && validTime(item.addedAt) && validInstallerSource(item) &&
     (item.useAs === "" || INSTALLER_KINDS.includes(item.useAs)) && (item.args === undefined || installArgsOk(item.args)) && (item.serverUrl === undefined || item.serverUrl === "" || validHttpsBinding(item.serverUrl));
 }
 function syncInstallerItems() {
@@ -2693,6 +2710,9 @@ function syncInstallerItems() {
    the arguments are what the installer itself needs to run quietly. */
 const INSTALL_KINDS = { windows: ["msi", "exe", "ps1"], linux: ["deb", "rpm", "sh"] };
 const installKindOf = (url) => { try { const m = /\.(msi|exe|ps1|deb|rpm|sh)$/i.exec(new URL(url).pathname); return m ? m[1].toLowerCase() : null; } catch { return null; } };
+const fileTypeOf = (name) => { const m = /\.(msi|exe|ps1|deb|rpm|sh)$/i.exec(String(name || "")); return m ? m[1].toLowerCase() : null; };
+const installKindOfItem = (item) => item.upload ? fileTypeOf(item.upload.filename) : installKindOf(item.artifactUrl);
+const installerFilePath = (item) => nodePath.join(INSTALLERS_DIR, item.id, `installer.${fileTypeOf(item.upload.filename)}`);
 const installOsOf = (kind) => Object.keys(INSTALL_KINDS).find((os) => INSTALL_KINDS[os].includes(kind)) || null;
 // Printable ASCII only, and nothing Ansible would read as a template.
 const installArgsOk = (value) => typeof value === "string" && value.length <= 400 && /^[\u0020-\u007e]*$/.test(value) && !/\{[{%#]/.test(value);
@@ -2703,8 +2723,9 @@ function installArgs(value) {
   return text;
 }
 function installerItemView(item) {
-  return { id: item.id, name: item.name, os: item.os, artifactUrl: item.artifactUrl, sha256: item.sha256, serverUrl: item.serverUrl || null, useAs: item.useAs, addedAt: item.addedAt, source: "browser",
-    args: item.args || "", installKind: installKindOf(item.artifactUrl) };
+  return { id: item.id, name: item.name, os: item.os, artifactUrl: item.artifactUrl || null, sha256: item.sha256 || "", verified: Boolean(item.sha256),
+    upload: item.upload ? { filename: item.upload.filename, size: item.upload.size } : null, serverUrl: item.serverUrl || null, useAs: item.useAs, addedAt: item.addedAt, source: "browser",
+    args: item.args || "", installKind: installKindOfItem(item) };
 }
 function installerItems() {
   const fromServer = INSTALLER_KINDS.filter((kind) => installer(kind).source === "server-configuration")
@@ -2712,7 +2733,7 @@ function installerItems() {
   return [...guestSetupState.customInstallers.map(installerItemView), ...fromServer];
 }
 function installersStatus() {
-  return { items: installerItems(), installers: INSTALLER_KINDS.map((kind) => {
+  return { items: installerItems(), uploadMaxBytes: INSTALLER_UPLOAD_MAX, installers: INSTALLER_KINDS.map((kind) => {
     const item = installer(kind), saved = guestSetupState.installers[kind];
     // Values set in the server's configuration are reported as present, never echoed.
     return { kind, configured: providerReady(kind), source: item.source, usedBy: INSTALLER_USES[kind], needsServerUrl: kind === "agent",
@@ -2738,7 +2759,7 @@ function saveInstaller(kind, payload, auth, address) {
   return installersStatus();
 }
 function installerItemFields(payload, auth, address, { partial = false } = {}) {
-  const allowed = partial ? ["useAs", "serverUrl", "password"] : ["name", "os", "artifactUrl", "sha256", "serverUrl", "useAs", "args", "password"];
+  const allowed = partial ? ["useAs", "serverUrl", "password"] : ["name", "os", "artifactUrl", "uploadId", "sha256", "serverUrl", "useAs", "args", "password"];
   if (!payload || typeof payload !== "object" || Array.isArray(payload) || Object.keys(payload).some((key) => !allowed.includes(key)))
     throw err(400, "Installer settings contain unsupported fields");
   const text = (value) => typeof value === "string" ? value.trim() : "";
@@ -2761,20 +2782,38 @@ function addInstallerItem(payload, auth, address) {
   const name = text(payload.name), os = text(payload.os) || "any";
   if (!name || name.length > 60 || /[\u0000-\u001f<>]/.test(name)) throw err(400, "Give the installer a short name (up to 60 characters)");
   if (!INSTALLER_OS.includes(os)) throw err(400, "Choose Windows, Linux or Any for the target operating system");
-  const record = { artifactUrl: text(payload.artifactUrl), sha256: text(payload.sha256).toLowerCase(), ...(useAs === "agent" || text(payload.serverUrl) ? { serverUrl: text(payload.serverUrl) } : {}) };
-  if (!validHttpsBinding(record.artifactUrl)) throw err(400, "The web address must start with https:// and have no sign-in in it");
-  if (!/^[0-9a-f]{64}$/.test(record.sha256)) throw err(400, "The SHA-256 must be the 64-character checksum of the installer file");
-  if (useAs === "agent" ? !validHttpsBinding(record.serverUrl) : record.serverUrl && !validHttpsBinding(record.serverUrl)) throw err(400, "The server address must start with https://");
+  const uploadId = text(payload.uploadId), pending = uploadId ? pendingInstallerUploads.get(uploadId) : null;
+  if (uploadId && payload.artifactUrl) throw err(400, "Add either an uploaded file or a web address, not both");
+  if (uploadId && payload.sha256) throw err(400, "LabOps works out the checksum of an uploaded file itself");
+  if (uploadId && (!pending || pending.username !== auth.username || !fs.existsSync(pending.path))) throw err(409, "That upload expired. Choose the file again.");
+  if (!uploadId && !text(payload.artifactUrl)) throw err(400, "Choose a file to upload or give a web address");
+  const record = uploadId ? { sha256: pending.sha256 }
+    : { artifactUrl: text(payload.artifactUrl), ...(text(payload.sha256) ? { sha256: text(payload.sha256).toLowerCase() } : {}) };
+  if (!uploadId && !validHttpsBinding(record.artifactUrl)) throw err(400, "The web address must start with https:// and have no sign-in in it");
+  if (record.sha256 !== undefined && !/^[0-9a-f]{64}$/.test(record.sha256)) throw err(400, "The SHA-256 must be the 64-character checksum of the installer file, or left blank");
+  if (useAs && uploadId) throw err(400, "An uploaded file can be installed on a machine, but it can’t replace LabOps’s own agent, endpoint or browser installer. Add it from a web address to do that.");
+  if (useAs && !record.sha256) throw err(400, "Add the SHA-256 checksum to use this in place of LabOps’s own installer. A file that isn’t verified can still be installed on a machine.");
+  const serverUrl = text(payload.serverUrl);
+  if (useAs === "agent" ? !validHttpsBinding(serverUrl) : serverUrl && !validHttpsBinding(serverUrl)) throw err(400, "The server address must start with https://");
   if (guestSetupState.customInstallers.length >= 40) throw err(409, "That’s plenty of installers. Remove one you don’t use first.");
   claimInstallerSlot(useAs);
   // An installer runs with administrator rights inside guests, so adding one asks for the password again.
   checkAdministratorPassword(auth.username, payload.password, address);
   const args = installArgs(payload.args);
-  const item = { id: crypto.randomUUID(), name, os, ...record, ...(args ? { args } : {}), useAs, addedAt: new Date().toISOString() };
+  const id = crypto.randomUUID();
+  const item = { id, name, os, ...record, ...(uploadId ? { upload: { filename: pending.filename, size: pending.size } } : {}), ...(useAs === "agent" || serverUrl ? { serverUrl } : {}), ...(args ? { args } : {}), useAs, addedAt: new Date().toISOString() };
+  if (uploadId) {
+    // Move the file into the item's own folder first; if that fails nothing has been recorded.
+    const dest = installerFilePath(item);
+    fs.mkdirSync(nodePath.dirname(dest), { recursive: true, mode: 0o700 });
+    fs.renameSync(pending.path, dest);
+    fs.chmodSync(dest, 0o600);
+    pendingInstallerUploads.delete(uploadId);
+  }
   guestSetupState.customInstallers.push(item);
   fillInstallerSlot(item);
   persistGuestSetup();
-  audit("guest.installer_saved", { kind: useAs || "custom", username: auth.username, host: new URL(record.artifactUrl).hostname });
+  audit("guest.installer_saved", { kind: useAs || "custom", username: auth.username, source: uploadId ? "upload" : "web-address", verified: Boolean(record.sha256), host: item.upload ? "upload" : new URL(record.artifactUrl).hostname });
   return installersStatus();
 }
 function updateInstallerItem(id, payload, auth, address) {
@@ -2785,6 +2824,8 @@ function updateInstallerItem(id, payload, auth, address) {
   const serverUrl = payload.serverUrl === undefined ? item.serverUrl || "" : text(payload.serverUrl);
   if (useAs === "agent" ? !validHttpsBinding(serverUrl) : serverUrl && !validHttpsBinding(serverUrl))
     throw err(400, useAs === "agent" ? "The agent needs the https:// address of the server it reports to" : "The server address must start with https://");
+  if (useAs && item.upload) throw err(400, "An uploaded file can’t replace LabOps’s own agent, endpoint or browser installer. Add it from a web address to do that.");
+  if (useAs && !item.sha256) throw err(400, "This installer has no checksum, so it can’t replace LabOps’s own installer. Add it again with its SHA-256.");
   claimInstallerSlot(useAs, id);
   checkAdministratorPassword(auth.username, payload.password, address);
   if (item.useAs) delete guestSetupState.installers[item.useAs];
@@ -2792,8 +2833,66 @@ function updateInstallerItem(id, payload, auth, address) {
   if (serverUrl) item.serverUrl = serverUrl; else delete item.serverUrl;
   fillInstallerSlot(item);
   persistGuestSetup();
-  audit("guest.installer_saved", { kind: useAs || "custom", username: auth.username, host: new URL(item.artifactUrl).hostname });
+  audit("guest.installer_saved", { kind: useAs || "custom", username: auth.username, host: item.upload ? "upload" : new URL(item.artifactUrl).hostname });
   return installersStatus();
+}
+/* Step one of adding an uploaded installer: the browser sends the file as the raw request body. LabOps writes it to a
+   private holding folder as it arrives, working out the SHA-256 on the way, and answers with an id. Step two is the
+   normal "add installer" request with that id and the password. A file nobody adds is deleted after half an hour. */
+function clearPendingInstallerUploads(all = false) {
+  const now = Date.now();
+  for (const [id, entry] of pendingInstallerUploads) {
+    if (all || now - entry.at > INSTALLER_UPLOAD_TTL_MS) { try { fs.rmSync(entry.path, { force: true }); } catch {} pendingInstallerUploads.delete(id); }
+  }
+}
+function receiveInstallerUpload(req, auth, url) {
+  return new Promise((resolve, reject) => {
+    let filename;
+    try { filename = nodePath.basename(decodeURIComponent(url.searchParams.get("filename") || "")); } catch { return reject(err(400, "The file name isn’t valid")); }
+    if (!filename || filename.length > 120 || /[\u0000-\u001f<>"|?*\\\/]/.test(filename) || !fileTypeOf(filename))
+      return reject(err(400, "Choose a .msi, .exe, .ps1, .deb, .rpm or .sh file"));
+    const declared = Number(req.headers["content-length"]);
+    if (!Number.isInteger(declared) || declared < 1) return reject(err(411, "The upload didn’t say how big the file is"));
+    if (declared > INSTALLER_UPLOAD_MAX) return reject(err(413, `That file is larger than the ${Math.round(INSTALLER_UPLOAD_MAX / 1048576)} MB LabOps accepts. Add it from a web address instead.`));
+    clearPendingInstallerUploads();
+    if ([...pendingInstallerUploads.values()].filter((entry) => entry.username === auth.username).length >= 2) return reject(err(429, "Finish or wait out the uploads you already started, then try again"));
+    try {
+      fs.mkdirSync(nodePath.join(INSTALLERS_DIR, "pending"), { recursive: true, mode: 0o700 });
+      const free = fs.statfsSync(INSTALLERS_DIR);
+      if (free.bavail * free.bsize < declared + 256 * 1024 * 1024) return reject(err(507, "LabOps doesn’t have room for that file. Free some disk space or add it from a web address."));
+    } catch (error) { if (error.status) return reject(error); }
+    const uploadId = crypto.randomBytes(16).toString("hex"), dest = nodePath.join(INSTALLERS_DIR, "pending", `${uploadId}.part`);
+    const hash = crypto.createHash("sha256");
+    let size = 0, done = false;
+    const fail = (error) => { if (done) return; done = true; try { out.destroy(); } catch {} try { fs.rmSync(dest, { force: true }); } catch {} req.unpipe?.(); reject(error); };
+    const out = fs.createWriteStream(dest, { flags: "wx", mode: 0o600 });
+    req.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > declared || size > INSTALLER_UPLOAD_MAX) { req.pause(); return fail(err(413, "The upload was larger than it said")); }
+      hash.update(chunk);
+    });
+    req.on("error", () => fail(err(400, "The upload was interrupted")));
+    req.on("aborted", () => fail(err(400, "The upload was interrupted")));
+    out.on("error", () => fail(err(500, "LabOps couldn’t save the file")));
+    out.on("finish", () => {
+      if (done) return;
+      if (size !== declared) return fail(err(400, "The upload was cut short"));
+      done = true;
+      const sha256 = hash.digest("hex");
+      pendingInstallerUploads.set(uploadId, { username: auth.username, filename, size, sha256, path: dest, at: Date.now() });
+      resolve({ uploadId, filename, size, sha256, kind: fileTypeOf(filename), expiresInMinutes: INSTALLER_UPLOAD_TTL_MS / 60000 });
+    });
+    req.pipe(out);
+  });
+}
+function sweepInstallerFiles() {
+  // At start-up: forget half-finished uploads, and any installer folder no saved installer owns.
+  try {
+    fs.rmSync(nodePath.join(INSTALLERS_DIR, "pending"), { recursive: true, force: true });
+    const owned = new Set(guestSetupState.customInstallers.filter((item) => item.upload).map((item) => item.id));
+    for (const entry of fs.existsSync(INSTALLERS_DIR) ? fs.readdirSync(INSTALLERS_DIR) : [])
+      if (!owned.has(entry)) fs.rmSync(nodePath.join(INSTALLERS_DIR, entry), { recursive: true, force: true });
+  } catch {}
 }
 function removeInstallerItem(id, auth) {
   const at = guestSetupState.customInstallers.findIndex((entry) => entry.id === id);
@@ -2801,6 +2900,7 @@ function removeInstallerItem(id, auth) {
   const [item] = guestSetupState.customInstallers.splice(at, 1);
   if (item.useAs) delete guestSetupState.installers[item.useAs];
   persistGuestSetup();
+  if (item.upload) try { fs.rmSync(nodePath.join(INSTALLERS_DIR, item.id), { recursive: true, force: true }); } catch {}
   audit("guest.installer_removed", { kind: item.useAs || "custom", username: auth.username });
   return installersStatus();
 }
@@ -3069,7 +3169,7 @@ function taskView(t) {
     operation: t.operation,
     ...(["software-chrome", "software-install", "sophos-install", "sophos-control"].includes(t.operation) ? { targetType: t.targetType, targetName: t.targetName, targetNode: t.node } : {}),
     ...(t.operation === "software-install" && t.install ? { install: { installerId: t.install.installerId, name: t.install.name, kind: t.install.kind, os: t.install.os, host: t.install.host,
-      exitCode: t.install.exitCode ?? null, reason: t.install.reason || null, rebootRequired: t.install.rebootRequired === true } } : {}),
+      exitCode: t.install.exitCode ?? null, reason: t.install.reason || null, rebootRequired: t.install.rebootRequired === true, verified: t.install.unverified !== true } } : {}),
     ...(t.operation === "sophos-control" ? { controlAction: t.controlAction, tenantId: t.tenantId, endpointId: t.endpointId, controlSubject: t.controlSubject || null } : {}),
     ...(t.operation === "sophos-install" ? { tenantId: t.tenantId, groupName: t.groupName, platform: t.platform, reviewedTaskId: t.reviewedTaskId } : {}),
     ...(t.operation === "software-chrome" ? {
@@ -4025,9 +4125,12 @@ function finishInstall(task, event) {
     } else {
       outcome = "failed"; install.reason = event.reason;
       if (event.reason === "exit-code") { install.exitCode = event.exitCode; line = `${name} did not install. The installer exited with code ${event.exitCode}, which isn’t a success code (0 or 3010).`; }
+      else if (event.reason === "download" && install.fromUpload) line = `${name} did not install. LabOps couldn’t copy the installer to the machine. Check that it has free disk space, then try again.`;
+      else if (event.reason === "checksum" && install.fromUpload) line = `${name} did not install. The file on the machine didn’t match the checksum LabOps recorded when it was uploaded, so nothing was run.`;
       else line = `${name} did not install. ${INSTALL_FAILURES[event.reason]}`;
     }
   }
+  if (outcome === "installed" && install.unverified) line += " Its download wasn’t checked, because no checksum was saved.";
   const uncertain = outcome === "unverified" || outcome === "ambiguous";
   task.state = uncertain ? "manual-reconciliation" : "complete";
   task.outcome = outcome;
@@ -4045,7 +4148,7 @@ function demoInstall(item, vm, install, username) {
   const step = (line, ms) => setTimeout(() => { if (task.state === "running") { task.progress.lines = [line]; task.updatedAt = new Date().toISOString(); persistTasks(); } }, ms);
   step("Downloading and checking the installer…", 500); step("Running the installer…", 1400);
   setTimeout(() => {
-    const code = item.sha256.slice(0, 2);
+    const code = (item.sha256 || "00").slice(0, 2);
     finishInstall(task, code === "dd" ? { phase: "software-install", status: "failed", reason: "checksum" }
       : code === "ff" ? { phase: "software-install", status: "failed", reason: "exit-code", exitCode: 1603 }
       : code === "ee" ? { phase: "software-install", status: "reboot-required", exitCode: 3010 } : { phase: "software-install", status: "installed", exitCode: 0 });
@@ -4062,14 +4165,17 @@ async function installRequest(req, rawId, data) {
   const item = guestSetupState.customInstallers.find((entry) => entry.id === data.installerId);
   if (!item) throw err(404, "That installer isn’t in the Library any more");
   confirm(data.confirmation, `INSTALL ${item.id} ON VM ${id}`);
-  const kind = typeof data.kind === "string" ? data.kind : installKindOf(item.artifactUrl), os = installOsOf(kind);
+  const kind = typeof data.kind === "string" ? data.kind : installKindOfItem(item), os = installOsOf(kind);
   if (!os) throw err(400, "Choose the installer type: .msi, .exe or .ps1 for Windows, .deb, .rpm or .sh for Linux");
   if (item.os !== "any" && item.os !== os) throw err(400, `${item.name} is a ${item.os === "windows" ? "Windows" : "Linux"} installer, so it can’t run as a .${kind}`);
   const args = installArgs(data.args);
   if (args && !["exe", "ps1", "sh"].includes(kind)) throw err(400, `A .${kind} is installed with fixed options, so it takes no arguments`);
-  const url = new URL(item.artifactUrl).href;
-  if (/\{[{%#]|['"`\\\s]/.test(url)) throw err(400, "This installer’s web address has characters LabOps won’t pass to a machine. Add it again with a plain address.");
-  const install = { installerId: item.id, name: item.name, kind, os, host: new URL(url).hostname };
+  if (item.upload && kind !== fileTypeOf(item.upload.filename)) throw err(400, `This is an uploaded .${fileTypeOf(item.upload.filename)} file, so it can only run as one`);
+  const url = item.upload ? null : new URL(item.artifactUrl).href;
+  if (url && /\{[{%#]|['"`\\\s]/.test(url)) throw err(400, "This installer’s web address has characters LabOps won’t pass to a machine. Add it again with a plain address.");
+  const file = item.upload ? installerFilePath(item) : null;
+  if (file && !fs.existsSync(file)) throw err(409, "LabOps no longer has this installer’s file. Remove it and upload it again.");
+  const install = { installerId: item.id, name: item.name, kind, os, host: item.upload ? "LabOps" : new URL(url).hostname, ...(item.upload ? { fromUpload: true } : {}), ...(item.sha256 ? {} : { unverified: true }) };
   if (DEMO) {
     const vm = (await inventory()).vms.find((entry) => entry.vmid === id && !entry.template);
     if (!vm) throw err(404, "That machine isn’t in the lab");
@@ -4111,8 +4217,8 @@ async function installRequest(req, rawId, data) {
       targetName: safeCatalogText(current.name, 128) ? current.name : `vm-${id}`, node: current.node, requestedBy: owner.username, install,
       progress: { source: TEST_GUEST_FIXTURE_URL ? "fixture-https" : os === "windows" ? "winrm-https" : "ssh", phase: "software-install", status: "running", lines: ["Connecting to the machine…"] } });
     audit("software.install_requested", { vmid: id, taskId: task.id, installerId: item.id, kind, requestedBy: owner.username, host: install.host });
-    runGuestRunnerOnce({ jobType: "software-install", vmid: id, options: [], ...connection, providers: {}, install: { name: item.name, kind, url, sha256: item.sha256, args },
-      fixtureUrl: TEST_GUEST_FIXTURE_URL || undefined }, "software-install", 13 * 60 * 1000, task)
+    runGuestRunnerOnce({ jobType: "software-install", vmid: id, options: [], ...connection, providers: {}, install: { name: item.name, kind, ...(file ? { file } : { url }), sha256: item.sha256 || "", args },
+      fixtureUrl: TEST_GUEST_FIXTURE_URL || undefined }, "software-install", (file ? 40 : 13) * 60 * 1000, task)
       .then((event) => finishInstall(task, event), () => finishInstall(task, null));
     return taskView(task);
   } finally { installChecks.delete(id); }
@@ -7226,7 +7332,10 @@ function send(res, status, payload) {
   });
   res.end(JSON.stringify(payload));
 }
+setInterval(() => clearPendingInstallerUploads(), 5 * 60 * 1000).unref();
 const server = http.createServer((req, res) => requestActor.run({}, () => handleRequest(req, res)));
+// Node ends any request that takes more than five minutes to arrive. An installer upload can be large and the link slow.
+server.requestTimeout = 30 * 60 * 1000;
 async function handleRequest(req, res) {
   let path = "[malformed]";
   try {
@@ -7796,6 +7905,20 @@ async function handleRequest(req, res) {
       const kind = softwareMatch[1] === "vms" ? "vm" : "image";
       return send(res, softwareMatch[3] ? 200 : 202, { task: await chromeRequest(req, kind, softwareMatch[2], await body(req), Boolean(softwareMatch[3])) });
     }
+    if (path === "/settings/installer-uploads" && req.method === "POST") {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      ownerSession(req);
+      mutation();
+      return send(res, 201, await receiveInstallerUpload(req, auth, url));
+    }
+    const discardMatch = path.match(/^\/settings\/installer-uploads\/([0-9a-f]{32})$/);
+    if (discardMatch && req.method === "DELETE") {
+      if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
+      ownerSession(req);
+      const pending = pendingInstallerUploads.get(discardMatch[1]);
+      if (pending && pending.username === auth.username) { try { fs.rmSync(pending.path, { force: true }); } catch {} pendingInstallerUploads.delete(discardMatch[1]); }
+      return send(res, 200, { ok: true });
+    }
     const itemMatch = path.match(/^\/settings\/installer-items(?:\/([0-9a-f-]{36}))?$/);
     if (itemMatch) {
       if (auth.type !== "session") return send(res, 403, { error: "Administrator session required" });
@@ -8128,7 +8251,7 @@ async function initializeOperationsAdapter() {
     installSettings(settings, endpoint, MUTATE);
   }
 }
-try { loadGuestSetup(); loadGuestOptionState(); loadGuestCredentialStore(); sophos.load(); }
+try { loadGuestSetup(); sweepInstallerFiles(); loadGuestOptionState(); loadGuestCredentialStore(); sophos.load(); }
 catch (error) { die(error.message); }
 // The web UI ships inside this image. When Compose gives the API a shared web volume, publish this
 // image's UI into it before listening, so nginx always serves the UI that matches the running API
