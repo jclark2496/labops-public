@@ -222,7 +222,7 @@ function createSimHomeUI(ctx) {
   }
 
   // ===================== Live attacks =====================
-  const lv = { targets: null, sel: null, runView: null, singles: {}, msg: "", starting: new Set(), error: "" };
+  const lv = { targets: null, sel: null, runView: null, singles: {}, msg: "", starting: new Set(), error: "", checking: new Set(), sessionMsg: "" };
   // Single techniques, grouped. Anything the catalog has that is not listed here lands in "Other VM sims", so all are reachable.
   const GROUPS = [
     { id: "edr", title: "EDR & process", icon: "proc", ids: ["amsi", "ps-hidden-encoded", "ps-streamreader", "cred-dump-signature", "cred-lsass-dump", "lm-recon", "lm-remote-service"],
@@ -316,6 +316,20 @@ function createSimHomeUI(ctx) {
         '<span class="hm-radio"></span><span class="t"><b>' + esc(t.name || ("VM " + t.vmid)) + '</b><span>VM ' + t.vmid + (t.packLabel && !why ? " · " + esc(t.packLabel) : "") + '</span></span>' + chip + '</button>';
     }).join("") + '</div>';
   }
+  // Console session of the selected VM: is someone signed in, is the screen locked. Read-only, owner-run.
+  function sessionPanel() {
+    const sv = selVm();
+    if (!sv || sv.os === "linux") return "";
+    const s = sv.session || { state: "unknown", label: "Not checked", tone: "", tip: "LabOps has not checked this VM’s console session yet." };
+    const busy = lv.checking.has(sv.vmid);
+    const who = s.user ? ' <span class="who">' + esc(s.user) + '</span>' : "";
+    const when = s.checkedAt ? '<small>Checked ' + esc(clock(Date.parse(s.checkedAt))) + '</small>' : "<small>Not checked yet</small>";
+    return '<section class="sp-sec hm-session" id="simHomeSession"><div class="sp-sec-head"><h2>Console session ' + help("hm-session", "About the console session",
+      "Detection Pack scenarios run in the VM’s signed-in desktop, so someone needs to be signed in and the screen unlocked. This reads the VM’s console state over the same connection LabOps already uses. It only looks: it never signs anyone in, unlocks, or changes the VM.") + '</h2></div>' +
+      '<div class="hm-sess"><span class="chip ' + esc(s.tone || "") + '" data-tip="' + esc(s.tip || "") + '" data-session-state="' + esc(s.state) + '">' + esc(s.label) + '</span>' + who + when +
+      '<button type="button" class="btn small" data-hm-session="' + sv.vmid + '"' + (busy ? ' disabled aria-busy="true"' : "") + '>' + (busy ? "Checking…" : "Check session") + '</button></div>' +
+      (lv.sessionMsg ? '<p class="hm-msg" role="status">' + esc(lv.sessionMsg) + '</p>' : "") + '</section>';
+  }
   function timeline() {
     const runs = (lv.runView && lv.runView.runs) || [], sv = selVm();
     const r = runs.find(x => x.state === "running" || x.state === "queued") || runs[0];
@@ -348,7 +362,7 @@ function createSimHomeUI(ctx) {
         '<section class="sp-sec"><div class="sp-sec-head"><h2>Single techniques ' + help("hm-single", "About single techniques", "One technique at a time, to show a specific detection. Each runs on the selected VM and needs the Sophos agent there.") + '</h2>' +
           '<a class="sp-link" href="#/simulations/customize">Details in Customize →</a></div><div class="hm-tech">' + techGroups() + '</div></section>' +
       '</div><aside>' +
-        '<section class="sp-sec"><div class="sp-sec-head"><h2>Target VM ' + help("hm-vm", "About target VMs", "Runs happen on one lab VM at a time. VMs without the Sophos agent or the Detection Pack are greyed out. Different VMs can run in parallel.") + '</h2><a class="sp-link" href="#/simulations/setup">Setup</a></div>' + vmPicker() + '</section>' +
+        '<section class="sp-sec"><div class="sp-sec-head"><h2>Target VM ' + help("hm-vm", "About target VMs", "Runs happen on one lab VM at a time. VMs without the Sophos agent or the Detection Pack are greyed out. Different VMs can run in parallel.") + '</h2><a class="sp-link" href="#/simulations/setup">Setup</a></div>' + vmPicker() + '</section>' + sessionPanel() +
         '<section class="sp-sec" id="simHomeTimeline">' + timeline() + '</section>' +
       '</aside></div>';
   }
@@ -356,15 +370,27 @@ function createSimHomeUI(ctx) {
     const h = host(); if (!h || active !== "live") return;
     h.innerHTML = liveHtml(); bindLive(h); ctx.bindFusion(h);
   }
+  // The pre-run console check's warnings, as one sentence to append to the run message.
+  const sessionNote = res => (res && Array.isArray(res.sessionWarnings) && res.sessionWarnings.length) ? " Heads-up: " + res.sessionWarnings.join(" ") : "";
   function bindLive(h) {
+    h.querySelectorAll("[data-hm-session]").forEach(b => b.onclick = async () => {
+      const vmid = Number(b.getAttribute("data-hm-session")); if (!vmid || lv.checking.has(vmid)) return;
+      lv.checking.add(vmid); lv.sessionMsg = ""; paintLive();
+      try {
+        const res = await api(base + "/live/session", { method: "POST", body: JSON.stringify({ vmid }) });
+        const t = (lv.targets || []).find(x => x.vmid === vmid); if (t) t.session = res.session;
+        if (res.session && res.session.state === "unknown") lv.sessionMsg = res.session.reason || "";
+      } catch (e) { lv.sessionMsg = e.message; }
+      lv.checking.delete(vmid); paintLive();
+    });
     h.querySelectorAll("[data-hm-vm]").forEach(b => b.onclick = () => {
       if (b.getAttribute("aria-disabled") === "true") return;
-      lv.sel = Number(b.getAttribute("data-hm-vm")); lv.msg = ""; loadLive();
+      lv.sel = Number(b.getAttribute("data-hm-vm")); lv.msg = ""; lv.sessionMsg = ""; loadLive();
     });
     h.querySelectorAll("[data-hm-chain]").forEach(b => b.onclick = async () => {
       const id = b.getAttribute("data-hm-chain"), sv = selVm(); if (!sv) return;
       lv.starting.add(id); lv.msg = ""; paintLive();
-      try { await api(base + "/detect-pack/chains/run", { method: "POST", body: JSON.stringify({ chains: [id], targets: [sv.vmid] }) }); lv.msg = "Chain started on " + (sv.name || "VM " + sv.vmid) + "."; }
+      try { const res = await api(base + "/detect-pack/chains/run", { method: "POST", body: JSON.stringify({ chains: [id], targets: [sv.vmid] }) }); lv.msg = "Chain started on " + (sv.name || "VM " + sv.vmid) + "." + sessionNote(res); }
       catch (e) { lv.msg = e.message; }
       lv.starting.delete(id); loadLive();
     });
@@ -374,6 +400,7 @@ function createSimHomeUI(ctx) {
       try {
         const res = await api(base + "/detect-pack/run", { method: "POST", body: JSON.stringify({ scenarios: [id], targets: [sv.vmid] }) });
         const r = (res.results || [])[0] || {};
+        const note = sessionNote(res); if (note) lv.msg = note.trim();
         lv.singles[id] = { state: ["ran", "detected"].includes(r.status) ? "ran" : (r.status === "blocked" ? "blocked" : "error"), at: Date.now(), vm: sv.name, msg: r.message || r.error || r.diagnostic || r.status || "" };
       } catch (e) { lv.singles[id] = { state: "error", at: Date.now(), msg: e.message }; lv.msg = e.message; }
       lv.starting.delete(id); loadLive();

@@ -3,6 +3,17 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## Unreleased
+
+### Check results in Fusion works again, and says why when it can't
+- **Check results in Fusion** no longer fails with "Sophos could not complete the detection search". Sophos changed how a detection lists the machines and users it involves, and LabOps's search asked for it the old way. LabOps now asks the new way and still understands the old one. Nothing needs to change in Sophos Central.
+- When Sophos does refuse the search, the message under the button now includes Sophos's own error code and wording (never a key or token), and says which Central role to use if it is a permission problem. A role that can run queries, such as Service Principal Read-Only or Super Admin, is needed; Management cannot.
+
+### See whether anyone is signed in on a VM
+- **Live attacks** has a new **Console session** panel for the selected Windows VM. It shows **Signed in**, **Locked**, **Disconnected** or **Signed out**, who is signed in, and when LabOps last checked. **Check session** looks at the VM right now.
+- The check only reads the VM's console over the same connection LabOps already uses. It never signs anyone in, unlocks the screen or changes the VM.
+- Before a technique or attack chain starts, LabOps checks the VM's console and tells you if nobody is signed in or the screen is locked, so you know why a scenario that needs the desktop might not run. The run still goes ahead.
+
 ## 1.3.0
 
 ### Add installer: upload a file

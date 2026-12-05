@@ -2625,7 +2625,7 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .hm-tl .nm small{color:var(--faint);font-size:.73rem}
 .hm-tl .pend .nm{color:var(--dim)}
 .hm-tl .tm{font:500 .74rem/1.6 var(--mono);color:var(--faint)}
-.hm-rpfoot{display:flex;justify-content:space-between;align-items:center;gap:.5rem;margin-top:.8rem;padding-top:.8rem;border-top:1px solid var(--line)}
+.hm-rpfoot{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:.5rem;margin-top:.8rem;padding-top:.8rem;border-top:1px solid var(--line)}
 .hm-rpfoot small{color:var(--faint);font-size:.78rem}
 @media (max-width:1180px){
   .hm-live{grid-template-columns:1fr}
@@ -2714,3 +2714,15 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .upload-bar i { display:block; height:100%; width:0; border-radius:inherit; background:var(--cyan); transition:width .2s linear; }
 .upload-progress small { color:var(--dim); font-size:.8125rem; }
 @media (prefers-reduced-motion:reduce) { .upload-bar i, .drop-zone { transition:none; } }
+
+.sp-fusion-err{margin:.6rem 0 0;padding:.55rem .75rem;border:1px solid color-mix(in srgb,var(--bad) 40%,transparent);background:color-mix(in srgb,var(--bad) 8%,transparent);border-radius:10px;color:var(--text);font-size:.85rem;line-height:1.45;max-width:60rem}
+.hm-rpfoot .sp-fusion-err{flex:1 0 100%;margin-top:.2rem}
+.sp-fusion-err b{color:var(--bad);font-weight:600}
+.sp-fusion-code{font:500 .75rem/1 var(--mono);color:var(--dim);margin-left:.35rem}
+
+/* Console session (Live attacks): a chip, who is signed in, when it was checked, and a read-only Check button. */
+.hm-sess{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem .7rem}
+.hm-sess .who{font-family:var(--mono);font-size:.8rem;color:var(--text)}
+.hm-sess small{color:var(--dim);font-size:.76rem}
+.hm-sess .btn{margin-left:auto}
+.hm-session .hm-msg{margin:.5rem 0 0}

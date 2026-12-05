@@ -1454,7 +1454,13 @@ function createFusionSimulationsUI(api, esc, username) {
       ' title="Reads the detections Fusion has raised since these sims were run or sent, and compares them with each sim\'s expected detection. Read-only: nothing is changed on the tenant.">' +
       (spFusionBusy ? "Checking…" : "Check results in Fusion") + '</button>' +
       (at && !spFusionBusy ? '<span class="sp-when" data-tip="Last time LabOps read detections from Fusion.">Checked ' + esc(at) + '</span>' : "") +
-      '</div>';
+      '</div>' + spFusionProblem();
+  }
+  // When Sophos refused or failed the read, say so once, with what Sophos said (code and message; never secrets).
+  function spFusionProblem() {
+    if (spFusionBusy || !spFusion || spFusion.queried !== false || !spFusion.error || spFusion.connected === false) return "";
+    return '<p class="sp-fusion-err" role="alert"><b>LabOps could not read detections from Fusion.</b> ' + esc(spFusion.error) +
+      (spFusion.errorCode && !String(spFusion.error).includes(spFusion.errorCode) ? ' <span class="sp-fusion-code">' + esc(spFusion.errorCode) + '</span>' : "") + '</p>';
   }
   function spFusionChip(i) {
     if (!spFusion) return '<span class="sp-fusion none" data-tip="Not checked yet. Use Check results in Fusion.">—</span>';
