@@ -32,6 +32,14 @@ def main():
         page = browser.new_page(viewport={"width": 1440, "height": 900}, ignore_https_errors=args.ignore_https_errors, bypass_csp=True)
         page.on("pageerror", lambda e: errors.append(f"pageerror: {e}"))
         page.goto(args.url, wait_until="load")
+        # The sign-in page offers "Remember this device" and a passkey button (enabled only on a stable HTTPS name).
+        page.wait_for_selector("#rememberMe", state="attached", timeout=15000)
+        if page.locator("#passkeyButton").count() != 1:
+            errors.append("login: the passkey button is missing")
+        elif page.locator("#passkeyButton").is_disabled() and not page.locator("#passkeyLoginHelp").count():
+            errors.append("login: the passkey button is disabled without an explanation")
+        else:
+            print("ok  login offers Remember this device and a passkey button")
         page.fill("#username", args.user)
         page.fill("#password", password)
         page.click("#loginButton")

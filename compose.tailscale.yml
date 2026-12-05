@@ -1,0 +1,17 @@
+# Optional: lets `tailscale serve` pass the signed-in tailnet user to LabOps, for Tailscale auto-login.
+# Passkeys and remembered devices do not need this file. See docs/install.md, "Passkeys and easy sign-in".
+#
+#   COMPOSE_FILE=docker-compose.yml:compose.network-tls.yml:compose.dns.yml:compose.tailscale.yml
+#   tailscale serve --bg --https=9446 http://127.0.0.1:18481
+#
+# nginx gets a second listener on 127.0.0.1 only. It is the only one that forwards Tailscale-User-Login,
+# and the API trusts that header only from nginx (by service name), never from a browser.
+services:
+  nginx:
+    ports:
+      - "127.0.0.1:${LABOPS_TAILSCALE_PORT:-18481}:8081"
+    volumes:
+      - ./nginx/conf/tailscale-proxy.conf:/etc/nginx/labops/listeners/tailscale-proxy.conf:ro
+  api:
+    environment:
+      LABOPS_TAILSCALE_TRUSTED_PROXIES: ${LABOPS_TAILSCALE_TRUSTED_PROXIES:-nginx}

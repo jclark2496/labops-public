@@ -28,12 +28,14 @@ class Client:
                 context.check_hostname = False  # the Host header carries the certificate name
         self.headers = {"Host": host} if host else {}
         self.csrf = None
+        self.extra_headers = {}
         self.opener = urllib.request.build_opener(
             urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()),
             urllib.request.HTTPSHandler(context=context))
 
     def call(self, path, method="GET", body=None, raw=False):
         headers = dict(self.headers)
+        headers.update(self.extra_headers)
         data = None
         if body is not None:
             data = json.dumps(body).encode()
@@ -95,6 +97,23 @@ def main():
     check(code == 200 and len(js) > 10000, "web UI script is served")
     code, session = c.call("/api/auth/session")
     check(code == 200 and session.get("signedIn") is False or code == 401, "signed-out session check answers")
+    # Passkeys and easy sign-in (api/easy-signin.js and api/vendor ship in the image): the sign-in page learns whether
+    # passkeys work on this address, the account endpoints refuse a signed-out caller, and Tailscale auto-login is off.
+    code, session = c.call("/api/auth/session")
+    check(code == 200 and isinstance(session.get("passkeys"), dict) and "available" in session["passkeys"],
+          f"the signed-out session reports whether passkeys are available ({code})")
+    for path in ("/api/auth/passkeys", "/api/auth/devices", "/api/auth/tailscale"):
+        code, _ = c.call(path)
+        check(code == 401, f"{path} refuses a signed-out caller ({code})")
+    code, js = c.call("/easy-signin.js", raw=True)
+    check(code == 200 and len(js) > 5000, "the passkey and remembered-device UI script is served")
+    code, js = c.call("/vendor/simplewebauthn-browser.umd.min.js", raw=True)
+    check(code == 200 and len(js) > 5000, "the WebAuthn browser library is served")
+    # A client-supplied Tailscale header must never sign anyone in, whatever the setting.
+    spoof = Client(args.url, args.ca, args.host)
+    spoof.extra_headers = {"Tailscale-User-Login": "owner@example.com"}
+    code, spoofed = spoof.call("/api/auth/session")
+    check(code == 200 and spoofed.get("signedIn") is False, "a spoofed Tailscale-User-Login header does not sign anyone in")
     code, login = c.call("/api/auth/login", "POST", {"username": args.user, "password": password})
     check(code == 200 and login.get("ok"), f"owner can sign in ({code})")
     c.csrf = login.get("csrfToken")
