@@ -15,7 +15,7 @@ LabOps also includes an optional set of harmless attack simulations and syntheti
 
 | Stage | Runs on | Tested | License |
 | --- | --- | --- | --- |
-| Demo, v1.1.0 | Proxmox VE, Docker Compose, Node.js | Every pull request: unit suites, fresh installs with nothing connected, a real upgrade and rollback | MIT |
+| Demo, v1.2.0 | Proxmox VE, Docker Compose, Node.js | Every pull request: unit suites, fresh installs with nothing connected, a real upgrade and rollback | MIT |
 
 **[Try the preview](#quickstart)** · [Install, configure and upgrade](docs/install.md) · [Build note on forkthis](https://forkthis.ai/labops/)
 

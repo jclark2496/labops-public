@@ -3,6 +3,19 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 1.2.0
+
+### Sign in with a passkey
+- Add a passkey (Touch ID, Windows Hello, a phone or a security key) under the account menu, **Passkeys & devices**. You confirm with your password, and can rename or remove passkeys there. The sign-in page then offers **Sign in with a passkey**, including autofill. The password still works.
+- Passkeys need a stable domain name over HTTPS: your own domain, or your Tailscale name with a Tailscale certificate. A passkey is tied to that name, so pick one and keep it. On an IP address or plain HTTP the button is disabled and says why.
+
+### Remember this device
+- Tick **Remember this device for 30 days** when you sign in. That browser stays signed in, and each visit renews the 30 days. See your devices under **Passkeys & devices**, sign one out, or choose **Sign out other devices**. Ordinary sign-ins work as before.
+
+### Tailscale auto-login (off by default)
+- When LabOps is served with `tailscale serve`, an owner can switch on **Tailscale auto-login** under **System → People** and list which tailnet logins map to which LabOps accounts. Anyone who can use a listed person's tailnet device is signed in without a password, so it is off until you turn it on, and the setting warns about it. LabOps believes the Tailscale header only from the local proxy and records each automatic sign-in in the audit log.
+- To use it, add `compose.tailscale.yml` to `COMPOSE_FILE`. Setup for a domain or Tailscale is in the README, "Passkeys and easy sign-in".
+
 ## 1.1.0
 
 ### Simulations opens on Demo data
