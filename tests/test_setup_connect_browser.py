@@ -405,6 +405,57 @@ class SetupConnectBrowserTests(unittest.TestCase):
             self.assertEqual(len(self.fake.server.state['requests']), 0)
             browser.close()
 
+    def test_checklist_simulation_step_is_saved_for_the_installation_not_the_browser(self):
+        item = '#gettingStarted li:has-text("Check simulation setup")'
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={'width': 1440, 'height': 900})
+            self.create_administrator(page)
+            page.locator('#skipConnectBtn').click()
+            page.wait_for_function("document.body.classList.contains('setup-sophos')")
+            page.locator('#skipSophosBtn').click()
+            page.locator(item).wait_for()
+            self.assertNotIn('done', page.locator(item).get_attribute('class'))
+            # A browser that saw Simulations > Setup under 1.2.0 or earlier has the old per-browser flag:
+            # it is moved to the server once and removed from the browser.
+            page.evaluate("localStorage.setItem('labops.simSetupSeen', '1')")
+            page.reload()
+            page.wait_for_function("document.querySelector('#gettingStarted li.done:last-child')?.textContent.includes('Check simulation setup')")
+            page.wait_for_function("localStorage.getItem('labops.simSetupSeen') === null")
+            # Another browser (or address, or device) with nothing stored sees the same checklist.
+            other = browser.new_context(viewport={'width': 1440, 'height': 900}).new_page()
+            other.goto(self.origin)
+            other.locator('#username').fill('setup-owner')
+            other.locator('#password').fill(PASSWORD)
+            other.locator('#loginButton').click()
+            other.wait_for_function("document.querySelector('#gettingStarted li.done:last-child')?.textContent.includes('Check simulation setup')")
+            self.assertEqual(other.evaluate('localStorage.length'), 0)
+            browser.close()
+
+    def test_opening_simulation_setup_ticks_the_checklist_on_the_server(self):
+        item = '#gettingStarted li:has-text("Check simulation setup")'
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={'width': 1440, 'height': 900})
+            self.create_administrator(page)
+            page.locator('#skipConnectBtn').click()
+            page.wait_for_function("document.body.classList.contains('setup-sophos')")
+            page.locator('#skipSophosBtn').click()
+            page.locator(item).wait_for()
+            page.goto(self.origin + '/#/simulations/setup')
+            page.wait_for_timeout(1500)
+            page.goto(self.origin + '/#/lab')
+            page.wait_for_function("document.querySelector('#gettingStarted li.done:last-child')?.textContent.includes('Check simulation setup')")
+            self.assertIsNone(page.evaluate("localStorage.getItem('labops.simSetupSeen')"))
+            # Dismiss is saved on the server too: a reload does not bring the card back.
+            page.locator('[data-dismiss-checklist]').click()
+            page.wait_for_function("document.querySelector('#gettingStarted').hidden")
+            page.reload()
+            page.locator('.nav-link[data-view="lab"]').wait_for()
+            page.wait_for_timeout(1500)
+            self.assertFalse(page.locator('#gettingStarted').is_visible())
+            browser.close()
+
     def test_an_unanswered_address_is_explained(self):
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)

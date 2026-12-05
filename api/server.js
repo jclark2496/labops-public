@@ -1059,8 +1059,8 @@ const ONBOARDING_FILE = nodePath.join(nodePath.dirname(STATE_FILE), "onboarding.
 function readOnboarding() {
   try {
     const v = JSON.parse(fs.readFileSync(ONBOARDING_FILE, "utf8"));
-    return { wizardDone: v.wizardDone === true, checklistDismissed: v.checklistDismissed === true };
-  } catch { return { wizardDone: false, checklistDismissed: false }; }
+    return { wizardDone: v.wizardDone === true, checklistDismissed: v.checklistDismissed === true, simSetupSeen: v.simSetupSeen === true };
+  } catch { return { wizardDone: false, checklistDismissed: false, simSetupSeen: false }; }
 }
 function ownerSession(req) {
   const auth = activeSession(req);
@@ -7483,10 +7483,11 @@ async function handleRequest(req, res) {
     if (path === "/onboarding" && req.method === "POST") {
       const owner = ownerSession(req);
       const input = await body(req), next = { ...readOnboarding() };
-      for (const key of ["wizardDone", "checklistDismissed"]) if (typeof input[key] === "boolean") next[key] = input[key];
+      // Kept per installation (not per browser), so the checklist reads the same on every address and device.
+      for (const key of ["wizardDone", "checklistDismissed", "simSetupSeen"]) if (typeof input[key] === "boolean") next[key] = input[key];
       next.updatedAt = new Date().toISOString();
       atomicWriteJson(ONBOARDING_FILE, next);
-      audit("onboarding.updated", { username: owner.user.username, wizardDone: next.wizardDone, checklistDismissed: next.checklistDismissed });
+      audit("onboarding.updated", { username: owner.user.username, wizardDone: next.wizardDone, checklistDismissed: next.checklistDismissed, simSetupSeen: next.simSetupSeen });
       return send(res, 200, next);
     }
     const assignmentTarget = path.match(/^\/people\/assignment-targets\/(\d+)$/);

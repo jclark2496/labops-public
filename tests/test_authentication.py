@@ -372,10 +372,19 @@ class FirstRunSetupTests(unittest.TestCase):
         status, me, _ = self.raw("GET", "/auth/session", headers=headers)
         self.assertEqual((status, me["username"]), (200, self.username))
         status, prefs, _ = self.raw("GET", "/onboarding", headers=headers)
-        self.assertEqual((status, prefs), (200, {"wizardDone": False, "checklistDismissed": False}))
-        status, prefs, _ = self.raw("POST", "/onboarding", {"wizardDone": True, "checklistDismissed": "yes"},
+        self.assertEqual((status, prefs), (200, {"wizardDone": False, "checklistDismissed": False, "simSetupSeen": False}))
+        status, prefs, _ = self.raw("POST", "/onboarding", {"wizardDone": True, "checklistDismissed": "yes", "simSetupSeen": "yes"},
                                     {**headers, "X-CSRF-Token": result["csrfToken"]})
-        self.assertEqual((status, prefs["wizardDone"], prefs["checklistDismissed"]), (200, True, False))
+        self.assertEqual((status, prefs["wizardDone"], prefs["checklistDismissed"], prefs["simSetupSeen"]), (200, True, False, False))
+        # Opening Simulations > Setup and dismissing the checklist are saved for the installation, not the browser:
+        # a fresh read (another address, browser or device) sees them, and they survive a restart.
+        status, prefs, _ = self.raw("POST", "/onboarding", {"simSetupSeen": True, "checklistDismissed": True},
+                                    {**headers, "X-CSRF-Token": result["csrfToken"]})
+        self.assertEqual((status, prefs["simSetupSeen"], prefs["checklistDismissed"], prefs["wizardDone"]), (200, True, True, True))
+        status, prefs, _ = self.raw("GET", "/onboarding", headers=headers)
+        self.assertEqual(prefs, {"wizardDone": True, "checklistDismissed": True, "simSetupSeen": True})
+        saved = json.loads((self.server.auth_file.parent / "onboarding.json").read_text())
+        self.assertTrue(saved["simSetupSeen"] and saved["checklistDismissed"])
         status, _, _ = self.raw("POST", "/onboarding", {"wizardDone": True}, headers)
         self.assertEqual(status, 403, "onboarding changes need the CSRF token")
         status, _, _ = self.raw("GET", "/onboarding")
