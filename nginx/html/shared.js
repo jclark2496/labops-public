@@ -208,6 +208,7 @@ function showLogin() {
   $("#password").value = "";
   authView("loginPanel");
   queueMicrotask(() => $("#username").focus());
+  window.easySignIn?.loginShown();
 }
 function modeGuidance(mode, afterSetup = false) {
   if (mode === "demo")
@@ -232,6 +233,16 @@ async function logout() {
   } catch (error) { return notice(error.message, "error"); }
   showLogin();
 }
+// Shared by password and passkey sign-in: open the app for the person who just signed in.
+async function afterSignIn(result) {
+  enterAccount(result);
+  if (state.mustChangePassword) return;
+  $("#authDialog").close();
+  await loadAll();
+  // The first time an owner signs in to an unconnected installation, offer the setup steps.
+  await maybeStartWizard();
+  state.justCreated = false;
+}
 async function unlock(event) {
   event.preventDefault();
   const username = $("#username").value.trim(), password = $("#password").value;
@@ -243,19 +254,13 @@ async function unlock(event) {
     const response = await fetch("/api/auth/login", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ username, password }),
+      body: JSON.stringify({ username, password, remember: $("#rememberMe").checked }),
     });
     let result = {};
     try { result = await response.json(); } catch {}
     if (!response.ok) throw new Error(result.error || "Sign-in failed");
-    enterAccount(result);
     $("#password").value = "";
-    if (state.mustChangePassword) return;
-    $("#authDialog").close();
-    await loadAll();
-    // The first time an owner signs in to an unconnected installation, offer the setup steps.
-    await maybeStartWizard();
-    state.justCreated = false;
+    await afterSignIn(result);
   } catch (error) {
     $("#password").value = "";
     $("#authError").textContent = error.message;
@@ -323,6 +328,7 @@ async function initializeAuth() {
       await loadAll();
       return maybeStartWizard();
     }
+    state.passkeys = result.passkeys || { available: false };
     const [setup, health] = await Promise.all([
       fetch("/api/auth/setup/status"),
       fetch("/api/health"),
@@ -395,6 +401,7 @@ async function loadPeople() {
   if (state.role !== "owner" || state.mustChangePassword || !state.csrf) return;
   const root = $("#peopleList");
   try {
+    window.easySignIn?.loadTailscale();
     const { people, changes } = await api("/people");
     const actions = { create:"Added account", access:"Updated access", disable:"Disabled account", enable:"Enabled account",
       revoke:"Revoked sessions", "reset-password":"Reset password", "password-changed":"Changed password" };
@@ -1023,6 +1030,9 @@ const labopsTip = (() => {
     clearTimers();
     if (active && active !== trigger) active.setAttribute("aria-expanded", "false");
     const tip = ensure();
+    // A tip opened inside a modal dialog has to live inside it, or the dialog's top layer would cover the tip.
+    const home = trigger.closest("dialog[open]") || document.body;
+    if (tip.parentNode !== home) home.appendChild(tip);
     tip.textContent = trigger.getAttribute("data-tip");
     active = trigger;
     pinned = pin;

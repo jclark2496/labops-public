@@ -6,11 +6,13 @@
   <meta name="color-scheme" content="light dark">
   <title>LabOps</title>
   <link rel="icon" href="assets/icon.png">
-  <link rel="stylesheet" href="shared.css?v=ch3">
+  <link rel="stylesheet" href="shared.css?v=ch3es1">
   <script src="ai-event.js" defer></script>
   <script src="fusion-sim-home.js?v=h1" defer></script>
   <script src="fusion-simulations.js?v=ch2" defer></script>
-  <script src="shared.js?v=mt3" defer></script>
+  <script src="vendor/simplewebauthn-browser.umd.min.js" defer></script>
+  <script src="easy-signin.js?v=es1" defer></script>
+  <script src="shared.js?v=mt3es1" defer></script>
   <script src="fusion-organization.js" defer></script>
 </head>
 <body>
@@ -68,6 +70,7 @@
                   </div>
                 </fieldset>
               </form>
+              <button id="accountSecurity" class="menu-item" type="button">Passkeys &amp; devices</button>
               <button id="changeMyPassword" class="menu-item" type="button">Change my password</button>
               <button id="lockBtn" class="menu-item" type="button">Sign out</button>
             </div>
@@ -255,6 +258,11 @@ pveum user token add labops@pve labops --privsep 0</pre>
             <div class="card" id="storageCard"><div class="card-head"><h2>Storage</h2></div><div id="storageList" class="table-wrap"></div></div>
           </div>
           <div id="system-people" role="tabpanel" aria-labelledby="tab-people" hidden>
+            <section id="tailscaleSection" class="sys-section" aria-labelledby="tailscaleTitle" hidden>
+              <div class="sub-head"><h2 id="tailscaleTitle">Tailscale auto-login</h2><span id="tailscaleHelp"></span></div>
+              <p class="lede">Sign people in without a password when they open LabOps through Tailscale Serve. Off by default.</p>
+              <div id="tailscaleBody" class="card ts-card"></div>
+            </section>
             <section id="peopleSection" class="sys-section" aria-labelledby="peopleTitle">
               <div class="sub-head"><h2 id="peopleTitle">People</h2><button type="button" class="btn small btn-primary" id="addPerson"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>Add user</button></div>
               <p class="lede">LabOps accounts and machine access.</p>
@@ -300,6 +308,26 @@ pveum user token add labops@pve labops --privsep 0</pre>
       <div class="actions end"><button class="btn btn-quiet" value="cancel" formnovalidate>Cancel</button><button id="savePerson" class="btn btn-primary">Create user</button></div>
     </form>
   </dialog>
+  <dialog id="securityDialog" class="modal security-modal" aria-labelledby="securityTitle">
+    <button class="modal-close" type="button" id="securityClose" aria-label="Close">×</button>
+    <h2 id="securityTitle">Passkeys &amp; devices</h2>
+    <section class="sec-block" aria-labelledby="passkeyHeading">
+      <div class="sec-head"><h3 id="passkeyHeading">Passkeys</h3><span id="passkeyHelp"></span><button id="addPasskey" type="button" class="btn small sec-add-btn">Add passkey</button></div>
+      <p class="sec-note">Sign in with your fingerprint, face, or a security key. Your password still works.</p>
+      <form id="passkeyAddForm" class="sec-add" hidden autocomplete="off">
+        <label>Name<input id="passkeyName" maxlength="40" required placeholder="MacBook"></label>
+        <label>Your password<input id="passkeyPassword" type="password" maxlength="128" autocomplete="current-password" required></label>
+        <div class="actions end"><button id="passkeyAddCancel" type="button" class="btn btn-quiet">Cancel</button><button id="passkeyAddSave" class="btn btn-primary">Continue</button></div>
+      </form>
+      <div id="passkeyList" class="sec-list"></div>
+      <p id="passkeyError" class="form-error" role="alert"></p>
+    </section>
+    <section class="sec-block" aria-labelledby="deviceHeading">
+      <div class="sec-head"><h3 id="deviceHeading">Signed-in devices</h3><button id="signOutOthers" type="button" class="btn small sec-add-btn">Sign out other devices</button></div>
+      <p class="sec-note">Devices where you chose “Remember this device” stay signed in for 30 days after you last used them.</p>
+      <div id="deviceList" class="sec-list"></div>
+    </section>
+  </dialog>
   <dialog id="ownPasswordDialog" class="modal" aria-labelledby="ownPasswordTitle">
     <form method="dialog" id="ownPasswordForm">
       <h2 id="ownPasswordTitle">Change your password</h2><p id="passwordReason"></p>
@@ -311,7 +339,7 @@ pveum user token add labops@pve labops --privsep 0</pre>
     </form>
   </dialog>
   <dialog id="authDialog" class="modal auth-modal" aria-labelledby="authTitle">
-    <div id="loginPanel"><form method="dialog" id="authForm"><div class="modal-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">LabOps</span></div><h2 id="authTitle">Sign in to LabOps</h2><label>Username<input id="username" type="text" autocomplete="username" minlength="3" maxlength="63" required autofocus></label><label>Password<input id="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></label><p id="loginStatus" class="hidden" role="status"></p><p id="authError" class="form-error" role="alert"></p><button id="loginButton" value="default" class="btn btn-primary full">Sign in</button></form></div>
+    <div id="loginPanel"><form method="dialog" id="authForm"><div class="modal-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">LabOps</span></div><h2 id="authTitle">Sign in to LabOps</h2><label>Username<input id="username" type="text" autocomplete="username webauthn" minlength="3" maxlength="63" required autofocus></label><label>Password<input id="password" type="password" autocomplete="current-password" minlength="12" maxlength="128" required></label><label class="check login-remember"><input id="rememberMe" type="checkbox"><span>Remember this device for 30 days</span></label><p id="loginStatus" class="hidden" role="status"></p><p id="authError" class="form-error" role="alert"></p><button id="loginButton" value="default" class="btn btn-primary full">Sign in</button><div class="or-rule" role="separator"><span>or</span></div><div class="passkey-row"><button id="passkeyButton" type="button" class="btn full"><svg class="ico" viewBox="0 0 24 24" aria-hidden="true"><circle cx="8.5" cy="12" r="3.5"/><path d="M12 12h9M18 12v3M15.5 12v2"/></svg>Sign in with a passkey</button><span id="passkeyLoginHelp"></span></div></form></div>
     <div id="setupPanel" class="hidden"><form method="dialog" id="setupForm"><div class="modal-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">LabOps</span></div><h2>Create your LabOps administrator</h2><p>Use a new password for this LabOps account.</p><div id="setupModeNote" class="hint"></div><label>Administrator username<input id="setupUsername" type="text" autocomplete="username" minlength="3" maxlength="63" pattern="[A-Za-z0-9](?:[A-Za-z0-9._]|-){2,62}" required></label><label>Password <small>12–128 characters</small><input id="setupPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><label>Confirm password<input id="setupConfirmPassword" type="password" autocomplete="new-password" minlength="12" maxlength="128" required></label><p id="setupError" class="form-error" role="alert"></p><button id="setupButton" value="default" class="btn btn-primary full">Create administrator</button><p class="recovery-note">Recovery: <code>make setup-admin</code></p></form></div>
     <div id="setupSuccess" class="hidden setup-success" role="status"><span class="success-mark">✓</span><h2>Account created</h2><div id="setupNextStep" class="hint"></div><button id="continueToLogin" type="button" class="btn btn-primary full">Continue to sign in</button></div>
     <div id="pairingPanel" class="hidden"><form method="dialog" id="pairingForm"><div class="modal-brand"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span class="wordmark">LabOps</span></div><h2>Pair with the local owner</h2><p>On the LabOps machine, the owner runs <code>make lan-pairing</code>. Enter the short-lived one-use code here before creating the first account.</p><label>Pairing code<input id="pairingCode" type="text" autocomplete="one-time-code" maxlength="32" required></label><p id="pairingError" class="form-error" role="alert"></p><button id="pairingButton" class="btn btn-primary full">Pair this browser</button></form></div>

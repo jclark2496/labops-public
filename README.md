@@ -79,6 +79,10 @@ The installer asks how people will connect (HTTPS with a generated certificate, 
 
 You need a Proxmox VE server with API access (QEMU virtual machines), Docker with Compose v2, Python 3.9+, and `git`, `openssl` and `make`. Use WSL on Windows. The [install guide](docs/install.md) covers requirements, the manual `make` path, first run, every `.env` setting, upgrade and rollback, and a least-privilege Proxmox token.
 
+## Passkeys and easy sign-in
+
+Optional, and the password always keeps working. Sign in with a **passkey** (Touch ID, Windows Hello, a phone or a security key) once LabOps has a stable HTTPS name, such as your own domain or your Tailscale name (`machine.tailnet.ts.net`). Tick **Remember this device for 30 days** to stay signed in, and see or sign out your devices from the account menu. When LabOps runs behind `tailscale serve`, an owner can also switch on **Tailscale auto-login** for named tailnet users. It is off by default and trusts the Tailscale header only from the local proxy. Setup for a domain or `tailscale serve`, and the security notes, are in [Passkeys and easy sign-in](docs/install.md#passkeys-and-easy-sign-in).
+
 ## How it’s built
 
 ```text

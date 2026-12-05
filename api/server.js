@@ -615,6 +615,16 @@ function writeSettings(values) {
 }
 const AUTH_SCHEMA = 2, SESSION_COOKIE = "labops_session", SETUP_COOKIE = "labops_setup";
 const loginBuckets = new Map(), setupGrants = new Map();
+/* Easy sign-in: passkeys, remembered devices and Tailscale auto-login (api/easy-signin.js). */
+const easy = require("./easy-signin.js");
+const REMEMBER_MS = number(env.LABOPS_REMEMBER_MS || easy.REMEMBER_DAYS * 86400000, "LABOPS_REMEMBER_MS", TEST ? 100 : 3600000, 90 * 86400000);
+const PASSKEY_RP_ID = String(env.LABOPS_PASSKEY_RP_ID || "").trim().toLowerCase();
+if (PASSKEY_RP_ID && !/^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$/.test(PASSKEY_RP_ID)) die("LABOPS_PASSKEY_RP_ID must be a domain name");
+let tailscaleProxies;
+try { tailscaleProxies = easy.createTrustedProxies(env.LABOPS_TAILSCALE_TRUSTED_PROXIES || undefined); } catch (error) { die(error.message); }
+const passkeyLib = easy.createPasskeys(), passkeyChallenges = easy.createChallengeStore();
+const tailscaleStore = easy.createTailscaleStore({ file: nodePath.join(nodePath.dirname(AUTH_FILE), "tailscale-login.json"), atomicWriteJson });
+const NO_AUTOLOGIN_COOKIE = "labops_no_autologin", tailscaleNotices = new Map();
 function passwordHash(password, salt = crypto.randomBytes(32)) {
   const hash = crypto.scryptSync(password, salt, 64, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 });
   return { salt: salt.toString("base64url"), hash: hash.toString("base64url") };
@@ -638,7 +648,10 @@ function validateAuth(value) {
         !validTime(user.createdAt) || !Number.isInteger(user.failedAttempts) || user.failedAttempts < 0 ||
         !Number.isInteger(user.lockedUntil) || user.lockedUntil < 0)
       throw new Error("Authentication user state is invalid");
+    easy.validatePasskeys(user);
   }
+  const passkeyIds = value.users.flatMap(user => (user.passkeys || []).map(key => key.id));
+  if (new Set(passkeyIds).size !== passkeyIds.length) throw new Error("Authentication passkey state is invalid");
   if (value.users.length && !value.users.some(u => u.role === "owner" && !u.disabled))
     throw new Error("Authentication state has no active owner");
   if (new Set(value.users.map((user) => user.username.toLowerCase())).size !== value.users.length)
@@ -646,7 +659,8 @@ function validateAuth(value) {
   for (const session of value.sessions) {
     if (!session || typeof session !== "object" || !/^[0-9a-f]{64}$/.test(session.tokenHash || "") ||
         !validUsername(session.username) || !Number.isInteger(session.createdAt) ||
-        !Number.isInteger(session.lastSeenAt) || !Number.isInteger(session.expiresAt))
+        !Number.isInteger(session.lastSeenAt) || !Number.isInteger(session.expiresAt) ||
+        (session.remember !== undefined && typeof session.remember !== "boolean"))
       throw new Error("Authentication session state is invalid");
   }
   return value;
@@ -694,8 +708,13 @@ function cookies(req) {
   }
   return result;
 }
-function cookie(value, maxAge = 0, name = SESSION_COOKIE) {
-  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.max(0, Math.floor(maxAge / 1000))}${SECURE_COOKIES ? "; Secure" : ""}`;
+function cookie(value, maxAge = 0, name = SESSION_COOKIE, forceSecure = false) {
+  return `${name}=${encodeURIComponent(value)}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${Math.max(0, Math.floor(maxAge / 1000))}${SECURE_COOKIES || forceSecure ? "; Secure" : ""}`;
+}
+// A long-lived cookie is always Secure when the request came in over HTTPS, even if LABOPS_SECURE_COOKIES is off.
+function viaHttps(req) { return String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim().toLowerCase() === "https"; }
+function sessionCookie(session, rawToken, req) {
+  return session.remember ? cookie(rawToken, REMEMBER_MS, SESSION_COOKIE, viaHttps(req)) : cookie(rawToken, SESSION_ABSOLUTE_MS);
 }
 function csrfFor(rawToken) {
   return crypto.createHash("sha256").update("labops-csrf\0").update(rawToken).digest("base64url");
@@ -759,7 +778,7 @@ function consumeSetupGrant(req) {
 function cleanSessions(now = Date.now()) {
   const before = authState.sessions.length;
   authState.sessions = authState.sessions.filter((session) =>
-    session.expiresAt > now && session.lastSeenAt + SESSION_IDLE_MS > now &&
+    session.expiresAt > now && (session.remember || session.lastSeenAt + SESSION_IDLE_MS > now) &&
     authState.users.some((user) => user.username === session.username && !user.disabled));
   if (authState.sessions.length !== before) persistAuth();
 }
@@ -770,8 +789,10 @@ function sessionAuth(req) {
   cleanSessions(now);
   const session = authState.sessions.find((item) => safeEqualText(item.tokenHash, tokenHash));
   if (!session) return null;
-  if (now - session.lastSeenAt >= 60000) {
+  // A remembered device slides: every use pushes its expiry out by the full period again.
+  if (now - session.lastSeenAt >= (session.remember ? Math.min(60000, Math.floor(REMEMBER_MS / 4)) : 60000)) {
     session.lastSeenAt = now;
+    if (session.remember) session.expiresAt = now + REMEMBER_MS;
     persistAuth();
   }
   return { type: "session", username: session.username, user: authState.users.find(u => u.username === session.username), rawToken: raw, session };
@@ -806,7 +827,7 @@ function requireCsrf(req, auth) {
   if (!safeEqualText(req.headers["x-csrf-token"], csrfFor(auth.rawToken)))
     throw err(403, "CSRF validation failed");
 }
-function loginUser(username, password, address) {
+function loginUser(username, password, address, options = {}) {
   const now = Date.now(), normalized = typeof username === "string" ? username.trim().toLowerCase() : "";
   const user = authState.users.find((item) => item.username.toLowerCase() === normalized);
   const fallback = { salt: Buffer.alloc(32).toString("base64url"), hash: Buffer.alloc(64).toString("base64url") };
@@ -825,14 +846,177 @@ function loginUser(username, password, address) {
   user.failedAttempts = 0;
   user.lockedUntil = 0;
   clearLoginFailures(address);
-  const rawToken = crypto.randomBytes(32).toString("base64url");
-  authState.sessions = authState.sessions.filter((item) => item.username !== user.username);
-  authState.sessions.push({
-    tokenHash: sha256(rawToken), username: user.username, createdAt: now,
-    lastSeenAt: now, expiresAt: now + SESSION_ABSOLUTE_MS,
-  });
+  return { user, ...issueSession(user, options) };
+}
+/* A new password or passkey sign-in (without Remember) replaces the person's ordinary session, as before. Remembered devices and
+   Tailscale sign-ins are kept side by side (at most MAX_REMEMBERED each) until revoked or expired, so using LabOps
+   on a second device never signs the first one out. A browser signing in again replaces its own entry. */
+function issueSession(user, { remember = false, req = null, via = "password" } = {}) {
+  const now = Date.now(), rawToken = crypto.randomBytes(32).toString("base64url");
+  const presented = req ? cookies(req)[SESSION_COOKIE] : "", presentedHash = presented ? sha256(presented) : "";
+  const durable = (item) => item.remember === true || item.via === "tailscale";
+  let keep = authState.sessions.filter((item) => (item.username !== user.username || durable(item) || remember || via === "tailscale") &&
+    !(presentedHash && item.username === user.username && safeEqualText(item.tokenHash, presentedHash)));
+  if (remember || via === "tailscale") {
+    const same = (item) => item.username === user.username && (remember ? item.remember === true : item.via === "tailscale");
+    const mine = keep.filter(same).sort((a, b) => a.lastSeenAt - b.lastSeenAt);
+    const drop = new Set(mine.slice(0, Math.max(0, mine.length - (easy.MAX_REMEMBERED - 1))));
+    keep = keep.filter((item) => !drop.has(item));
+  }
+  const session = {
+    tokenHash: sha256(rawToken), id: crypto.randomBytes(9).toString("base64url"), username: user.username, createdAt: now,
+    lastSeenAt: now, expiresAt: now + (remember ? REMEMBER_MS : SESSION_ABSOLUTE_MS), via,
+    label: easy.deviceLabel(req?.headers?.["user-agent"]), ...(remember ? { remember: true, cookieAt: now } : {}),
+  };
+  authState.sessions = [...keep, session];
   persistAuth();
-  return { user, rawToken };
+  return { rawToken, session };
+}
+// Keeps a remembered device's browser cookie sliding along with the server-side expiry (at most about once a day).
+function refreshRememberCookie(req, res, auth) {
+  const session = auth && auth.session;
+  if (!session || !session.remember) return;
+  const now = Date.now();
+  if (now - (session.cookieAt || 0) < Math.min(86400000, Math.floor(REMEMBER_MS / 30))) return;
+  session.cookieAt = now;
+  persistAuth();
+  res.setHeader("Set-Cookie", cookie(auth.rawToken, REMEMBER_MS, SESSION_COOKIE, viaHttps(req)));
+}
+function passkeyEnv(req) {
+  return easy.passkeyEnvironment({ origin: requestOrigin(req), rpIdOverride: PASSKEY_RP_ID, allowLocalhost: DEMO || TEST });
+}
+function recordAuthChange(actor, action, account) {
+  authState.changes = [...(authState.changes || []), { actor, action, account, at: new Date().toISOString() }].slice(-100);
+  persistAuth();
+}
+function updateUser(username, change) {
+  authState = { ...authState, users: authState.users.map((item) => item.username === username ? change(item) : item) };
+  persistAuth();
+  return authState.users.find((item) => item.username === username);
+}
+function tailscaleNotice(key, event, details) {
+  const now = Date.now();
+  if (tailscaleNotices.size > 200) tailscaleNotices.clear();
+  if (now - (tailscaleNotices.get(key) || 0) < 60000) return;
+  tailscaleNotices.set(key, now);
+  audit(event, details);
+}
+/* Sign in from the Tailscale header. Only when the setting is on, the request came from a trusted proxy and
+   the tailnet login is on the allow-list; every other case falls through to the normal sign-in. */
+async function tailscaleAutoLogin(req, res) {
+  if (!tailscaleStore.get().enabled || req.headers["sec-fetch-site"] === "cross-site" || cookies(req)[NO_AUTOLOGIN_COOKIE]) return null;
+  const decision = await easy.tailscaleDecision({ settings: tailscaleStore.get(), trusted: tailscaleProxies,
+    peer: req.socket.remoteAddress, header: req.headers["tailscale-user-login"], users: authState.users });
+  if (decision.status === "untrusted")
+    tailscaleNotice("untrusted:" + easy.normalizeAddress(req.socket.remoteAddress), "auth.tailscale_header_ignored", { peer: easy.normalizeAddress(req.socket.remoteAddress), reason: "not a trusted proxy" });
+  else if (decision.status === "unmapped" || decision.status === "unavailable")
+    tailscaleNotice("unmapped:" + decision.login, "auth.tailscale_login_not_allowed", { tailnetLogin: decision.login, reason: decision.status });
+  if (decision.status !== "ok") return null;
+  const { rawToken, session } = issueSession(decision.user, { req, via: "tailscale" });
+  recordAuthChange("tailscale", "tailscale-login", decision.user.username);
+  audit("auth.tailscale_autologin", { username: decision.user.username, tailnetLogin: decision.login });
+  res.setHeader("Set-Cookie", cookie(rawToken, SESSION_ABSOLUTE_MS));
+  return { type: "session", username: decision.user.username, user: decision.user, rawToken, session };
+}
+/* Signed-in routes for passkeys, remembered devices and the Tailscale setting (any person, except the last). */
+async function easySignInRoute(req, res, path, auth) {
+  const username = auth.username, address = clientAddress(req);
+  const me = () => authState.users.find((item) => item.username === username);
+  const route = path.match(/^\/auth\/(passkeys|devices)(?:\/([A-Za-z0-9_-]{1,1100}|register\/options|register\/verify|revoke-others))?(?:\/(rename))?$/);
+  if (route && route[1] === "passkeys") {
+    const sub = route[2], keys = () => me().passkeys || [];
+    if (!sub && req.method === "GET") {
+      const env = passkeyEnv(req);
+      return send(res, 200, { passkeys: keys().map((key) => easy.passkeyView(key, env.rpId)), max: easy.MAX_PASSKEYS,
+        support: env.available ? { available: true, rpId: env.rpId } : { available: false, reason: env.reason, message: env.message } });
+    }
+    if (sub === "register/options" && req.method === "POST") {
+      const data = await body(req), env = passkeyEnv(req);
+      checkAdministratorPassword(username, data.currentPassword, address);
+      if (!env.available) throw err(400, env.message);
+      const name = easy.cleanPasskeyName(data.name);
+      if (keys().length >= easy.MAX_PASSKEYS) throw err(409, `You can keep up to ${easy.MAX_PASSKEYS} passkeys. Remove one first.`);
+      const user = me().passkeyUserId ? me() : updateUser(username, (item) => ({ ...item, passkeyUserId: easy.newPasskeyUserId() }));
+      const options = await passkeyLib.registrationOptions({ env, user, existing: keys() });
+      return send(res, 200, { options, challengeId: passkeyChallenges.put({ kind: "reg", username, name, challenge: options.challenge, rpId: env.rpId, origin: env.origin }) });
+    }
+    if (sub === "register/verify" && req.method === "POST") {
+      const data = await body(req), entry = passkeyChallenges.take(data.challengeId, "reg"), env = passkeyEnv(req);
+      if (!entry || entry.username !== username || !env.available || entry.rpId !== env.rpId || entry.origin !== env.origin)
+        throw err(400, "Adding the passkey timed out. Try again.");
+      const info = await passkeyLib.verifyRegistration({ env, challenge: entry.challenge, response: data.response });
+      if (authState.users.some((item) => (item.passkeys || []).some((key) => key.id === info.id))) throw err(409, "That passkey is already registered");
+      const record = { ...info, rpId: env.rpId, name: entry.name, createdAt: new Date().toISOString(), lastUsedAt: null };
+      updateUser(username, (item) => ({ ...item, passkeys: [...(item.passkeys || []), record] }));
+      recordAuthChange(username, "passkey-added", username);
+      audit("auth.passkey_added", { username, rpId: env.rpId });
+      return send(res, 201, { ok: true, passkey: easy.passkeyView(record, env.rpId) });
+    }
+    if (sub && !sub.startsWith("register/") && req.method === "POST" && route[3] === "rename") {
+      const data = await body(req), name = easy.cleanPasskeyName(data.name);
+      if (!keys().some((key) => key.id === sub)) throw err(404, "Passkey not found");
+      updateUser(username, (item) => ({ ...item, passkeys: item.passkeys.map((key) => key.id === sub ? { ...key, name } : key) }));
+      audit("auth.passkey_renamed", { username });
+      return send(res, 200, { ok: true });
+    }
+    if (sub && !sub.startsWith("register/") && req.method === "DELETE" && !route[3]) {
+      if (!keys().some((key) => key.id === sub)) throw err(404, "Passkey not found");
+      updateUser(username, (item) => ({ ...item, passkeys: item.passkeys.filter((key) => key.id !== sub) }));
+      recordAuthChange(username, "passkey-removed", username);
+      audit("auth.passkey_removed", { username });
+      return send(res, 200, { ok: true });
+    }
+    throw err(405, "Unsupported passkey request");
+  }
+  if (route && route[1] === "devices") {
+    const sub = route[2], mine = () => authState.sessions.filter((item) => item.username === username);
+    if (!sub && req.method === "GET") {
+      const now = Date.now();
+      return send(res, 200, { devices: mine().map((item) => ({ id: easy.deviceId(item), label: item.label || "Unknown device", via: item.via || "password",
+        remembered: item.remember === true, current: item === auth.session, createdAt: new Date(item.createdAt).toISOString(),
+        lastSeenAt: new Date(item.lastSeenAt).toISOString(), expiresAt: new Date(item.expiresAt).toISOString() }))
+        .sort((a, b) => Number(b.current) - Number(a.current) || b.lastSeenAt.localeCompare(a.lastSeenAt)), rememberDays: Math.round(REMEMBER_MS / 86400000), now });
+    }
+    if (sub === "revoke-others" && req.method === "POST") {
+      const others = mine().filter((item) => item !== auth.session);
+      authState.sessions = authState.sessions.filter((item) => !others.includes(item));
+      persistAuth();
+      audit("auth.devices_revoked", { username, count: others.length });
+      return send(res, 200, { ok: true, revoked: others.length });
+    }
+    if (sub && req.method === "DELETE") {
+      const target = mine().find((item) => easy.deviceId(item) === sub);
+      if (!target) throw err(404, "Device not found");
+      authState.sessions = authState.sessions.filter((item) => item !== target);
+      persistAuth();
+      audit("auth.device_revoked", { username, remembered: target.remember === true });
+      if (target === auth.session) res.setHeader("Set-Cookie", cookie("", 0));
+      return send(res, 200, { ok: true, signedOut: target === auth.session });
+    }
+    throw err(405, "Unsupported device request");
+  }
+  if (path === "/auth/tailscale") {
+    ownerSession(req);
+    if (req.method === "GET") {
+      const header = req.headers["tailscale-user-login"], trusted = header !== undefined && await tailscaleProxies.has(req.socket.remoteAddress);
+      return send(res, 200, { ...tailscaleStore.get(), trustedProxies: tailscaleProxies.list,
+        users: authState.users.filter((item) => !item.disabled).map((item) => item.username),
+        header: { present: header !== undefined, trusted, login: trusted && typeof header === "string" ? header.trim().toLowerCase().slice(0, 128) : null } });
+    }
+    if (req.method === "PUT") {
+      const data = await body(req);
+      checkAdministratorPassword(username, data.ownerPassword, address);
+      const mappings = easy.cleanMappings(data.mappings, authState.users.filter((item) => !item.disabled).map((item) => item.username));
+      const enabled = data.enabled === true;
+      if (enabled && !mappings.length) throw err(400, "Add at least one tailnet login before turning this on");
+      const saved = tailscaleStore.save({ enabled, mappings }, username);
+      recordAuthChange(username, enabled ? "tailscale-enabled" : "tailscale-disabled", username);
+      audit("auth.tailscale_settings_changed", { username, enabled, mappings: mappings.length });
+      return send(res, 200, saved);
+    }
+    throw err(405, "Unsupported request");
+  }
+  return undefined;
 }
 function createFirstAdmin(bodyValue, address) {
   if (authState.users.length) throw err(404, "Not found");
@@ -7171,7 +7355,7 @@ async function handleRequest(req, res) {
       const supplied = await body(req);
       createFirstAdmin(supplied, address);
       // Stay signed in: the person who just created the administrator goes straight on to setup.
-      const session = loginUser(supplied.username.trim(), supplied.password, address);
+      const session = loginUser(supplied.username.trim(), supplied.password, address, { req });
       res.setHeader("Set-Cookie", [cookie("", 0, SETUP_COOKIE), ...(session ? [cookie(session.rawToken, SESSION_ABSOLUTE_MS)] : [])]);
       if (session) audit("auth.login_succeeded", { username: session.user.username, via: "setup" });
       return send(res, 201, { ok: true, ...(session ? { signedIn: true, username: session.user.username, role: session.user.role,
@@ -7198,17 +7382,55 @@ async function handleRequest(req, res) {
         res.setHeader("Retry-After", "900");
         return send(res, 429, { error: "Too many attempts; try again later" });
       }
-      const b = await body(req), result = loginUser(b.username, b.password, address);
+      const b = await body(req), remember = b.remember === true;
+      const result = loginUser(b.username, b.password, address, { remember, req });
       if (!result) return send(res, 401, { error: "Invalid username or password" });
-      res.setHeader("Set-Cookie", cookie(result.rawToken, SESSION_ABSOLUTE_MS));
-      audit("auth.login_succeeded", { username: result.user.username });
+      res.setHeader("Set-Cookie", [...(cookies(req)[NO_AUTOLOGIN_COOKIE] ? [cookie("", 0, NO_AUTOLOGIN_COOKIE)] : []), sessionCookie(result.session, result.rawToken, req)]);
+      audit("auth.login_succeeded", { username: result.user.username, ...(remember ? { remembered: true } : {}) });
       return send(res, 200, { ok: true, username: result.user.username, role: result.user.role, mustChangePassword: result.user.mustChangePassword, csrfToken: csrfFor(result.rawToken) });
     }
+    if (path === "/auth/passkey/options" && req.method === "POST") {
+      if (!originAllowed(req)) return send(res, 403, { error: "Origin is not allowed" });
+      if (!authState.users.length) return send(res, 503, { error: "Initial administrator setup is required" });
+      const address = clientAddress(req);
+      if (rateLimited(address)) { res.setHeader("Retry-After", "900"); return send(res, 429, { error: "Too many attempts; try again later" }); }
+      const env = passkeyEnv(req);
+      if (!env.available) return send(res, 400, { error: env.message });
+      const options = await passkeyLib.authenticationOptions({ env });
+      return send(res, 200, { options, challengeId: passkeyChallenges.put({ kind: "auth", challenge: options.challenge, rpId: env.rpId, origin: env.origin }) });
+    }
+    if (path === "/auth/passkey/verify" && req.method === "POST") {
+      if (!originAllowed(req)) return send(res, 403, { error: "Origin is not allowed" });
+      const address = clientAddress(req);
+      if (rateLimited(address)) { res.setHeader("Retry-After", "900"); return send(res, 429, { error: "Too many attempts; try again later" }); }
+      const b = await body(req), entry = passkeyChallenges.take(b.challengeId, "auth"), env = passkeyEnv(req);
+      if (!entry || !env.available || entry.rpId !== env.rpId || entry.origin !== env.origin)
+        return send(res, 400, { error: "Passkey sign-in timed out. Try again." });
+      const credentialId = typeof b.response?.id === "string" ? b.response.id : "";
+      const holder = authState.users.find((item) => (item.passkeys || []).some((key) => key.id === credentialId));
+      const key = holder && holder.passkeys.find((item) => item.id === credentialId && item.rpId === env.rpId);
+      const handle = b.response?.response?.userHandle;
+      const verified = key && !holder.disabled && (handle === undefined || handle === null || handle === holder.passkeyUserId)
+        ? await passkeyLib.verifyAuthentication({ env, challenge: entry.challenge, response: b.response, key }) : null;
+      if (!verified) {
+        failedLogin(address);
+        return send(res, 401, { error: "That passkey was not accepted. Use your password instead, or add the passkey again." });
+      }
+      clearLoginFailures(address);
+      const user = updateUser(holder.username, (item) => ({ ...item, passkeys: item.passkeys.map((entryKey) => entryKey.id !== key.id ? entryKey
+        : { ...entryKey, counter: verified.newCounter, lastUsedAt: new Date().toISOString(), deviceType: verified.deviceType || entryKey.deviceType, backedUp: verified.backedUp ?? entryKey.backedUp }) }));
+      const remember = b.remember === true, result = issueSession(user, { remember, req, via: "passkey" });
+      res.setHeader("Set-Cookie", [...(cookies(req)[NO_AUTOLOGIN_COOKIE] ? [cookie("", 0, NO_AUTOLOGIN_COOKIE)] : []), sessionCookie(result.session, result.rawToken, req)]);
+      audit("auth.login_succeeded", { username: user.username, via: "passkey", ...(remember ? { remembered: true } : {}) });
+      return send(res, 200, { ok: true, username: user.username, role: user.role, mustChangePassword: user.mustChangePassword, csrfToken: csrfFor(result.rawToken) });
+    }
     if (path === "/auth/session" && req.method === "GET") {
-      const auth = sessionAuth(req);
+      let auth = sessionAuth(req);
       // Signed out is an answer, not an error: the sign-in page asks this on every load.
-      if (!auth) return send(res, 200, { ok: true, signedIn: false });
-      return send(res, 200, { ok: true, signedIn: true, username: auth.username, role: auth.user.role, mustChangePassword: auth.user.mustChangePassword, csrfToken: csrfFor(auth.rawToken) });
+      if (!auth) auth = await tailscaleAutoLogin(req, res);
+      if (!auth) { const env = passkeyEnv(req); return send(res, 200, { ok: true, signedIn: false, passkeys: env.available ? { available: true } : { available: false, reason: env.reason, message: env.message } }); }
+      refreshRememberCookie(req, res, auth);
+      return send(res, 200, { ok: true, signedIn: true, via: auth.session.via || "password", remembered: auth.session.remember === true, username: auth.username, role: auth.user.role, mustChangePassword: auth.user.mustChangePassword, csrfToken: csrfFor(auth.rawToken) });
     }
     if (path === "/auth/logout" && req.method === "POST") {
       if (!originAllowed(req)) return send(res, 403, { error: "Origin is not allowed" });
@@ -7220,7 +7442,8 @@ async function handleRequest(req, res) {
       requireCsrf(req, auth);
       authState.sessions = authState.sessions.filter((item) => item !== auth.session);
       persistAuth();
-      res.setHeader("Set-Cookie", cookie("", 0));
+      // Signing out must stick: the marker stops Tailscale auto-login from signing straight back in.
+      res.setHeader("Set-Cookie", [...(tailscaleStore.get().enabled ? [`${NO_AUTOLOGIN_COOKIE}=1; Path=/; HttpOnly; SameSite=Strict${SECURE_COOKIES ? "; Secure" : ""}`] : []), cookie("", 0)]);
       audit("auth.logout", { username: auth.username });
       return send(res, 200, { ok: true });
     }
@@ -7232,6 +7455,7 @@ async function handleRequest(req, res) {
         !safeEqualText(req.headers["x-csrf-token"], csrfFor(auth.rawToken)))
       throw err(401, "The signed-in account changed. Reload this tab");
     requestActor.getStore().username = auth.username || null;
+    refreshRememberCookie(req, res, auth);
     if (!["GET", "HEAD", "OPTIONS"].includes(req.method)) {
       if (auth.type === "session" && !originAllowed(req)) return send(res, 403, { error: "Origin is not allowed" });
       requireCsrf(req, auth);
@@ -7246,6 +7470,10 @@ async function handleRequest(req, res) {
       return send(res, 200, { ok: true, ...await revokePersonConsoles(current.username) });
     }
     if (auth.user?.mustChangePassword) throw err(403, "Choose your own password to continue");
+    if (path.startsWith("/auth/") && auth.type === "session") {
+      await easySignInRoute(req, res, path, auth);
+      if (res.writableEnded) return;
+    }
     if (auth.user?.role === "operator") return await operatorRoute(req, res, path, auth);
     // First-run wizard and getting-started checklist state (owner only, per installation).
     if (path === "/onboarding" && req.method === "GET") {

@@ -88,6 +88,7 @@ More detail: [docs/INTERFACE_GUIDE.md](INTERFACE_GUIDE.md).
 | `LABOPS_SIM_TARGET_VMID` / `_HOST` / `_IP` | Optional. The default simulation target: its Proxmox VM ID, its Windows host name and the address your firewall sees for it. You can also pick the target in **Simulations**; a choice saved there wins. With none set, nothing runs on a VM until you pick one |
 | `LABOPS_API_IMAGE` | Optional. Run a published image (`ghcr.io/jclark2496/labops:<version>`) instead of building from the checkout. The updater sets it when it upgrades or rolls back |
 | `LABOPS_API_DNS` | Optional, with `compose.dns.yml` added to `COMPOSE_FILE`: the DNS server the API uses, when your Proxmox name only resolves through a specific resolver |
+| `LABOPS_PASSKEY_RP_ID`, `LABOPS_REMEMBER_MS`, `LABOPS_TAILSCALE_TRUSTED_PROXIES`, `LABOPS_TAILSCALE_PORT` | Optional. Passkey name, remembered-device lifetime and Tailscale auto-login trust. See [Passkeys and easy sign-in](#passkeys-and-easy-sign-in) |
 
 Files under `config/`:
 
@@ -112,6 +113,90 @@ LABOPS_RESET_SNAPSHOT=baseline
 ```
 
 Details for each setting are in [Real-mode install and configuration](#real-mode-install-and-configuration) below.
+
+## Passkeys and easy sign-in
+
+Three optional ways to sign in without typing a password every time. The password always keeps working, and nothing here is on until you use it.
+
+| Feature | What it does | Needs |
+| --- | --- | --- |
+| **Passkeys** | Sign in with Touch ID, Windows Hello, a phone or a security key. Add them under the account menu, **Passkeys & devices** (you confirm with your password). You can rename and remove them there. | A stable domain name over HTTPS |
+| **Remember this device** | A checkbox on the sign-in page. The browser stays signed in for 30 days, counted from the last use. | Nothing extra |
+| **Tailscale auto-login** | When LabOps is served with `tailscale serve`, people on your tailnet skip the sign-in page. Off by default; an owner turns it on under **System → People**. | Tailscale Serve and the optional `compose.tailscale.yml` |
+
+### Passkeys need a stable name
+
+Browsers only offer passkeys on a real domain name over HTTPS (or `localhost`). A passkey is tied to that name, so pick one name and keep it: if you later move LabOps to another name, the old passkeys stop working and you sign in with your password and add new ones. On an IP address or plain HTTP the **Sign in with a passkey** button is disabled and says why.
+
+Two ways to get a name:
+
+1. **Your own domain.** Point a name at the machine, put HTTPS in front (for example the Caddy setup in [Trusted LAN HTTPS](TRUSTED_LAN_HTTPS.md)), and set `LABOPS_PUBLIC_ORIGIN=https://labops.example.com` and `LABOPS_SECURE_COOKIES=true`.
+2. **Your Tailscale name** (for example `mac-mini.your-tailnet.ts.net`) with a Tailscale certificate:
+
+   ```bash
+   # once per tailnet: enable MagicDNS and HTTPS Certificates in the Tailscale admin console (DNS page)
+   # LabOps listens on 127.0.0.1:18080 by default (NGINX_PORT); pick a free HTTPS port on the machine's tailnet name:
+   tailscale serve --bg --https=9446 http://127.0.0.1:18080
+   tailscale serve status                      # check it, and that you did not replace another entry
+   ```
+
+   Then set these in `.env` and run `docker compose up -d`:
+
+   ```dotenv
+   LABOPS_PUBLIC_ORIGIN=https://mac-mini.your-tailnet.ts.net:9446
+   LABOPS_SECURE_COOKIES=true
+   ```
+
+   `tailscale serve` runs on the host and fetches and renews the certificate for you. Use `tailscale serve --https=443 ...` instead if nothing else uses port 443 on that name. `tailscale serve reset` removes *every* Serve entry, so use `tailscale serve --https=9446 off` to remove just this one.
+
+The passkey name is the host name of the address in your browser (no port). It is read from `LABOPS_PUBLIC_ORIGIN`, or from the `Host` header when that is unset. Set `LABOPS_PASSKEY_RP_ID` only if you serve the same install under several sub-names of one domain (for example `example.com`), so one passkey works on all of them.
+
+### Remembered devices
+
+Ticking **Remember this device for 30 days** on the sign-in page keeps that browser signed in. Each visit renews the 30 days, so a device you use stays signed in and one you stop using expires. The cookie is `HttpOnly` and `SameSite=Strict` (and `Secure` over HTTPS). Everyone sees their own devices under **Passkeys & devices**, can sign one out, or choose **Sign out other devices**. Ordinary sessions without the checkbox behave as before (30 minutes idle, 8 hours at most). Change the length with `LABOPS_REMEMBER_MS` (default 30 days, at most 90).
+
+A remembered device has no fixed end date while it keeps being used. Sign it out from the list if you lose it, and change the password to end every session.
+
+### Tailscale auto-login
+
+`tailscale serve` tells LabOps who is connecting in a `Tailscale-User-Login` header. When an owner turns on **Sign in automatically from Tailscale** and maps a tailnet login (such as `alex@example.com`) to a LabOps user, that person is signed in without a password. A tailnet login that is not on the list gets the normal sign-in page. Every automatic sign-in is written to the audit log (`auth.tailscale_autologin`) and shows in the person's device list as "Tailscale". Signing out sticks, so you are not signed straight back in.
+
+**Anyone who can use a mapped person's tailnet device gets into LabOps as that person**, with no password and no passkey. Only map people you would hand a session to, keep device sign-in and screen locks on, and turn the setting off if you are unsure.
+
+To turn it on, add the Tailscale listener and point `tailscale serve` at it instead of at the main port:
+
+```dotenv
+# .env
+COMPOSE_FILE=docker-compose.yml:compose.tailscale.yml     # add to any files already listed
+LABOPS_PUBLIC_ORIGIN=https://mac-mini.your-tailnet.ts.net:9446
+LABOPS_SECURE_COOKIES=true
+```
+
+```bash
+docker compose up -d
+tailscale serve --bg --https=9446 http://127.0.0.1:18481   # 18481 is LABOPS_TAILSCALE_PORT
+```
+
+How the header is kept safe:
+
+- The extra listener is published on the host's loopback only, so the only thing that can reach it is `tailscaled`, which replaces the header with the real tailnet user.
+- Every other nginx listener, including the main one and the LAN HTTPS proxy, drops any `Tailscale-User-Login` header a client sends.
+- The API honors the header only when the connection comes from a trusted proxy. `LABOPS_TAILSCALE_TRUSTED_PROXIES` is a comma-separated list of addresses, CIDR ranges or host names; it defaults to loopback, and `compose.tailscale.yml` sets it to the nginx service. A header from any other source is ignored.
+- Nothing is trusted until the setting is on and the login is on the list.
+
+Do not publish the Tailscale listener on a LAN address, and do not set `LABOPS_TAILSCALE_TRUSTED_PROXIES` to a range that browsers can reach.
+
+### Settings reference
+
+| Variable | Default | Purpose |
+| --- | --- | --- |
+| `LABOPS_PUBLIC_ORIGIN` | unset | The exact HTTPS address people use. Passkeys take their name from it |
+| `LABOPS_PASSKEY_RP_ID` | the host name above | Optional parent domain shared by several sub-names |
+| `LABOPS_REMEMBER_MS` | `2592000000` (30 days) | Remembered-device lifetime, renewed on use. At most 90 days |
+| `LABOPS_TAILSCALE_TRUSTED_PROXIES` | loopback | Who may supply `Tailscale-User-Login` |
+| `LABOPS_TAILSCALE_PORT` | `18481` | Loopback port of the Tailscale listener (`compose.tailscale.yml`) |
+
+Passkey public keys, the remembered-device list and the Tailscale allowlist are stored with the other account data in `auth.json` and `tailscale-login.json` beside it (both private, `0600`). A passkey's private key never leaves the person's device.
 
 ## Upgrade and rollback
 

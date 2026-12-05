@@ -40,7 +40,7 @@ test("deploying a duplicate name warns without blocking", () => {
 
 test("a signed-out session check is an answer, not a 401", () => {
   const server = read("api/server.js"), js = read("nginx/html/shared.js");
-  assert.match(server, /if \(!auth\) return send\(res, 200, \{ ok: true, signedIn: false \}\)/);
+  assert.match(server, /if \(!auth\)[^\n]*send\(res, 200, \{ ok: true, signedIn: false/);
   assert.match(js, /result\.signedIn !== false && result\.username/);
 });
 

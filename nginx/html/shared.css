@@ -2604,3 +2604,61 @@ details.setting-group>.toggle { margin-inline:1rem; }
   .hm-strip{grid-template-columns:repeat(2,minmax(0,1fr))}
 }
 .hm-schedrow input.hm-time{width:9.5rem}
+
+/* ---------- Easy sign-in: passkeys, remembered devices, Tailscale auto-login ---------- */
+.login-remember { margin-top:-.125rem; font-size:.9rem; }
+.or-rule { display:flex; align-items:center; gap:.75rem; color:var(--faint); font-size:.8rem; margin:.125rem 0; }
+.or-rule::before,.or-rule::after { content:""; flex:1; height:1px; background:var(--line); }
+.passkey-row { display:flex; align-items:center; gap:.5rem; }
+.passkey-row .btn { flex:1; }
+.passkey-row .help-trigger { flex:none; }
+.passkey-row .ico { width:1.1rem; height:1.1rem; }
+
+.security-modal { width:min(38rem,calc(100vw - 2rem)); display:none; }
+.security-modal[open] { display:grid; gap:1.1rem; }
+.security-modal h2 { padding-right:2rem; }
+.sec-block { display:grid; gap:.6rem; padding-top:1.1rem; border-top:1px solid var(--line); }
+.sec-block h3 { font:600 1.05rem/1.3 var(--ui); color:var(--text); }
+.sec-head { display:flex; align-items:center; gap:.5rem; }
+.sec-head h3 { margin:0; }
+.sec-add-btn { margin-left:auto; }
+.sec-note,.sec-empty { color:var(--dim); font-size:.9rem; }
+.sec-empty { padding:.75rem 0; }
+.sec-add[hidden], .passkey-row[hidden], .sec-block[hidden], .ts-card[hidden] { display:none; }
+.sec-add { display:grid; gap:.75rem; padding:.9rem 1rem; border:1px solid var(--line); border-radius:var(--r-m); background:var(--s2); }
+.sec-add .actions { margin-top:.1rem; }
+.sec-list { display:grid; border:1px solid var(--line); border-radius:var(--r-m); background:var(--panel); }
+.sec-list:empty { display:none; }
+.sec-row { display:flex; align-items:center; gap:.7rem; padding:.7rem .9rem; flex-wrap:wrap; }
+.sec-row + .sec-row { border-top:1px solid var(--line); }
+.sec-icon { flex:none; display:grid; place-items:center; width:2.1rem; height:2.1rem; border-radius:.6rem; background:var(--s2); color:var(--cyan); }
+.sec-icon .ico { width:1.1rem; height:1.1rem; }
+.sec-main { flex:1 1 12rem; min-width:0; }
+.sec-main strong { font-weight:600; color:var(--text); overflow-wrap:anywhere; }
+.sec-main small { display:block; margin:.1rem 0 0; color:var(--dim); font-size:.82rem; }
+.sec-rename { display:flex; gap:.5rem; }
+.sec-rename input { flex:1; min-width:0; }
+.security-modal .modal-close { z-index:1; }
+
+.ts-card { display:grid; gap:1rem; padding:1.1rem 1.2rem; }
+.ts-top { display:flex; align-items:center; justify-content:space-between; gap:1rem; }
+.ts-switch { display:flex; align-items:center; gap:.85rem; cursor:pointer; color:var(--text); }
+.ts-switch input { position:absolute; opacity:0; pointer-events:none; }
+.ts-track { flex:none; position:relative; width:2.5rem; height:1.45rem; border-radius:1rem; background:var(--s3); border:1px solid var(--line-strong); transition:background .15s; }
+.ts-track::after { content:""; position:absolute; top:2px; left:2px; width:1.05rem; height:1.05rem; border-radius:50%; background:var(--text); opacity:.75; transition:transform .15s,opacity .15s; }
+.ts-switch input:checked + .ts-track { background:var(--cobalt); border-color:var(--cobalt-hi); }
+.ts-switch input:checked + .ts-track::after { transform:translateX(1.05rem); background:var(--on-primary); opacity:1; }
+.ts-switch input:focus-visible + .ts-track { outline:2px solid var(--cyan); outline-offset:2px; }
+.ts-label strong { display:block; font-weight:600; }
+.ts-label small { display:block; color:var(--dim); font-size:.85rem; font-weight:400; margin:0; }
+.ts-head { font-weight:600; color:var(--text); margin-bottom:.5rem; }
+.ts-head small { font-weight:400; color:var(--dim); margin-left:.4rem; }
+.ts-row { display:grid; grid-template-columns:minmax(0,1.4fr) auto minmax(0,1fr) auto; align-items:center; gap:.5rem; margin-bottom:.5rem; }
+.ts-row input,.ts-row select { margin:0; min-width:0; }
+.ts-arrow { color:var(--faint); }
+.ts-actions { display:flex; gap:.5rem; flex-wrap:wrap; }
+.ts-note { color:var(--dim); font-size:.85rem; }
+.ts-note code { font:500 .82rem var(--mono); }
+.ts-save { display:flex; align-items:flex-end; gap:.75rem; flex-wrap:wrap; }
+.ts-save label { flex:1 1 14rem; }
+@media (max-width:640px) { .ts-row { grid-template-columns:1fr auto; } .ts-arrow { display:none; } .ts-row .ts-user { grid-column:1; } }
