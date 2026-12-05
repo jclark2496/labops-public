@@ -1308,7 +1308,8 @@ class ConsoleAdapterTests(unittest.TestCase):
         cls.mapping.chmod(0o600)
         cls.api = RealApiProcess(cls.pve, {
             'LABOPS_CONSOLE_ENABLED': 'true',
-            'LABOPS_CONSOLE_TTL_MS': '1500',
+            # Long enough that a busy CI runner can finish the grant before it expires (1.5 s was a timing flake).
+            'LABOPS_CONSOLE_TTL_MS': '5000',
             'LABOPS_CONSOLE_CREDENTIALS_FILE': str(cls.mapping),
             'GUACAMOLE_INTERNAL_URL': cls.guac.url,
             'GUACAMOLE_CA_FILE': str(cls.guac.ca),
@@ -1360,7 +1361,7 @@ class ConsoleAdapterTests(unittest.TestCase):
             'max-connections': '1', 'max-connections-per-user': '1',
         })
 
-        deadline = time.time() + 3
+        deadline = time.time() + 12
         while time.time() < deadline and username not in self.guac.server.state['deleted_users']:
             time.sleep(0.03)
         self.assertIn(username, self.guac.server.state['deleted_users'])

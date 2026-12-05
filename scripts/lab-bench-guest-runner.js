@@ -10,6 +10,8 @@ const ROOT = path.resolve(__dirname, "..");
 let detectShared; try { detectShared = require("./detect-pack-catalog.js"); } catch (e) { detectShared = require("../api/detect-pack-catalog.js"); }
 const { validateDetectRun, loadManifest, chainIds, parseDetectEvidence } = detectShared;
 const { normalizeAccountEvidence, diagnosticExit } = require("./guest-diagnostics.js");
+// An uploaded installer: /…/installers/<item id>/installer.<type>, nothing else.
+const INSTALLER_FILE = /^\/[A-Za-z0-9_.\/-]{0,300}\/installers\/[0-9a-f-]{36}\/installer\.(msi|exe|ps1|deb|rpm|sh)$/;
 const DETECT_JOBS = new Set(["run-detections", "software-labops-detect"]);
 function detectScenarioIds() { try { return loadManifest().scenarios.map(s => s.id); } catch { return []; } }
 function detectChainIds() { try { return chainIds ? chainIds() : []; } catch { return []; } }
@@ -36,9 +38,13 @@ function readInput() {
   }
   if (value.jobType === "software-install") {
     // Any installer the administrator saved: an https address, its SHA-256, a type that fits the guest, and arguments that are plain text.
+    // Either an https address (its checksum is optional) or a file LabOps holds in its own installers folder (its checksum is required).
     const i = value.install, kinds = { windows: ["msi", "exe", "ps1"], linux: ["deb", "rpm", "sh"] }[value.os || "windows"];
-    if (value.options.length || !i || typeof i !== "object" || !kinds.includes(i.kind) || typeof i.name !== "string" || !i.name || i.name.length > 60 ||
-        !/^https:\/\/[^\s'"`\\]{1,2040}$/.test(i.url || "") || /\{[{%#]/.test(i.url) || !/^[0-9a-f]{64}$/.test(i.sha256 || "") ||
+    const byFile = Boolean(i && i.file !== undefined);
+    const sourceOk = byFile
+      ? i.url === undefined && typeof i.file === "string" && INSTALLER_FILE.test(i.file) && i.file.endsWith(`.${i.kind}`) && /^[0-9a-f]{64}$/.test(i.sha256 || "")
+      : typeof i?.url === "string" && /^https:\/\/[^\s'"`\\]{1,2040}$/.test(i.url) && !/\{[{%#]/.test(i.url) && (i.sha256 === "" || /^[0-9a-f]{64}$/.test(i.sha256 || ""));
+    if (value.options.length || !i || typeof i !== "object" || !kinds.includes(i.kind) || typeof i.name !== "string" || !i.name || i.name.length > 60 || !sourceOk ||
         typeof i.args !== "string" || i.args.length > 400 || !/^[\u0020-\u007e]*$/.test(i.args) || /\{[{%#]/.test(i.args) || (i.args && i.kind === "msi"))
       throw new Error("invalid software install job");
   }
@@ -142,7 +148,7 @@ function linuxInventory(input, hosts) {
     ansible_become: true, ansible_become_method: "sudo", ansible_become_password: input.credential.password,
     ansible_ssh_common_args: `-o UserKnownHostsFile=${hosts.file} -o GlobalKnownHostsFile=/dev/null -o StrictHostKeyChecking=yes -o HostKeyAlgorithms=${input.trust.hostKey.split(" ")[0]} -o PubkeyAuthentication=no -o PreferredAuthentications=password,keyboard-interactive -o ConnectTimeout=15`,
     sophos_server_url: input.sophos?.serverUrl || "", sophos_group: input.sophos?.group || "", sophos_gold_image: input.sophos?.goldImage === true,
-    install_url: input.install?.url || "", install_sha256: input.install?.sha256 || "", install_kind: input.install?.kind || "", install_args: input.install?.args || "",
+    install_url: input.install?.url || "", install_file: input.install?.file || "", install_stage: input.install?.stage || "", install_sha256: input.install?.sha256 || "", install_kind: input.install?.kind || "", install_args: input.install?.args || "",
     vm_account_data: input.accountData || "",
   } } } });
 }
@@ -151,7 +157,7 @@ function fixture(input, tunnel) {
     const target = new URL(input.fixtureUrl);
     if (process.env.NODE_ENV !== "test" || target.protocol !== "https:" || !["127.0.0.1", "::1", "localhost"].includes(target.hostname)) throw new Error("the HTTPS fixture is restricted to loopback test mode");
     const body = JSON.stringify({ outcome: input.jobType || "lab-bench-configure", options: input.options, profile: input.profile, vmid: input.vmid, ...(input.os === "linux" ? { os: "linux" } : {}),
-      ...(input.jobType === "software-install" ? { install: { kind: input.install.kind, url: input.install.url, sha256: input.install.sha256, args: input.install.args } } : {}),
+      ...(input.jobType === "software-install" ? { install: { kind: input.install.kind, url: input.install.url, ...(input.install.file ? { file: true, size: fs.statSync(input.install.file).size } : {}), sha256: input.install.sha256, args: input.install.args } } : {}),
       ...(input.jobType === "sophos-install" ? { group: input.sophos.group, goldImage: input.sophos.goldImage, installers: [input.sophos.computerUrl, input.sophos.serverUrl].filter(Boolean).length } : {}),
       ...(input.jobType === "vm-accounts" ? { account: { action: input.account.action } } : {}) });
     const headers = { "content-type": "application/json", "content-length": Buffer.byteLength(body), authorization: `Basic ${Buffer.from(`${input.credential.username}:${input.credential.password}`).toString("base64")}` };
@@ -178,7 +184,7 @@ function inventoryFor(input, tunnel) {
     sophos_computer_url: input.sophos?.computerUrl || "", sophos_server_url: input.sophos?.serverUrl || "", sophos_group: input.sophos?.group || "", sophos_gold_image: input.sophos?.goldImage === true,
     run_verb: input.detect?.verb || "list", run_scenario: input.detect?.scenarioId || "all", run_id: input.detect?.runId || "", run_chain: input.detect?.chainId || "", run_step: input.detect?.step || 0, run_from_step: input.detect?.fromStep || 0,
     run_test_lab_ack: input.detect?.testLabAck === true, run_cleanup_all: input.detect?.all === true,
-    install_url: input.install?.url || "", install_sha256: input.install?.sha256 || "", install_kind: input.install?.kind || "", install_args: input.install?.args || "",
+    install_url: input.install?.url || "", install_file: input.install?.file || "", install_stage: input.install?.stage || "", install_sha256: input.install?.sha256 || "", install_kind: input.install?.kind || "", install_args: input.install?.args || "",
     vm_account_data: input.accountData || "",
   } } } });
 }
@@ -259,7 +265,19 @@ function installReport(value) {
   if (!ok) throw Object.assign(new Error("invalid install report"), { output: "FAILED! invalid install report" });
   return { status: r.status, ...(r.exitCode === undefined || r.exitCode === null ? {} : { exitCode: r.exitCode }), ...(r.status === "failed" ? { reason: r.reason } : {}) };
 }
+function fileSha256(file) {
+  return new Promise((resolve, reject) => {
+    const hash = crypto.createHash("sha256"), stream = fs.createReadStream(file);
+    stream.on("data", (chunk) => hash.update(chunk)); stream.once("error", reject); stream.once("end", () => resolve(hash.digest("hex")));
+  });
+}
 async function softwareInstall(input, tunnel) {
+  if (input.install.file) {
+    // The file LabOps holds is checked again before it leaves, so a damaged or swapped file never reaches a machine.
+    try { if (!fs.statSync(input.install.file).isFile() || await fileSha256(input.install.file) !== input.install.sha256) return { status: "failed", reason: "checksum" }; }
+    catch { return { status: "failed", reason: "download" }; }
+    input.install.stage = crypto.randomBytes(12).toString("hex");
+  }
   if (input.fixtureUrl) return installReport(await fixture(input, tunnel) || "{}");
   const out = await playbook(input, tunnel, input.os === "linux" ? "software-install-linux.yml" : "software-install-windows.yml", undefined, true);
   const marker = /LABOPS_SOFTWARE_INSTALL_([A-Za-z0-9+\/=]{8,2400})/.exec(out);
