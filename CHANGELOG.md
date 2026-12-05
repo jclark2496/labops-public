@@ -3,6 +3,11 @@
 Each section below is what LabOps shows in **System → Software updates → What's new**, and the release
 notes for that version. Write it for people using LabOps: what they can do now, in plain words.
 
+## 1.2.1
+
+### Getting started remembers simulation setup everywhere
+- **Check simulation setup** on the Lab overview's Getting started card is now saved for the installation, not per browser. Once an owner opens **Simulations → Setup**, it stays ticked on every address (for example your Tailscale name), browser and device. A browser that had already ticked it moves that to the server the next time an owner signs in.
+
 ## 1.2.0
 
 ### Sign in with a passkey
