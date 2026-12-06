@@ -55,7 +55,8 @@ test("manifest: exfil-cloud-web is traffic only; exfil-stage and amsi carry the 
   const pack = path.join(__dirname, "..", "detect-pack", "LabOpsDetect", "scenarios");
   const amsi = fs.readFileSync(path.join(pack, "amsi.ps1"), "utf8");
   assert.ok(amsi.includes("Invoke-WebRequest") && amsi.includes("Assert-UrlAllowed") && amsi.includes("Invoke-Mimikatz"));
-  assert.ok(!amsi.includes("-UseBasicParsing"), "amsi must not use -UseBasicParsing (KBA form)");
+  assert.ok((amsi.match(/Invoke-WebRequest -UseBasicParsing -TimeoutSec 20/g) || []).length === 2, "every amsi web call is basic-parsed with a 20s timeout");
+  assert.ok(amsi.includes("LABOPS-AMSI-T") && amsi.includes("-EndOnTimeout"), "amsi emits task progress markers and ends a hung task");
   assert.ok(amsi.includes("Start-Transcript") && amsi.includes("LABOPS-AMSI") && amsi.includes("-File $fb"), "amsi logs a transcript + marker and runs the fallback as a file");
   const stage = fs.readFileSync(path.join(pack, "exfil-stage.ps1"), "utf8");
   assert.ok(stage.includes("tar.exe") && stage.includes("labops-stage"));

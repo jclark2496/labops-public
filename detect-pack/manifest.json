@@ -115,7 +115,7 @@
         "detection": "AMSI/Eicar-A2: Process activity blocked",
         "sensor": "ENDPOINT_SOPHOS",
         "slaMin": 30,
-        "note": "Exact Sophos AMSI Protection test (KBA-000007031): download the EICAR file from sophostest.com and IEX the decoded text (then the KBA's exact base64 form). If neither is blocked, the inert Invoke-Mimikatz string runs from a script file with -File (fires AMSI/Mimikatz-D on TARGET1). Writes a transcript and a LABOPS-AMSI process-command-line marker with the step results; both are cleaned up."
+        "note": "Exact Sophos AMSI Protection test (KBA-000007031): download the EICAR file from sophostest.com and IEX the decoded text (then the KBA's exact base64 form). If neither is blocked, the inert Invoke-Mimikatz string runs from a script file with -File (fires AMSI/Mimikatz-D on TARGET1). Writes a transcript and LABOPS-AMSI process-command-line markers (progress and step results; the transcript is cleaned up); web calls time out after 20 s and a hung task is ended."
       },
       "allowlist": {
         "urls": [
