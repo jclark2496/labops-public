@@ -39,7 +39,7 @@ function Mark([string]$m) {
   try { Start-Process -FilePath 'cmd.exe' -ArgumentList @('/c', ('rem LABOPS-AMSI-T ' + $script:n + ' ' + $t)) -WindowStyle Hidden -Wait } catch {}
 }
 function Step([string]$m) { [void]$steps.Add($m); try { Write-Output ('[LABOPS-AMSI] ' + $m) } catch {} }
-function IsBlocked($e) { return (("$($e.FullyQualifiedErrorId) $($e.Exception.Message)") -match 'MaliciousContent|malicious|antivirus|blocked') }
+function IsBlocked($e) { return ([string]$e.FullyQualifiedErrorId -match 'ScriptContainedMaliciousContent') }
 $blocked = $false
 try {
   try { New-Item -ItemType Directory -Force -Path $dbg | Out-Null } catch {}
