@@ -1447,7 +1447,7 @@ function createFusionSimulationsUI(api, esc, username) {
   // The readback endpoint is a GET that runs one read-only Sophos detection search. It is only called when
   // the owner presses "Check results in Fusion", never on page load.
   let spFusion = null, spFusionBusy = false, spFusionError = "", spFusionAll = null;
-  const SP_FUSION_LABEL = { detected: "Detected", waiting: "Waiting", "not-seen": "Not seen", "not-run": "Not run", unavailable: "Unavailable" };
+  const SP_FUSION_LABEL = { detected: "Detected", waiting: "Waiting", "not-seen": "Not seen", "not-run": "Not run", unavailable: "Unavailable", "traffic-only": "Traffic only" };
   function spFusionCheckButton() {
     const at = spFusion && spFusion.checkedAt ? new Date(spFusion.checkedAt).toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" }) : "";
     return '<div class="sp-toolbar"><button type="button" class="btn small" id="simDpFusionCheck"' + (spFusionBusy ? " disabled" : "") +
@@ -1481,12 +1481,15 @@ function createFusionSimulationsUI(api, esc, username) {
     if (!spFusion) return '<span class="sp-fusion none" data-tip="Not checked yet. Use Check results in Fusion.">—</span>';
     const r = (spFusion.sims || []).find(x => x.id === i.id);
     if (!r) return '<span class="sp-fusion none">—</span>';
-    const label = SP_FUSION_LABEL[r.result] || r.result;
+    const label = (SP_FUSION_LABEL[r.result] || r.result) + (r.runStatus === "ran-blocked" ? " · ran, blocked" : "");
     const verb = r.lastRunKind === "logs" ? "sent" : "run";
     const when = r.lastRunAt ? spWhen(Date.parse(r.lastRunAt)) : "";
     let tip = "";
     if (r.result === "detected") tip = "Fusion raised: " + r.matches.map(m => m.title + (m.createdAt ? " (" + spWhen(Date.parse(m.createdAt)) + ")" : "")).join("; ");
+    if (r.runStatus === "ran-blocked") tip += ". The run reported a lost guest connection because Sophos stopped the script mid-run: ran, blocked.";
+    else if (r.runStatus === "transport-lost") tip += " The guest connection dropped during the run.";
     else if (r.result === "waiting") tip = "Last " + verb + " " + when + ". Fusion can take a while to raise detections, so check again later.";
+    else if (r.result === "traffic-only") tip = "Last " + verb + " " + when + ". Traffic only: this sim makes web traffic but no Fusion detection is expected.";
     else if (r.result === "not-seen") tip = "Last " + verb + " " + when + ". No Fusion detection matched the expected detection in the time window after it.";
     else if (r.result === "not-run") tip = "This sim has not been run or sent from LabOps yet.";
     else if (r.result === "unavailable") tip = spFusion.connected === false ? "Sophos Fusion is not connected." : (spFusion.error || "LabOps could not read detections from Fusion.");

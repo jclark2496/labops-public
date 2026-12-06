@@ -116,8 +116,9 @@ file-sharing site (`exfil-cloud-web`, T1567.002) → firewall **large-outbound**
   Endpoint 2026.1+) has a dedicated *Generative AI* website category that can allow / warn / **block**
   ChatGPT, Claude, etc.; Sophos Firewall also has GenAI app-control signatures and a GenAI web category.
   This is the reliable endpoint/AI-side alert the `exfil-ai-web` step drives.
-- **Web Control — file storage / online storage.** The visit to a personal file-sharing site (`exfil-cloud-web`)
-  is catchable by Web Control categories and logged by the firewall.
+- **Personal file-sharing visit is traffic only.** The visit to a personal file-sharing site (`exfil-cloud-web`)
+  raises no Fusion detection: Central Web Control has no online-storage category, and Web Control events do not
+  become Fusion detections. Check results reports it as *Traffic only*.
 - **Firewall + M365 log lanes.** `fw-data-exfil` (large outbound transfer) and `m365-mass-download` (SharePoint
   mass download) give Central firewall and cloud alerts for the network/cloud side of the exfil.
 - **Endpoint DLP — only on a real file transfer.** Sophos endpoint DLP matches SophosLabs Content Control Lists

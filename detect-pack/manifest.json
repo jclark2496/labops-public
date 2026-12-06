@@ -103,22 +103,24 @@
     {
       "id": "amsi",
       "file": "scenarios/amsi.ps1",
-      "title": "AMSI script-scanning detection (EICAR via the script engine)",
+      "title": "AMSI script-scanning detection (Sophos KBA EICAR test via the script engine)",
       "lane": "endpoint",
       "phase": "B",
       "mechanism": "amsi",
       "requiresInteractive": true,
       "cleanup": false,
       "confidence": "likely",
-      "needs": "Host with Sophos Endpoint AMSI integration on (provider SophosAmsiProvider.dll registered).",
+      "needs": "Host with Sophos Endpoint AMSI integration on (provider SophosAmsiProvider.dll registered) and HTTPS to sophostest.com.",
       "expect": {
         "detection": "AMSI/Eicar-A2: Process activity blocked",
         "sensor": "ENDPOINT_SOPHOS",
         "slaMin": 30,
-        "note": "Sophos AMSI Protection test (KBA-000007031): EICAR decoded at run time and handed to IEX. The script file never holds the EICAR string, so on-access AV does not fire first."
+        "note": "Exact Sophos AMSI Protection test (KBA-000007031): download the EICAR file from sophostest.com, base64 it and hand the decode to IEX. If that is not blocked, an in-memory IEX of the inert Invoke-Mimikatz string follows (fires AMSI/Mimikatz-D on TARGET1)."
       },
       "allowlist": {
-        "urls": [],
+        "urls": [
+          "https://sophostest.com/files/sophostest_av_eicar.com"
+        ],
         "commands": [
           "amsi-eval"
         ]
@@ -417,13 +419,14 @@
       "mechanism": "archive-staging",
       "requiresInteractive": false,
       "cleanup": true,
-      "confidence": "likely",
-      "needs": "Sophos behavioural. Compress-Archive of the fake corpus into one staged zip under <DataRoot>\\exfil-lab\\staged; cleanup removes it.",
+      "confidence": "best-effort",
+      "needs": "Sophos XDR process telemetry. Compress-Archive of the fake corpus into one staged zip under <DataRoot>\\exfil-lab\\staged, then a copy extracted into %TEMP%\\labops-stage with tar.exe launched from PowerShell; cleanup removes both.",
       "expect": {
-        "detection": "Data staged / archived before exfiltration (T1074.001/T1560.001)",
-        "sophosShouldShow": "A collect-then-compress staging pattern",
+        "detection": "PowerShell Extracting Archive into Temp Directory (best-effort)",
+        "sophosShouldShow": "PowerShell launching tar.exe to extract an archive into the temp folder (Taegis watchlist). Fusion has no detector for the compress step itself.",
         "sensor": "ENDPOINT_SOPHOS",
-        "slaMin": 45
+        "slaMin": 45,
+        "note": "Best-effort: the compress + certutil steps raise no Fusion detection on TARGET1; the tar.exe extract into temp matches a Taegis watchlist detector that has fired on TARGET1 before."
       },
       "allowlist": {
         "urls": [],
@@ -433,7 +436,7 @@
       },
       "category": "exfiltration",
       "product": "endpoint",
-      "expectedDetection": "Data staged / archived before exfiltration (T1074.001/T1560.001)"
+      "expectedDetection": "PowerShell Extracting Archive into Temp Directory (best-effort)"
     },
     {
       "id": "exfil-ai-web",
@@ -476,14 +479,15 @@
       "mechanism": "browser-cloud-exfil",
       "requiresInteractive": true,
       "cleanup": false,
-      "confidence": "likely",
-      "needs": "Interactive console user + Sophos Web Control (file-storage / online-storage category). Opens personal file-sharing sites. No real upload of the corpus; no account login.",
+      "confidence": "traffic-only",
+      "needs": "Interactive console user. Opens personal file-sharing sites in the browser. No real upload of the corpus; no account login. Traffic only: no Sophos control raises a Fusion detection for these visits.",
       "expect": {
-        "detection": "Personal file-sharing / cloud-storage visit (Web Control category)",
-        "sophosShouldShow": "A file-storage/online-storage web-category visit (allow/warn/block) and firewall destination logging",
+        "detection": null,
+        "sophosShouldShow": "Browser launch on the host and, if the firewall sends web logs, the destinations. No detection is expected.",
         "sensor": "ENDPOINT_SOPHOS",
         "slaMin": 60,
-        "note": "The network data-exfil signal is represented by the fw-data-exfil container lane; this step visits the site but does not upload the corpus (no data leaves the box)."
+        "note": "Traffic only (expected result: no detection). Central Web Control has no online-storage category, and Web Control events do not become Fusion detections. The network data-exfil signal is represented by the fw-data-exfil container lane.",
+        "trafficOnly": true
       },
       "allowlist": {
         "urls": [
@@ -494,7 +498,7 @@
       },
       "category": "exfiltration",
       "product": "endpoint",
-      "expectedDetection": "Personal file-sharing / cloud-storage visit (Web Control category)"
+      "expectedDetection": "Traffic only (no detection expected)"
     }
   ],
   "categories": [

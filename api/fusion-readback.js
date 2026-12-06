@@ -19,10 +19,10 @@ const FUSION_MATCH = {
   "cred-lsass-dump": [["lsass", "credential theft", "minidump", "comsvcs", "procdump", "creds_", "rundll32"]],
   "lm-recon": [["discovery", "reconnaissance", "recon", "net group", "net user", "net.exe", "whoami", "arp", "infograb"]],
   "lm-remote-service": [["service creation", "service deleted", "sc.exe", "psexec", "wmi", "lateral"]],
-  "ransom-canary": [["cryptoguard", "ransomware", "ransom", "mass file"]],
+  "ransom-canary": [["cryptoguard", "ransomware", "ransom", "mass file", "impact_6a", "t1486"]],
   "ransom-vss-delete": [["shadow cop", "vssadmin", "inhibit recovery"]],
   "exfil-collect": [["collection", "bulk access"]],
-  "exfil-stage": [["staged", "staging", "archive"]],
+  "exfil-stage": [["staged", "staging", "archive", "extracting archive"]],
   "exfil-cloud-web": [["file-sharing", "file sharing", "cloud storage", "online storage"]],
   // AI Defense
   "ai-apps": [["ai defense", "generative ai", "unsanctioned", "ai app", "high-risk ai", "ai service first seen"]],
@@ -101,15 +101,19 @@ function titleMatches(title, groups) {
 }
 
 const OK_VM = new Set(["ran", "detected", "done", "done-with-failures"]);
+// A VM result that ended in "error" because the guest connection dropped mid-run. When Sophos blocks a sim it
+// often kills the script's PowerShell, which the runner sees as a lost transport, so the sim did run.
+const transportLost = x => x && x.status === "error" && x.diagnostic === "guest-transport";
+const vmRan = x => OK_VM.has(x.status) || transportLost(x);
 const OK_LOG = new Set(["accepted", "uncertain"]);
 
 // Map sim id -> { at, how: "vm"|"logs"|"single", target } for the most recent time it was run or sent.
 function lastActivityBySim(runs, { aiRun = null, chainStepSim = () => null } = {}) {
   const out = new Map();
-  const put = (id, at, how, target) => {
+  const put = (id, at, how, target, lost = false) => {
     if (!id || !Number.isFinite(at)) return;
     const prev = out.get(id);
-    if (!prev || prev.at < at) out.set(id, { at, how, target: target || null });
+    if (!prev || prev.at < at) out.set(id, { at, how, target: target || null, ...(lost ? { transportLost: true } : {}) });
   };
   for (const r of runs || []) {
     const at = Number(r.endedAt || r.startedAt || r.at);
@@ -122,7 +126,7 @@ function lastActivityBySim(runs, { aiRun = null, chainStepSim = () => null } = {
         if (OK_LOG.has(s.status) || s.status === "sent" || s.status === "ran") put(id, Number(s.at) || at, "logs");
       }
     } else if (r.kind === "vm-run" || (!r.kind && Array.isArray(r.results))) {
-      for (const x of r.results || []) if (x.scenario && OK_VM.has(x.status)) put(x.scenario, at, "vm", x.vmid);
+      for (const x of r.results || []) if (x.scenario && vmRan(x)) put(x.scenario, at, "vm", x.vmid, transportLost(x));
       if (!(r.results || []).length) for (const id of r.scenarios || []) if (OK_VM.has(r.status)) put(id, at, "vm");
     }
   }
@@ -152,9 +156,9 @@ const SIGNATURES = {
   "cred-lsass-dump": ["comsvcs", "minidump", "rundll32", "loads dll from suspicious"],
   "lm-remote-service": ["labopstestsvc", "sc.exe"],
   "ransom-vss-delete": ["vssadmin", "shadowcopy", "shadow copy"],
-  "ransom-canary": ["ransom-canary", "labopsdetect-ransom-canary", "labopslock"],
+  "ransom-canary": ["ransom-canary", "labopsdetect-ransom-canary", "labopslock", "impact_6a"],
   "exfil-collect": ["exfil-lab\\docs", "confidential-customers", "findstr"],
-  "exfil-stage": ["exfil-lab\\staged", "compress-archive", "certutil"],
+  "exfil-stage": ["exfil-lab\\staged", "compress-archive", "certutil", "labops-stage", "tar.exe"],
   "exfil-cloud-web": ["wetransfer.com", "file.io"],
   "exfil-ai-web": ["chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com"],
 };
@@ -178,7 +182,7 @@ function activityTimeline(runs, { aiRun = null, chainStepSim = () => null } = {}
         if (OK_LOG.has(s.status) || s.status === "sent" || s.status === "ran") put(id, Number(s.at) || at, "logs", null, r.chainId);
       }
     } else if (r.kind === "vm-run" || (!r.kind && Array.isArray(r.results))) {
-      for (const x of r.results || []) if (x.scenario && OK_VM.has(x.status)) put(x.scenario, start, "vm", x.vmid, r.id);
+      for (const x of r.results || []) if (x.scenario && vmRan(x)) put(x.scenario, start, "vm", x.vmid, r.id);
       if (!(r.results || []).length) for (const id of r.scenarios || []) if (OK_VM.has(r.status)) put(id, start, "vm", null, r.id);
     }
   }
@@ -271,7 +275,7 @@ function attributeDetections({ detections, timeline, sims, labHosts = [], labIps
   });
 }
 
-// sims: [{ id, product, name, expectedDetection, slaMin, mitre? }]
+// sims: [{ id, product, name, expectedDetection, slaMin, mitre?, trafficOnly? }]
 // detections: from sophos.detectionSearch
 function buildReadback({ sims, runs, detections, checkedAt, window = null, aiRun = null, chainStepSim, nowMs = Date.now(), labHosts = [], labIps = [], signatures = {}, aiDefense = null }) {
   const last = lastActivityBySim(runs, { aiRun, chainStepSim });
@@ -299,10 +303,15 @@ function buildReadback({ sims, runs, detections, checkedAt, window = null, aiRun
     }).map(d => ({ id: d.id || null, title: d.title || "", createdAt: d.createdAt || null, host: d.host || null, reason: ["title"] }));
     const hits = [...credited.map(c => ({ id: c.id, title: c.title, createdAt: c.createdAt, host: c.host, reason: c.reason,
       confidence: c.confidence, how: c.how, caseIds: c.caseIds, threatScore: c.threatScore, occurrences: c.occurrences })), ...legacy];
-    if (hits.length) return { ...base, result: "detected", matchCount: hits.length, matches: hits.slice(0, MATCH_LIMIT),
+    // The run "errored" only because Sophos stopped the script mid-run: with a matching detection that is a
+    // successful block, so say "ran, blocked" rather than error.
+    const blocked = act.transportLost ? (hits.length ? { runStatus: "ran-blocked" } : { runStatus: "transport-lost" }) : {};
+    if (hits.length) return { ...base, ...blocked, result: "detected", matchCount: hits.length, matches: hits.slice(0, MATCH_LIMIT),
       inCase: hits.some(h => (h.caseIds || []).length) };
-    if (nowMs < to) return { ...base, result: "waiting", matches: [], checkUntil: new Date(to).toISOString() };
-    return { ...base, result: "not-seen", matches: [] };
+    // Traffic-only sims (for example exfil-cloud-web) have no expected Fusion detection.
+    if (sim.trafficOnly) return { ...base, ...blocked, result: "traffic-only", matches: [] };
+    if (nowMs < to) return { ...base, ...blocked, result: "waiting", matches: [], checkUntil: new Date(to).toISOString() };
+    return { ...base, ...blocked, result: "not-seen", matches: [] };
   });
   const summary = {};
   for (const i of items) summary[i.result] = (summary[i.result] || 0) + 1;

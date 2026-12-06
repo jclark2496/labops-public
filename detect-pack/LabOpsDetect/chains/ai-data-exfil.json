@@ -14,9 +14,9 @@
     "case": "One XDR case on the target host linking sensitive-file collection, archive staging, GenAI web usage, personal file-sharing usage, a large outbound transfer (firewall) and a SharePoint mass-download (M365)",
     "detections": [
       "Bulk collection / discovery of sensitive files on the host (behavioural / Taegis)",
-      "Collect-then-compress data staging (T1074.001 / T1560.001)",
+      "Collect-then-compress data staging (T1074.001 / T1560.001); best-effort detection from the PowerShell tar.exe extract into temp",
       "Web Control: Generative AI website category visit (ChatGPT/Claude/Gemini/Copilot) - allow/warn/block, plus firewall AI telemetry / AI Defense activity",
-      "Web Control: personal file-storage / online-storage website category visit - allow/warn/block",
+      "Personal file-sharing site visit - traffic only, no detection expected",
       "Firewall: large outbound transfer / data exfiltration volume (container lane)",
       "Microsoft 365: mass SharePoint file download / data staging (container lane)"
     ],
@@ -28,9 +28,9 @@
   },
   "steps": [
     { "id": "collection-discover", "phase": "Collection",     "scenario": "exfil-collect",     "delaySec": 0,  "mitre": ["T1083", "T1005"],   "narrative": "The pack creates a folder of fake confidential docs (fake PII/cards/SSNs, CONFIDENTIAL project text) and enumerates/pattern-matches them.", "products": ["endpoint", "xdr"] },
-    { "id": "staging-archive",     "phase": "Collection",     "scenario": "exfil-stage",       "delaySec": 15, "mitre": ["T1074.001", "T1560.001"], "narrative": "Compress the fake corpus into a single staged archive, ready to move.", "products": ["endpoint"] },
+    { "id": "staging-archive",     "phase": "Collection",     "scenario": "exfil-stage",       "delaySec": 15, "mitre": ["T1074.001", "T1560.001"], "narrative": "Compress the fake corpus into a single staged archive, ready to move, and unpack a copy in the temp folder.", "products": ["endpoint"] },
     { "id": "exfil-ai-tools",      "phase": "Exfiltration",   "scenario": "exfil-ai-web",      "delaySec": 15, "mitre": ["T1567.002"],        "narrative": "Open ChatGPT/Claude/Gemini/Copilot in the interactive browser and stage the fake sensitive text on the clipboard for pasting (Web Control GenAI category).", "products": ["ai-defense", "endpoint"] },
-    { "id": "exfil-personal-cloud","phase": "Exfiltration",   "scenario": "exfil-cloud-web",   "delaySec": 15, "mitre": ["T1567.002"],        "narrative": "Open a personal file-sharing site to stage a personal-cloud upload (Web Control file-storage category).", "products": ["endpoint"] },
+    { "id": "exfil-personal-cloud","phase": "Exfiltration",   "scenario": "exfil-cloud-web",   "delaySec": 15, "mitre": ["T1567.002"],        "narrative": "Open a personal file-sharing site to stage a personal-cloud upload (traffic only: no detection expected).", "products": ["endpoint"] },
     { "id": "exfil-network",       "phase": "Exfiltration",   "logVariant": "fw-data-exfil",   "delaySec": 10, "mitre": ["T1041"],            "narrative": "The firewall records a large outbound transfer / data-exfiltration volume (container lane, sent by LabOps).", "products": ["firewall"] },
     { "id": "exfil-m365",          "phase": "Collection",     "logVariant": "m365-mass-download","delaySec": 10, "mitre": ["T1213.002"],       "narrative": "Microsoft 365 records a burst of SharePoint file downloads, i.e. cloud-side data staging (container lane, sent by LabOps).", "products": ["xdr"] }
   ]
