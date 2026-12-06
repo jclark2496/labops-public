@@ -46,6 +46,7 @@ function createPreviewSophos(real, { now = () => Date.now() } = {}) {
     protection: async () => ({ connected: true, preview: true, instances: {} }),
     detectionSearch: async () => [],
     checkAiActivity: async () => ({ preview: true, events: [] }),
+    aiActivitySearch: async () => ({ rows: [], complete: true }),
   };
 }
 module.exports = { createPreviewSophos, PREVIEW_TENANT };
