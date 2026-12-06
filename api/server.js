@@ -4615,7 +4615,7 @@ async function fusionResultsReadback() {
   const products = detectCatalog.buildProducts({ manifest, logVariety }).products;
   const sla = new Map((manifest.scenarios || []).map(x => [x.id, x.expect && x.expect.slaMin]));
   const sims = products.flatMap(p => (p.items || []).map(i => ({ id: i.id, product: p.id, name: i.name,
-    expectedDetection: i.expectedDetection || null, slaMin: sla.get(i.id) || null })));
+    expectedDetection: i.expectedDetection || null, slaMin: sla.get(i.id) || null, ...(i.trafficOnly ? { trafficOnly: true } : {}) })));
   let chains = []; try { chains = detectCatalog.buildChains({ manifest }); } catch {}
   const chainStepSim = (chainId, stepId) => {
     const c = chains.find(x => x.id === chainId); const st = c && (c.steps || []).find(x => x.id === stepId);
@@ -4743,7 +4743,7 @@ async function runDetectCategories({ categories, targets, owner, scenarios }) {
   detectScheduleStore.recordRun({ kind: "vm-run", runId, owner: owner || null, startedAt: Date.now(), endedAt: Date.now(),
     categories: wanted, targets: tgts, status: ok ? (ok < results.filter(r => r.status !== "skipped").length ? "done-with-failures" : "ran") : "error",
     scenarios: [...new Set(results.map(r => r.scenario).filter(Boolean))],
-    results: results.map(r => ({ vmid: r.vmid, category: r.category, scenario: r.scenario || null, status: r.status })),
+    results: results.map(r => ({ vmid: r.vmid, category: r.category, scenario: r.scenario || null, status: r.status, ...(r.diagnostic ? { diagnostic: r.diagnostic } : {}) })),
     ...(session.some(x => x.warning) ? { sessionWarnings: session.filter(x => x.warning).map(x => ({ vmid: x.vmid, state: x.state })) } : {}) });
   return { runId, targets: tgts, categories: wanted, results, session, sessionWarnings: session.map(x => x.warning).filter(Boolean) };
 }
@@ -5009,6 +5009,20 @@ async function runDetectChains({ chains, targets, owner, source = "manual" }) {
 async function runDetectCategoriesGuarded(args) {
   const release = vmBusy.acquire(args && args.targets, { kind: "vm-run", label: [...((args && args.categories) || []), ...((args && args.scenarios) || [])].join(",").slice(0, 80) });
   try { return await runDetectCategories(args); } finally { release(); }
+}
+// Background single-sim runs. A long sim (ai-apps dwells for minutes) can outlast a proxy's read timeout, so
+// the page asks for { wait: false }, gets 202 with a job id, and polls GET .../detect-pack/run-status.
+const detectRunJobs = new Map();
+function startDetectRunJob(args) {
+  vmBusy.assertFree(args && args.targets); // answer 409 now, not inside the background run
+  const jobId = "job-" + Date.now() + "-" + Math.random().toString(36).slice(2, 8);
+  const job = { jobId, status: "running", startedAt: Date.now() };
+  detectRunJobs.set(jobId, job);
+  for (const [id, j] of detectRunJobs) if (detectRunJobs.size > 50 && j.status !== "running") detectRunJobs.delete(id);
+  runDetectCategoriesGuarded(args)
+    .then(run => Object.assign(job, { status: "done", endedAt: Date.now(), run }))
+    .catch(e => Object.assign(job, { status: "error", endedAt: Date.now(), error: String((e && e.message) || e).slice(0, 300), code: e && e.status || 500 }));
+  return job;
 }
 async function runDetectChainsGuarded(args) {
   const release = vmBusy.acquire(args && args.targets, { kind: "chain", label: ((args && args.chains) || []).join(",").slice(0, 80) });
@@ -7921,6 +7935,11 @@ async function handleRequest(req, res) {
         // least one sim was run or sent; otherwise no Sophos call at all. Nothing is changed on the tenant.
         return send(res, 200, await fusionResultsReadback());
       }
+      if (path === "/sophos/simulations/detect-pack/run-status" && req.method === "GET") {
+        const job = detectRunJobs.get(String(url.searchParams.get("job") || ""));
+        if (!job) throw err(404, "Unknown run job");
+        return send(res, 200, job);
+      }
       if (path === "/sophos/simulations/detect-pack/chains/status" && req.method === "GET")
         return send(res, 200, detectChainRunsView(Number(url.searchParams.get("vmid")) || 0));
       if (path === "/sophos/simulations/detect-pack/populate-fusion" && req.method === "GET")
@@ -7970,6 +7989,11 @@ async function handleRequest(req, res) {
         }
         runPackJobs(windows, kind, owner.username).catch(() => {});
         return send(res, 202, { status: "running", kind, targets: windows });
+      }
+      if (path === "/sophos/simulations/detect-pack/run" && input.wait === false) {
+        const job = startDetectRunJob({ categories: input.categories, targets: input.targets, owner: owner.username, scenarios: input.scenarios });
+        audit("simulations.detect_run", { username: owner.username, jobId: job.jobId, scenarios: input.scenarios, targets: input.targets, background: true });
+        return send(res, 202, { jobId: job.jobId, status: job.status });
       }
       if (path === "/sophos/simulations/detect-pack/run") {
         const run = await runDetectCategoriesGuarded({ categories: input.categories, targets: input.targets, owner: owner.username, scenarios: input.scenarios });

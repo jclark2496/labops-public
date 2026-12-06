@@ -235,6 +235,7 @@ function buildProducts({ manifest, logVariety = [], includeSingleEvent = true } 
       id: s.id, name: cleanName(s.title), title: s.title, delivery: "vm",
       product: known.has(s.product) ? s.product : "endpoint", expectedDetection: expectedOf(s),
       source: "Detection Pack", category: s.category || null,
+      ...(s.expect && s.expect.trafficOnly ? { trafficOnly: true } : {}),
     });
   }
   for (const e of logVariety || []) {

@@ -2485,6 +2485,7 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .sp-fusion.detected{color:var(--ok);border-color:color-mix(in srgb,var(--ok) 40%,transparent);background:var(--ok-bg)}
 .sp-fusion.waiting{color:var(--warn);border-color:color-mix(in srgb,var(--warn) 40%,transparent);background:var(--warn-bg)}
 .sp-fusion.not-seen{color:var(--text)}
+.sp-fusion.traffic-only{color:var(--dim)}
 .sp-fusion.none,.sp-fusion.not-run,.sp-fusion.unavailable{color:var(--faint)}
 
 /* ---- Simulations: Demo data and Live attacks (hm-*) ---- */

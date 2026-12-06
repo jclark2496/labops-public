@@ -346,7 +346,7 @@ function createSimHomeUI(ctx) {
   }
   function fusionFoot(left) {
     const f = ctx.getFusion(), s = f && f.summary;
-    const sum = s ? Object.entries({ detected: "detected", waiting: "waiting", "not-seen": "not seen" }).filter(([k]) => s[k]).map(([k, l]) => s[k] + " " + l).join(" · ") : "";
+    const sum = s ? Object.entries({ detected: "detected", waiting: "waiting", "not-seen": "not seen", "traffic-only": "traffic only" }).filter(([k]) => s[k]).map(([k, l]) => s[k] + " " + l).join(" · ") : "";
     return '<div class="hm-rpfoot"><small>' + (sum ? esc("Fusion: " + sum) : left || "") + '</small>' + ctx.fusionButtonHtml() + '</div>';
   }
   function liveHtml() {
@@ -398,7 +398,16 @@ function createSimHomeUI(ctx) {
       const id = b.getAttribute("data-hm-run"), sv = selVm(); if (!sv) return;
       lv.starting.add(id); lv.msg = ""; paintLive(); stop(); timer = setTimeout(loadLive, 3000);
       try {
-        const res = await api(base + "/detect-pack/run", { method: "POST", body: JSON.stringify({ scenarios: [id], targets: [sv.vmid] }) });
+        // Run in the background and poll, so a long sim (ai-apps dwells for minutes) never hits a proxy timeout.
+        const job = await api(base + "/detect-pack/run", { method: "POST", body: JSON.stringify({ scenarios: [id], targets: [sv.vmid], wait: false }) });
+        let res = job && job.results ? job : null;
+        for (let i = 0; !res && i < 450; i++) {
+          await new Promise(ok => setTimeout(ok, 4000));
+          const st = await api(base + "/detect-pack/run-status?job=" + encodeURIComponent(job.jobId));
+          if (st.status === "done") res = st.run || {};
+          else if (st.status === "error") throw new Error(st.error || "The run failed.");
+        }
+        if (!res) throw new Error("Still running after 30 minutes. Check the VM, then refresh.");
         const r = (res.results || [])[0] || {};
         const note = sessionNote(res); if (note) lv.msg = note.trim();
         lv.singles[id] = { state: ["ran", "detected"].includes(r.status) ? "ran" : (r.status === "blocked" ? "blocked" : "error"), at: Date.now(), vm: sv.name, msg: r.message || r.error || r.diagnostic || r.status || "" };

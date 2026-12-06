@@ -9,7 +9,7 @@ const variety = require("../api/container-log-variety.js");
 
 const fx = JSON.parse(fs.readFileSync(path.join(__dirname, "fixtures", "fusion-run-2026-12-05.json"), "utf8"));
 const sims = catalog.buildProducts({ manifest: catalog.loadManifest(), logVariety: variety.varietyCatalog() }).products
-  .flatMap(p => (p.items || []).map(i => ({ id: i.id, product: p.id, expectedDetection: i.expectedDetection })));
+  .flatMap(p => (p.items || []).map(i => ({ id: i.id, product: p.id, expectedDetection: i.expectedDetection, ...(i.trafficOnly ? { trafficOnly: true } : {}) })));
 const ai = JSON.parse(fs.readFileSync(catalog.DEFAULT_AI_APPS, "utf8"));
 const signatures = { "ai-apps": (ai.apps || []).map(a => { try { return new URL(a.url).hostname.replace(/^www\./, ""); } catch { return null; } }).filter(Boolean) };
 const opts = { sims, runs: fx.runs, detections: fx.detections, labHosts: ["TARGET1", "managed-endpoint", "target1"], labIps: ["192.168.1.138"], signatures };
@@ -40,7 +40,7 @@ test("Check results credits the sims that Fusion actually raised for this run", 
     assert.equal(by[id].result, "detected", id);
   assert.equal(by.amsi.result, "not-seen", "AMSI was folded into EICAR; no distinct AMSI title");
   assert.equal(by["ransom-canary"].result, "not-seen");
-  assert.equal(by["exfil-cloud-web"].result, "not-seen");
+  assert.equal(by["exfil-cloud-web"].result, "traffic-only", "exfil-cloud-web expects no detection");
   assert.equal(out.attribution.otherDevices["Mac mini"], 5);
   assert.equal(out.attribution.inCase, 14);
 });
