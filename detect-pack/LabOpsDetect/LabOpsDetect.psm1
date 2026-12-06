@@ -157,6 +157,7 @@ function Invoke-InteractiveOnce {
         [Parameter(Mandatory)] [string] $InnerCommand,
         [Parameter(Mandatory)] [string] $TaskName,
         [int] $WaitSeconds = 0,
+        [switch] $EndOnTimeout,
         [switch] $DryRun
     )
     $user = Get-ActiveConsoleUser
@@ -185,7 +186,12 @@ function Invoke-InteractiveOnce {
     # to finish, so long sims (ai-apps) report their real end and the next sim does not overlap them.
     $wait = $null
     if ($WaitSeconds -gt 0) { $wait = Wait-LabOpsTask -TaskName $TaskName -TimeoutSeconds $WaitSeconds }
-    return [pscustomobject]@{ ranAs = $user; taskName = $TaskName; scriptPath = $scriptPath; mechanism = $mech; reconnectedConsole = $reconnected; wait = $wait }
+    # -EndOnTimeout: a task still running when the wait ends is stopped (schtasks /End) so a hung sim does not linger.
+    $ended = $false
+    if ($EndOnTimeout -and $wait -and -not $wait.completed) {
+        try { & schtasks /End /TN $TaskName 2>&1 | Out-Null; $ended = $true } catch {}
+    }
+    return [pscustomobject]@{ ranAs = $user; taskName = $TaskName; scriptPath = $scriptPath; mechanism = $mech; reconnectedConsole = $reconnected; wait = $wait; endedOnTimeout = $ended }
 }
 
 function Write-LabOpsLedger {
