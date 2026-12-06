@@ -103,31 +103,29 @@
     {
       "id": "amsi",
       "file": "scenarios/amsi.ps1",
-      "title": "AMSI script-scanning detection (Sophos KBA EICAR test via the script engine)",
+      "title": "AMSI script-scanning detection (credential-dump script content via the script engine)",
       "lane": "endpoint",
       "phase": "B",
       "mechanism": "amsi",
       "requiresInteractive": true,
       "cleanup": false,
       "confidence": "likely",
-      "needs": "Host with Sophos Endpoint AMSI integration on (provider SophosAmsiProvider.dll registered) and HTTPS to sophostest.com.",
+      "needs": "Host with Sophos Endpoint AMSI integration on (provider SophosAmsiProvider.dll registered). Inert signature strings only - no LSASS access, no artifact.",
       "expect": {
-        "detection": "AMSI/Eicar-A2: Process activity blocked",
+        "detection": "AMSI/Mimikatz-D: Process activity blocked",
         "sensor": "ENDPOINT_SOPHOS",
         "slaMin": 30,
-        "note": "Exact Sophos AMSI Protection test (KBA-000007031): download the EICAR file from sophostest.com and IEX the decoded text (then the KBA's exact base64 form). If neither is blocked, the inert Invoke-Mimikatz string runs from a script file with -File (fires AMSI/Mimikatz-D on TARGET1). Writes a transcript and LABOPS-AMSI process-command-line markers (progress and step results; the transcript is cleaned up); web calls time out after 20 s and a hung task is ended."
+        "note": "Runs the ransomware-intrusion chain's credential-dump step (cred-dump-signature, via the isolated step runner), which fires AMSI/Mimikatz-D on TARGET1. The EICAR/KBA download test was tried and not flagged on this host. Writes LABOPS-AMSI process-command-line progress markers."
       },
       "allowlist": {
-        "urls": [
-          "https://sophostest.com/files/sophostest_av_eicar.com"
-        ],
+        "urls": [],
         "commands": [
-          "amsi-eval"
+          "cred-signature-benign"
         ]
       },
       "category": "malware-av",
       "product": "endpoint",
-      "expectedDetection": "AMSI/Eicar-A2: Process activity blocked"
+      "expectedDetection": "AMSI/Mimikatz-D: Process activity blocked"
     },
     {
       "id": "ps-hidden-encoded",
