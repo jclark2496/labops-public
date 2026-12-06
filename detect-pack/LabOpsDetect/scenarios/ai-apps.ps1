@@ -31,19 +31,17 @@ Register-LabOpsScenario -Id 'ai-apps' -Run {
     }
 
     # Build a self-contained inner command (runs in the interactive scheduled task, which does NOT import
-    # this module). Resolve the browser once, then per batch: open each app, dwell, close the browser.
-    $resolve = '$c=@("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe","${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe","$env:ProgramFiles\Google\Chrome\Application\chrome.exe","${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"); $e=$c | Where-Object { Test-Path $_ } | Select-Object -First 1; if(-not $e){ try { $e=(Get-ItemProperty ''HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe'' -ErrorAction Stop).''(default)'' } catch {} }'
-    $parts = @($resolve)
+    # this module). The browser uses a LabOps-only profile, and closing a batch closes only that profile's
+    # windows, so other sims and the demo user's own browsing are never killed. The run waits for the task.
+    $br = Get-LabOpsBrowserSnippets -TaskName ('LabOpsDetect_' + $sc.id)
+    $parts = @($br.Open)
     foreach ($batch in $batches) {
-        foreach ($app in $batch) {
-            $u = $app.url -replace "'", "''"
-            $parts += ('if($e){ Start-Process $e ''' + $u + ''' } else { Start-Process ''' + $u + ''' }')
-        }
+        foreach ($app in $batch) { $parts += (Get-LabOpsOpenUrlCommand -Url $app.url) }
         if ($dwell -gt 0) { $parts += ('Start-Sleep -Seconds ' + $dwell) }
-        if ($closeBetween) {
-            $parts += 'Get-Process msedge,chrome -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue'
-            $parts += 'Start-Sleep -Seconds 4'
-        }
+        if ($closeBetween) { $parts += $br.Close; $parts += 'Start-Sleep -Seconds 4' }
     }
-    Invoke-InteractiveOnce -InnerCommand ($parts -join '; ') -TaskName ('LabOpsDetect_' + $sc.id) -DryRun:$ctx.dryRun
+    if (-not $closeBetween) { $parts += $br.Close }
+    # Wait for every batch (plus slack), capped below the server's 13-minute guest-job ceiling.
+    $wait = [Math]::Min(660, $batches.Count * ($dwell + 10) + 60)
+    Invoke-InteractiveOnce -InnerCommand ($parts -join '; ') -TaskName ('LabOpsDetect_' + $sc.id) -WaitSeconds $wait -DryRun:$ctx.dryRun
 }

@@ -4528,6 +4528,63 @@ const fusionReadback = require("./fusion-readback.js");
 // Per-sim "Result in Fusion": local run history says when each sim last ran or was sent; one read-only
 // Sophos detection search (GraphQL query) covers the time since the earliest of those, and titles are
 // compared with the keywords for each sim's expected detection.
+// Lab identity for attribution: the hostnames (and optional LAN addresses) LabOps targets show up as in Fusion.
+// Fusion shows the Windows computer name (e.g. TARGET1), not the Proxmox VM name, so both are accepted.
+function fusionLabIdentity() {
+  const hosts = new Set(), ips = new Set();
+  const add = (set, v) => { const x = String(v || "").trim(); if (x) set.add(x); };
+  try { add(hosts, simSettings.get().targetHost); } catch {}
+  try { for (const a of containerLogVariety.loadActors().actors || []) if (a.isTarget1) add(hosts, a.hostname); } catch {}
+  for (const v of String(process.env.LABOPS_FUSION_LAB_HOSTS || "").split(",")) add(hosts, v);
+  for (const v of String(process.env.LABOPS_FUSION_LAB_IPS || "").split(",")) add(ips, v);
+  if (!hosts.size) add(hosts, "TARGET1");
+  return { labHosts: [...hosts], labIps: [...ips] };
+}
+// Extra per-sim markers from the pack's data files (the AI app domains ai-apps browses).
+function fusionSignatures() {
+  try {
+    const data = JSON.parse(fs.readFileSync(detectCatalog.DEFAULT_AI_APPS, "utf8"));
+    return { "ai-apps": (data.apps || []).map(a => { try { return new URL(a.url).hostname.replace(/^www\./, ""); } catch { return null; } }).filter(Boolean) };
+  } catch { return {}; }
+}
+async function fusionResultsInputs() {
+  const manifest = detectCatalog.loadManifest();
+  let logVariety = []; try { logVariety = containerLogVariety.varietyCatalog(); } catch {}
+  const products = detectCatalog.buildProducts({ manifest, logVariety }).products;
+  const scen = new Map((manifest.scenarios || []).map(x => [x.id, x]));
+  const sims = products.flatMap(p => (p.items || []).map(i => ({ id: i.id, product: p.id, name: i.name,
+    expectedDetection: i.expectedDetection || null, slaMin: (scen.get(i.id) && scen.get(i.id).expect && scen.get(i.id).expect.slaMin) || null,
+    mitre: i.mitre || [] })));
+  let chains = []; try { chains = detectCatalog.buildChains({ manifest }); } catch {}
+  const chainStepSim = (chainId, stepId) => {
+    const c = chains.find(x => x.id === chainId); const st = c && (c.steps || []).find(x => x.id === stepId);
+    return st ? (st.scenario || st.logVariant || null) : null;
+  };
+  let aiRun = null; try { aiRun = aiPilot.snapshot().run || null; } catch {}
+  return { sims, chainStepSim, aiRun, runs: detectScheduleStore.runs(), ...fusionLabIdentity(), signatures: fusionSignatures() };
+}
+// Every Fusion detection since a time (default: 2 hours before the earliest run in the last 24 hours), each
+// attributed to the LabOps sim that caused it or marked as another (real) device. Read-only.
+async function fusionDetectionsReadback(query = {}) {
+  const inp = await fusionResultsInputs();
+  const nowMs = Date.now();
+  const status = sophos.status();
+  const tenant = status.tenant ? { id: status.tenant.id, name: status.tenant.name || null } : null;
+  if (!tenant) return { tenant: null, connected: false, queried: false, groups: {}, detections: [] };
+  const recent = fusionReadback.activityTimeline(inp.runs, inp).filter(a => a.at >= nowMs - 86400000);
+  const asked = Date.parse(query.since || "");
+  const sinceMs = Number.isFinite(asked) ? asked : recent.length ? recent[0].at - 2 * 3600000 : nowMs - 86400000;
+  const since = new Date(Math.max(sinceMs, nowMs - 7 * 86400000)).toISOString();
+  let detections;
+  try { detections = await sophos.detectionSearch({ tenantId: tenant.id, since }); }
+  catch (e) {
+    return { tenant, connected: true, queried: false, groups: {}, detections: [], error: String((e && e.message) || e).slice(0, 400),
+      errorCode: (e && e.upstream && e.upstream.code) || null, errorStatus: (e && e.upstream && e.upstream.status) || null };
+  }
+  const out = fusionReadback.allDetections({ ...inp, detections });
+  return { tenant, connected: true, queried: true, window: { since, until: new Date(nowMs).toISOString() },
+    labHosts: inp.labHosts, ...out };
+}
 async function fusionResultsReadback() {
   const manifest = detectCatalog.loadManifest();
   let logVariety = []; try { logVariety = containerLogVariety.varietyCatalog(); } catch {}
@@ -4555,14 +4612,16 @@ async function fusionResultsReadback() {
   const since = new Date(Math.max(earliest - 10 * 60000, nowMs - 7 * 86400000)).toISOString();
   let detections = [];
   try {
-    detections = sophos.detectionSearch ? await sophos.detectionSearch({ tenantId: tenant.id, since, limit: 500 }) : [];
+    detections = sophos.detectionSearch ? await sophos.detectionSearch({ tenantId: tenant.id, since }) : [];
   } catch (e) {
     return { ...fusionReadback.buildReadback({ sims, runs, detections: [], checkedAt, aiRun, chainStepSim, nowMs }),
       tenant, connected: true, queried: false, error: String((e && e.message) || e).slice(0, 400),
       // What Sophos said, already sanitized in sophos.js (status, error code and a short message; never secrets).
       errorCode: (e && e.upstream && e.upstream.code) || null, errorStatus: (e && e.upstream && e.upstream.status) || null };
   }
-  return { ...fusionReadback.buildReadback({ sims, runs, detections, checkedAt, window: { since, until: checkedAt }, aiRun, chainStepSim, nowMs }),
+  const ident = fusionLabIdentity();
+  return { ...fusionReadback.buildReadback({ sims, runs, detections, checkedAt, window: { since, until: checkedAt }, aiRun, chainStepSim, nowMs,
+    labHosts: ident.labHosts, labIps: ident.labIps, signatures: fusionSignatures() }),
     tenant, connected: true, queried: true, detectionCount: detections.length };
 }
 
@@ -7802,6 +7861,10 @@ async function handleRequest(req, res) {
         return send(res, 200, { schedules: detectScheduleStore.list(), runs: detectScheduleStore.runs() });
       if (path === "/sophos/simulations/detect-pack/chains" && req.method === "GET")
         return send(res, 200, detectChainsView());
+      if (path === "/sophos/simulations/detect-pack/fusion-detections" && req.method === "GET") {
+        // Every Fusion detection in the window, attributed to a sim or marked as another device. Read-only.
+        return send(res, 200, await fusionDetectionsReadback({ since: url.searchParams.get("since") || "" }));
+      }
       if (path === "/sophos/simulations/detect-pack/fusion-results" && req.method === "GET") {
         // "Result in Fusion" per sim (IA v2 phase 3). Read-only: one detection-search GraphQL query when at
         // least one sim was run or sent; otherwise no Sophos call at all. Nothing is changed on the tenant.

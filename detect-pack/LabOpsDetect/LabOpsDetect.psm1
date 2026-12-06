@@ -107,10 +107,56 @@ $u='__URL__'; $c=@("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe","${
     return $tmpl.Replace('__URL__', $Url)
 }
 
+function Get-LabOpsBrowserSnippets {
+    # Returns @{ Open; Close; ProfileTag }. Open defines $e (browser exe) and $ba (arguments for a LabOps-only
+    # profile); Close stops ONLY browser processes started with that profile. Each interactive sim gets its own
+    # --user-data-dir, so one sim closing its browser never kills another sim's or the demo user's browsing.
+    # Both snippets run inside the interactive scheduled task (which does not import this module).
+    param([Parameter(Mandatory)] [string] $TaskName)
+    $profileTag = 'LabOpsBrowser_' + ($TaskName -replace '[^A-Za-z0-9_-]', '')
+    $open = '$c=@("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe","${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe","$env:ProgramFiles\Google\Chrome\Application\chrome.exe","${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"); $e=$c | Where-Object { Test-Path $_ } | Select-Object -First 1; ' +
+            '$pd=Join-Path $env:TEMP ''' + $profileTag + '''; New-Item -ItemType Directory -Force -Path $pd | Out-Null; ' +
+            '$ba=@(''--user-data-dir='' + $pd, ''--no-first-run'', ''--no-default-browser-check'', ''--new-window'')'
+    $close = 'Get-CimInstance Win32_Process -Filter "Name=''msedge.exe'' OR Name=''chrome.exe''" -ErrorAction SilentlyContinue | Where-Object { $_.CommandLine -like ''*' + $profileTag + '*'' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }'
+    return @{ Open = $open; Close = $close; ProfileTag = $profileTag }
+}
+
+function Get-LabOpsOpenUrlCommand {
+    # Opens one URL in the sim's own browser profile (falls back to ShellExecute when no browser exe is found).
+    param([Parameter(Mandatory)] [string] $Url)
+    $u = $Url -replace "'", "''"
+    return ('if($e){ Start-Process $e -ArgumentList ($ba + @(''' + $u + ''')) } else { Start-Process ''' + $u + ''' }')
+}
+
+function Wait-LabOpsTask {
+    # Waits until a scheduled task has started and finished, or the timeout passes, and returns the outcome so
+    # the run reports what really happened instead of "started".
+    param([Parameter(Mandatory)] [string] $TaskName, [int] $TimeoutSeconds = 600)
+    $t0 = Get-Date
+    $deadline = $t0.AddSeconds([Math]::Max(5, $TimeoutSeconds))
+    $startBy = $t0.AddSeconds(30)
+    $seenRunning = $false
+    while ((Get-Date) -lt $deadline) {
+        Start-Sleep -Seconds 3
+        $row = $null
+        try { $row = (& schtasks /Query /TN $TaskName /FO CSV /V /NH 2>$null | Select-Object -First 1) } catch {}
+        if (-not $row) { continue }
+        $cols = $row.Trim('"') -split '","'
+        $status = if ($cols.Count -gt 3) { $cols[3] } else { '' }
+        $lastResult = if ($cols.Count -gt 6) { $cols[6] } else { '' }
+        if ($status -match 'Running') { $seenRunning = $true; continue }
+        if ($seenRunning -or (Get-Date) -gt $startBy) {
+            return [pscustomobject]@{ completed = $true; waitedSeconds = [int]((Get-Date) - $t0).TotalSeconds; lastResult = $lastResult; sawRunning = $seenRunning }
+        }
+    }
+    return [pscustomobject]@{ completed = $false; waitedSeconds = [int]((Get-Date) - $t0).TotalSeconds; lastResult = $null; sawRunning = $seenRunning; note = 'still running when the wait ended' }
+}
+
 function Invoke-InteractiveOnce {
     param(
         [Parameter(Mandatory)] [string] $InnerCommand,
         [Parameter(Mandatory)] [string] $TaskName,
+        [int] $WaitSeconds = 0,
         [switch] $DryRun
     )
     $user = Get-ActiveConsoleUser
@@ -135,7 +181,11 @@ function Invoke-InteractiveOnce {
     $tr = 'powershell.exe -NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $scriptPath + '"'
     & schtasks /Create /TN $TaskName /SC ONLOGON /RU $user /IT /RL LIMITED /F /TR $tr | Out-Null
     & schtasks /Run /TN $TaskName | Out-Null
-    return [pscustomobject]@{ ranAs = $user; taskName = $TaskName; scriptPath = $scriptPath; mechanism = $mech; reconnectedConsole = $reconnected }
+    # By default the task is started and left running (short sims). With -WaitSeconds the run waits for the task
+    # to finish, so long sims (ai-apps) report their real end and the next sim does not overlap them.
+    $wait = $null
+    if ($WaitSeconds -gt 0) { $wait = Wait-LabOpsTask -TaskName $TaskName -TimeoutSeconds $WaitSeconds }
+    return [pscustomobject]@{ ranAs = $user; taskName = $TaskName; scriptPath = $scriptPath; mechanism = $mech; reconnectedConsole = $reconnected; wait = $wait }
 }
 
 function Write-LabOpsLedger {

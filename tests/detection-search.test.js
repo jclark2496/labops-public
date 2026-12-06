@@ -34,12 +34,15 @@ const alert = (entities) => ({ id: "a1", metadata: { title: "Test alert", severi
 const ok = (list) => ({ body: { data: { detectionSearch: { status: "OK", reason: "", alerts: { total_results: list.length, list } } } } });
 const run = (h) => h.sophos.detectionSearch({ tenantId: TENANT, since: "2026-12-02T12:11:32.036Z", host: "TARGET1" });
 
-test("the query selects entities with a sub-selection and uses the same CQL as before", async () => {
+test("the query selects entities with a sub-selection, the attribution fields, and uses the same CQL as before", async () => {
   const h = await harness(() => ok([alert({ entities: ["hostName:TARGET1", "user:x"] })]));
   try {
     const rows = await run(h);
     const { query, variables } = h.seen[0].json;
     assert.match(query, /entities\s*\{\s*entities\s*\}/, "entities is an object in Sophos' schema and needs a sub-selection");
+    assert.match(query, /threat_score_v2/);
+    assert.match(query, /investigation_ids/);
+    assert.match(query, /sensor_types/);
     assert.equal(variables.in.cql_query, "from alert where hostName = 'TARGET1' earliest='2026-12-02T12:11:32.036Z'");
     assert.equal(h.seen[0].headers["x-tenant-id"], TENANT);
     assert.deepEqual(rows.map(r => [r.id, r.host, r.title]), [["a1", "TARGET1", "Test alert"]]);

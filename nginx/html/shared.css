@@ -2726,3 +2726,5 @@ details.setting-group>.toggle { margin-inline:1rem; }
 .hm-sess small{color:var(--dim);font-size:.76rem}
 .hm-sess .btn{margin-left:auto}
 .hm-session .hm-msg{margin:.5rem 0 0}
+
+.sp-fusion-all{margin:.6rem 0 0;max-width:72rem}.sp-fusion-all summary{cursor:pointer;color:var(--dim);font-size:.85rem}.sp-fusion-all table{margin-top:.4rem;font-size:.8rem}

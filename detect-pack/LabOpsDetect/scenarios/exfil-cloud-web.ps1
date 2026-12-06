@@ -22,13 +22,11 @@ Register-LabOpsScenario -Id 'exfil-cloud-web' -Run {
             mechanism = 'browser-cloud-exfil'
         }
     }
-    $resolve = '$c=@("$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe","${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe","$env:ProgramFiles\Google\Chrome\Application\chrome.exe","${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"); $e=$c | Where-Object { Test-Path $_ } | Select-Object -First 1; if(-not $e){ try { $e=(Get-ItemProperty ''HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\App Paths\msedge.exe'' -ErrorAction Stop).''(default)'' } catch {} }'
-    $parts = @($resolve)
-    foreach ($u in $urls) {
-        $uu = $u -replace "'", "''"
-        $parts += ('if($e){ Start-Process $e ''' + $uu + ''' } else { Start-Process ''' + $uu + ''' }')
-    }
+    $br = Get-LabOpsBrowserSnippets -TaskName ('LabOpsDetect_' + $sc.id)
+    $parts = @($br.Open)
+    foreach ($u in $urls) { $parts += (Get-LabOpsOpenUrlCommand -Url $u) }
     $parts += ('Start-Sleep -Seconds ' + $dwell)
-    $parts += 'Get-Process msedge,chrome -ErrorAction SilentlyContinue | Stop-Process -Force -ErrorAction SilentlyContinue'
-    Invoke-InteractiveOnce -InnerCommand ($parts -join '; ') -TaskName ('LabOpsDetect_' + $sc.id) -DryRun:$ctx.dryRun
+    # Close only this sim's browser profile (never other sims' or the demo user's windows).
+    $parts += $br.Close
+    Invoke-InteractiveOnce -InnerCommand ($parts -join '; ') -TaskName ('LabOpsDetect_' + $sc.id) -WaitSeconds ($dwell + 45) -DryRun:$ctx.dryRun
 }

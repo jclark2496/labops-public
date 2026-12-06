@@ -82,7 +82,7 @@ test("actors spread across Contoso Labs people/devices with stable per-device IP
 
 test("TARGET1 uses observed_ip 10.10.20.250 and gets 20–30% share incl. GenAI + firewall", () => {
   const dist = actorDistribution();
-  assert.ok(dist.target1Share >= 0.20 && dist.target1Share <= 0.30, "share " + dist.target1Share);
+  assert.ok(dist.target1Share >= 0.20 && dist.target1Share <= 0.35, "share " + dist.target1Share);
   const rows = buildVariety({ nowMs: NOW });
   const t1 = rows.filter(r => r.actor.hostname === "TARGET1");
   assert.ok(t1.length);

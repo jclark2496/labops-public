@@ -53,6 +53,9 @@ Register-LabOpsScenario -Id 'exfil-collect' -Run {
         $cardHits += ([regex]::Matches($t, $cardRe)).Count
         $ssnHits  += ([regex]::Matches($t, $ssnRe)).Count
     }
+    # Discovery the way intruders do it: a recursive findstr for credential/PII keywords over the fake corpus
+    # (T1083/T1552.001). Command-line keyword searches are what endpoint watchlists flag; output is discarded.
+    try { & cmd.exe /c ('findstr /s /i /m "password confidential ssn card_number" "' + $docs + '\*"') 2>&1 | Out-Null } catch {}
     [pscustomobject]@{
         folder = $docs; fileCount = $files.Count
         cardPatternHits = $cardHits; ssnPatternHits = $ssnHits

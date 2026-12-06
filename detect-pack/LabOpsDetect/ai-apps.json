@@ -1,6 +1,6 @@
 {
   "note": "Data-driven AI app list for the 'ai-apps' detection category. Adding an app is a one-line edit here; no new script or manifest change. Each run browses the apps (in parallel batches) and dwells so the firewall records Sophos AI Defense activity. Tune dwellSeconds / batchSize to keep total runtime sane; closeBetweenBatches clears tabs so the VM does not pile up windows.",
-  "dwellSeconds": 90,
+  "dwellSeconds": 60,
   "batchSize": 5,
   "closeBetweenBatches": true,
   "apps": [

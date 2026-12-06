@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "packName": "LabOpsDetect",
-  "packVersion": "0.6.1",
+  "packVersion": "0.6.2",
   "chainsDir": "LabOpsDetect/chains",
   "description": "Portable, self-contained Windows endpoint/AI detection pack. Benign test artifacts only (EICAR string, Microsoft AMSI test string, inert LOLBin flag patterns, Sophos test URLs). Single source of truth for both the PowerShell package and the LabOps UI catalog.",
   "lanes": {
@@ -112,10 +112,10 @@
       "confidence": "likely",
       "needs": "Host with Sophos Endpoint AMSI integration on (provider SophosAmsiProvider.dll registered).",
       "expect": {
-        "detection": "EICAR evaluated in memory / malware detected",
+        "detection": "AMSI/Eicar-A2: Process activity blocked",
         "sensor": "ENDPOINT_SOPHOS",
         "slaMin": 30,
-        "note": "Sophos does NOT flag Microsoft's 'AMSI Test Sample' string, so this evaluates the EICAR signature through the script engine, which Sophos's content scanner recognises."
+        "note": "Sophos AMSI Protection test (KBA-000007031): EICAR decoded at run time and handed to IEX. The script file never holds the EICAR string, so on-access AV does not fire first."
       },
       "allowlist": {
         "urls": [],
@@ -125,7 +125,7 @@
       },
       "category": "malware-av",
       "product": "endpoint",
-      "expectedDetection": "EICAR evaluated in memory / malware detected"
+      "expectedDetection": "AMSI/Eicar-A2: Process activity blocked"
     },
     {
       "id": "ps-hidden-encoded",
@@ -166,14 +166,15 @@
       "confidence": "likely",
       "needs": "Taegis watchlist coverage. Uses a Sophos test URL, not a live payload.",
       "expect": {
-        "detection": "PowerShell StreamReader Command",
+        "detection": "PowerShell StreamReader Command (and/or Mal/HTMLGen-A web filter)",
         "sensor": "ENDPOINT_SOPHOS",
         "watchlist": "Taegis Watchlist",
-        "slaMin": 45
+        "slaMin": 45,
+        "note": "Downloads Sophos's own phishing-and-fraud test URL via StreamReader so both the LOLBin pattern and web control can fire. The previous general-business URL was too weak."
       },
       "allowlist": {
         "urls": [
-          "https://www.sophostest.com/web/general-business/index.html"
+          "https://www.sophostest.com/web/phishing-and-fraud/index.html"
         ],
         "commands": [
           "ps-streamreader-benign"
@@ -181,7 +182,7 @@
       },
       "category": "scripting",
       "product": "endpoint",
-      "expectedDetection": "PowerShell StreamReader Command"
+      "expectedDetection": "PowerShell StreamReader Command (and/or Mal/HTMLGen-A web filter)"
     },
     {
       "id": "ai-apps",
@@ -338,7 +339,8 @@
         "sophosShouldShow": "Mass rapid file rewrite/rename, detected by CryptoGuard",
         "central": "Event::Endpoint::CryptoGuard",
         "sensor": "ENDPOINT_SOPHOS",
-        "slaMin": 30
+        "slaMin": 30,
+        "note": "200 document-type files under Public Documents, rewritten with high-entropy bytes and renamed. CryptoGuard watches for that pattern in user-data folders."
       },
       "allowlist": {
         "urls": [],

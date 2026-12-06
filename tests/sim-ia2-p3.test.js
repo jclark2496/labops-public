@@ -66,7 +66,7 @@ test("detections outside the window after the run are ignored", () => {
 test("every catalog sim has match keywords, and short keywords match whole words", () => {
   const products = catalog.buildProducts({ manifest: catalog.loadManifest(), logVariety: variety.varietyCatalog() }).products;
   const items = products.flatMap(p => p.items);
-  assert.equal(items.length, 82);
+  assert.equal(items.length, 88);
   for (const i of items) assert.ok(rb.matchGroupsFor(i).length, i.id + " has match keywords");
   assert.equal(rb.titleMatches("Beacon to C2 server", rb.matchGroupsFor({ id: "fw-c2-beacon-fgt" })), true);
   assert.equal(rb.titleMatches("ec2 instance", rb.matchGroupsFor({ id: "fw-c2-beacon-fgt" })), false);
@@ -75,14 +75,17 @@ test("every catalog sim has match keywords, and short keywords match whole words
 test("readback endpoint is a GET that only uses the read-only detection search", () => {
   const server = read("api/server.js");
   assert.match(server, /path === "\/sophos\/simulations\/detect-pack\/fusion-results" && req\.method === "GET"/);
+  assert.match(server, /path === "\/sophos\/simulations\/detect-pack\/fusion-detections" && req\.method === "GET"/);
   const fn = server.slice(server.indexOf("async function fusionResultsReadback"), server.indexOf("async function detectTargets"));
   assert.match(fn, /sophos\.detectionSearch\(/);
   assert.ok(!/method:\s*"(POST|PUT|PATCH|DELETE)"/.test(fn));
   assert.ok(!/configure|toggle|tamper/i.test(fn.replace(/\/\/.*$/gm, "")), "no tenant changes in the readback");
+  assert.match(server, /async function fusionDetectionsReadback/);
   const sophos = read("api/sophos.js");
-  const ds = sophos.slice(sophos.indexOf("async function detectionSearch"), sophos.indexOf("async function detectionSearch") + 1500);
-  assert.match(ds, /query LabOpsPilotDetections/);
-  assert.ok(!/mutation /.test(ds));
+  assert.match(sophos, /DETECTION_FIELDS_RICH/);
+  assert.match(sophos, /threat_score_v2/);
+  assert.match(sophos, /query LabOpsPilotDetections/);
+  assert.ok(!/mutation /.test(sophos));
 });
 
 test("Setup page shows pack status per VM, Organization summary and Fusion delivery", () => {

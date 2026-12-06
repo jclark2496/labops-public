@@ -12,21 +12,21 @@ const FUSION_MATCH = {
   // Endpoint (Detection Pack on a Windows VM)
   "web-filter-block": [["mal/htmlgen"]],
   "eicar-av": [["eicar"]],
-  "amsi": [["amsi"], ["eicar"]],
+  "amsi": [["amsi", "amsi/eicar"]],
   "ps-hidden-encoded": [["powershell"], ["hidden", "encoded"]],
   "ps-streamreader": [["streamreader"]],
   "cred-dump-signature": [["mimikatz", "credential dump"]],
-  "cred-lsass-dump": [["lsass", "credential theft"]],
-  "lm-recon": [["discovery", "reconnaissance", "recon"]],
-  "lm-remote-service": [["service creation", "psexec", "wmi", "lateral"]],
-  "ransom-canary": [["cryptoguard", "ransomware"]],
+  "cred-lsass-dump": [["lsass", "credential theft", "minidump", "comsvcs", "procdump", "creds_", "rundll32"]],
+  "lm-recon": [["discovery", "reconnaissance", "recon", "net group", "net user", "net.exe", "whoami", "arp", "infograb"]],
+  "lm-remote-service": [["service creation", "service deleted", "sc.exe", "psexec", "wmi", "lateral"]],
+  "ransom-canary": [["cryptoguard", "ransomware", "ransom", "mass file"]],
   "ransom-vss-delete": [["shadow cop", "vssadmin", "inhibit recovery"]],
   "exfil-collect": [["collection", "bulk access"]],
   "exfil-stage": [["staged", "staging", "archive"]],
   "exfil-cloud-web": [["file-sharing", "file sharing", "cloud storage", "online storage"]],
   // AI Defense
-  "ai-apps": [["ai defense", "generative ai", "unsanctioned", "ai app"]],
-  "exfil-ai-web": [["generative ai", "generative-ai", "ai defense"]],
+  "ai-apps": [["ai defense", "generative ai", "unsanctioned", "ai app", "high-risk ai", "ai service first seen"]],
+  "exfil-ai-web": [["generative ai", "generative-ai", "ai defense", "unsanctioned ai", "high-risk ai"]],
   "ai-single-event": [["ai defense", "chatgpt", "generative ai"]],
   // Firewall logs
   "fw-port-scan": [["port scan", "portscan", "reconnaissance", "scan"]],
@@ -48,7 +48,7 @@ const FUSION_MATCH = {
   "m365-oauth-consent": [["consent"], ["oauth", "application"]],
   "m365-mailbox-login-fail": [["password spray", "brute", "failed"], ["mailbox", "sign-in", "login", "authentication"]],
   // Email & cloud
-  "m365-forwarding-rule": [["forward"], ["rule", "inbox"]],
+  "m365-forwarding-rule": [["forward", "inbox rule"], ["rule", "inbox"]],
   "m365-teams-external": [["teams"], ["external"]],
   "genai-m365-copilot-m365app": [["copilot"]],
   "genai-m365-copilot-teams": [["copilot"], ["teams"]],
@@ -58,14 +58,14 @@ const FUSION_MATCH = {
 };
 
 // Short keywords that must match a whole word in the title ("c2" should not match "ec2...").
-const WHOLE_WORD = new Set(["c2", "c&c", "poe", "grok", "ai", "smb", "rdp", "vpn", "dns", "mfa", "wmi", "dlp"]);
+const WHOLE_WORD = new Set(["c2", "c&c", "poe", "grok", "ai", "smb", "rdp", "vpn", "dns", "mfa", "wmi", "dlp", "arp"]);
 const escRe = s => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 function keywordIn(title, k) {
   if (!WHOLE_WORD.has(k)) return title.includes(k);
   return new RegExp("(^|[^a-z0-9])" + escRe(k) + "($|[^a-z0-9])").test(title);
 }
 
-const GENAI_APPS = ["chatgpt", "claude", "gemini", "copilot", "perplexity", "deepseek", "grok", "poe"];
+const GENAI_APPS = ["chatgpt", "claude", "gemini", "copilot", "perplexity", "deepseek", "grok", "poe", "firefly", "eleven", "github", "midjourney", "notion", "openclaw"];
 
 // GenAI log variants: genai-<vendor>-<kind>-<app>. Match the app plus the kind of activity.
 function genaiMatch(id) {
@@ -135,32 +135,197 @@ function lastActivityBySim(runs, { aiRun = null, chainStepSim = () => null } = {
 
 const BEFORE_MS = 5 * 60000;        // allow small clock skew before the run
 const DEFAULT_WINDOW_MIN = 60;
+const AI_WINDOW_MIN = 90;           // AI Defense findings arrive in hourly batches
+const MATCH_LIMIT = 25;
 
-// sims: [{ id, product, name, expectedDetection, slaMin }]
-// detections: [{ id, title, createdAt, host, severity }] from sophos.detectionSearch
-function buildReadback({ sims, runs, detections, checkedAt, window = null, aiRun = null, chainStepSim, nowMs = Date.now() }) {
+// Process / command-line / path markers that a sim leaves in a detection's entities or title. These are
+// what the Detection Pack actually runs (see detect-pack/LabOpsDetect/scenarios), so a detection whose title
+// we never predicted is still credited to the right sim. "labopsdetect" marks any pack activity.
+const SIGNATURES = {
+  "web-filter-block": ["sophostest.com/web/phishing"],
+  "eicar-av": ["eicar"],
+  "amsi": ["amsi", "amsi/eicar"],
+  "ps-hidden-encoded": ["-encodedcommand", "hidden encoded"],
+  "ps-streamreader": ["streamreader"],
+  "lm-recon": ["net.exe", "net1.exe", "whoami", "arp.exe", "arp -a", "address resolution", "nltest", "net group", "net user"],
+  "cred-dump-signature": ["mimikatz", "sekurlsa"],
+  "cred-lsass-dump": ["comsvcs", "minidump", "rundll32", "loads dll from suspicious"],
+  "lm-remote-service": ["labopstestsvc", "sc.exe"],
+  "ransom-vss-delete": ["vssadmin", "shadowcopy", "shadow copy"],
+  "ransom-canary": ["ransom-canary", "labopsdetect-ransom-canary", "labopslock"],
+  "exfil-collect": ["exfil-lab\\docs", "confidential-customers", "findstr"],
+  "exfil-stage": ["exfil-lab\\staged", "compress-archive", "certutil"],
+  "exfil-cloud-web": ["wetransfer.com", "file.io"],
+  "exfil-ai-web": ["chatgpt.com", "claude.ai", "gemini.google.com", "copilot.microsoft.com"],
+};
+const PACK_MARKER = "labopsdetect";
+const ENDPOINT_SENSORS = new Set(["ENDPOINT_SOPHOS", "ENDPOINT_TAEGIS", "ENDPOINT"]);
+const lc = v => String(v || "").toLowerCase();
+
+// Every time each sim ran or was sent (not only the latest), so a chain re-run does not hide the single-sim run.
+function activityTimeline(runs, { aiRun = null, chainStepSim = () => null } = {}) {
+  const out = [];
+  const put = (sim, at, how, target, ref) => { if (sim && Number.isFinite(at)) out.push({ sim, at, how, target: target ?? null, ref: ref || null }); };
+  for (const r of runs || []) {
+    const at = Number(r.endedAt || r.startedAt || r.at);
+    const start = Number(r.startedAt || r.at || r.endedAt);
+    if (r.kind === "populate-fusion") {
+      for (const x of r.results || []) if (OK_LOG.has(x.status)) put(x.id, start, "logs", null, r.id);
+    } else if (r.kind === "chain") {
+      for (const s of r.steps || []) if (s.status === "ran" && s.scenario) put(s.scenario, Number(s.at) || at, "vm", r.vmid, r.chainId);
+      for (const s of r.logSteps || []) {
+        const id = s.logVariant || chainStepSim(r.chainId, s.stepId);
+        if (OK_LOG.has(s.status) || s.status === "sent" || s.status === "ran") put(id, Number(s.at) || at, "logs", null, r.chainId);
+      }
+    } else if (r.kind === "vm-run" || (!r.kind && Array.isArray(r.results))) {
+      for (const x of r.results || []) if (x.scenario && OK_VM.has(x.status)) put(x.scenario, start, "vm", x.vmid, r.id);
+      if (!(r.results || []).length) for (const id of r.scenarios || []) if (OK_VM.has(r.status)) put(id, start, "vm", null, r.id);
+    }
+  }
+  if (aiRun && ["accepted", "uncertain"].includes(aiRun.status)) {
+    put("ai-single-event", Date.parse(aiRun.sentAt || aiRun.timestamp || aiRun.createdAt || ""), "single");
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+function windowMinFor(sim) {
+  if (!sim) return DEFAULT_WINDOW_MIN;
+  if (/^(ai-|genai-)|exfil-ai-web/.test(sim.id) || sim.product === "ai-defense") return Math.max(AI_WINDOW_MIN, Number(sim.slaMin) || 0);
+  return Number(sim.slaMin) > 0 ? Math.max(Number(sim.slaMin), 30) : DEFAULT_WINDOW_MIN;
+}
+
+function haystack(d) {
+  return lc([d.title, ...(d.entities || []), d.detector].join(" \n "));
+}
+function isEndpoint(d) {
+  if (Array.isArray(d.sensors) && d.sensors.length) return d.sensors.some(s => ENDPOINT_SENSORS.has(String(s).toUpperCase()));
+  return Boolean(d.host);
+}
+
+// Attribute each detection to the sim run that most likely caused it, or to a real (non-lab) device.
+// labHosts: hostnames of LabOps targets as Fusion shows them (e.g. TARGET1, managed-endpoint).
+// labIps: their LAN addresses (firewall findings carry only the source IP).
+// Which log sims a non-endpoint sensor can come from (Fusion sensor type -> sim id prefix).
+const SENSOR_SIMS = [
+  [/MICROSOFT_OFFICE|AZURE|ENTRA/, /^(m365-|genai-m365-|genai-entra-)/],
+  [/SFOS|SOPHOS_FIREWALL/, /^(genai-sfos-|fw-.*sfos|ai-)/],
+  [/FORTIGATE/, /^(genai-fgt-|fw-.*fgt|fw-(port-scan|malware-download|vpn-bruteforce|dns-tunnel|lateral-smb|rdp-bruteforce|data-exfil))/],
+  [/PALOALTO/, /^(genai-pan-|fw-.*pan)/],
+];
+function sensorFits(d, simId) {
+  const sensors = (d.sensors || []).map(x => String(x).toUpperCase());
+  return SENSOR_SIMS.some(([sre, ire]) => sensors.some(x => sre.test(x)) && ire.test(simId));
+}
+
+function attributeDetections({ detections, timeline, sims, labHosts = [], labIps = [], signatures = {} }) {
+  const simById = new Map((sims || []).map(s => [s.id, s]));
+  const hosts = new Set(labHosts.map(lc).filter(Boolean));
+  const ips = labIps.map(String).filter(Boolean);
+  // Learn the lab hosts' LAN addresses from their own endpoint detections, so firewall findings that only carry
+  // a source IP (AI Defense via the firewall) are recognised as lab traffic too.
+  for (const d of detections || []) {
+    if (!d.host || !hosts.has(lc(d.host))) continue;
+    for (const e of d.entities || []) {
+      const m = /^(?:sourceIpAddress|ipAddress|sourceIp|localIpAddress):((?:\d{1,3}\.){3}\d{1,3})$/.exec(String(e));
+      if (m && !ips.includes(m[1])) ips.push(m[1]);
+    }
+  }
+  return (detections || []).map(d => {
+    const t = Date.parse(d.createdAt || "");
+    const hay = haystack(d);
+    const host = lc(d.host);
+    const labByHost = host && hosts.has(host);
+    const labByIp = ips.some(ip => hay.includes(lc(ip)) || lc(d.sourceIp) === lc(ip));
+    const packMarked = hay.includes(PACK_MARKER);
+    const endpoint = isEndpoint(d);
+    const lab = labByHost || labByIp || packMarked;
+    const candidates = Number.isFinite(t) ? (timeline || []).filter(a => t >= a.at - 2 * 60000 && t <= a.at + windowMinFor(simById.get(a.sim)) * 60000) : [];
+    let best = null;
+    for (const a of candidates) {
+      const sim = simById.get(a.sim) || { id: a.sim };
+      let score = 0; const why = [];
+      if (titleMatches(d.title, matchGroupsFor(sim))) { score += 5; why.push("title"); }
+      if ([...(SIGNATURES[a.sim] || []), ...(signatures[a.sim] || [])].some(k => hay.includes(lc(k)))) { score += 5; why.push("process"); }
+      if (Array.isArray(sim.mitre) && sim.mitre.length && (d.mitre || []).some(m => sim.mitre.some(x => String(m).startsWith(String(x).split(".")[0])))) { score += 1; why.push("mitre"); }
+      if (a.how === "vm" && lab && endpoint) { score += 2; why.push("host"); }
+      if (a.how === "vm" && labByIp && !endpoint) { score += 2; why.push("host-ip"); }
+      if (a.how !== "vm" && !endpoint && !lab) { score += 1; why.push("log-sensor"); if (sensorFits(d, a.sim)) { score += 2; why.push("sensor"); } }
+      if (a.how === "vm" && !lab && endpoint && host) score -= 10;   // a real device's endpoint detection is never a VM sim
+      if (a.how !== "vm" && endpoint) score -= 10;                     // log sends never produce endpoint-sensor detections
+      if (score <= 0) continue;
+      const dist = t - a.at;
+      if (!best || score > best.score || (score === best.score && Math.abs(dist) < Math.abs(best.dist))) best = { a, score, why, dist };
+    }
+    // A lab-host detection with no keyword or process match goes to the closest earlier VM run (time only).
+    if (!best && lab && endpoint) {
+      const prior = candidates.filter(a => a.how === "vm" && a.at <= t).sort((x, y) => y.at - x.at)[0];
+      if (prior) best = { a: prior, score: 0, why: ["time"], dist: t - prior.at };
+    }
+    const base = { id: d.id || null, title: d.title || "", createdAt: d.createdAt || null, host: d.host || null,
+      detector: d.detector || null, severity: d.severity ?? null, threatScore: d.threatScore ?? null,
+      caseIds: d.caseIds || [], occurrences: d.occurrences ?? null, lastEventAt: d.lastEventAt || null, mitre: d.mitre || [] };
+    if (best) return { ...base, group: "lab", sim: best.a.sim, how: best.a.how, runRef: best.a.ref,
+      confidence: best.why.includes("process") || best.why.includes("title") ? "high" : best.score > 0 ? "medium" : "low", reason: best.why };
+    if (lab) return { ...base, group: "lab-unattributed", sim: null };
+    return { ...base, group: endpoint && d.host ? "other-device" : "unattributed", sim: null };
+  });
+}
+
+// sims: [{ id, product, name, expectedDetection, slaMin, mitre? }]
+// detections: from sophos.detectionSearch
+function buildReadback({ sims, runs, detections, checkedAt, window = null, aiRun = null, chainStepSim, nowMs = Date.now(), labHosts = [], labIps = [], signatures = {} }) {
   const last = lastActivityBySim(runs, { aiRun, chainStepSim });
+  const timeline = activityTimeline(runs, { aiRun, chainStepSim });
+  const attributed = window ? attributeDetections({ detections, timeline, sims, labHosts, labIps, signatures }) : [];
+  const bySim = new Map();
+  for (const a of attributed) if (a.sim) { if (!bySim.has(a.sim)) bySim.set(a.sim, []); bySim.get(a.sim).push(a); }
   const items = sims.map(sim => {
     const groups = matchGroupsFor(sim);
     const act = last.get(sim.id) || null;
     const base = { id: sim.id, product: sim.product || null, expectedDetection: sim.expectedDetection || null,
-      lastRunAt: act ? new Date(act.at).toISOString() : null, lastRunKind: act ? act.how : null, target: act ? act.target : null };
+      lastRunAt: act ? new Date(act.at).toISOString() : null, lastRunKind: act ? act.how : null, target: act ? act.target : null,
+      runs: timeline.filter(x => x.sim === sim.id).length };
     if (!act) return { ...base, result: "not-run", matches: [] };
     if (!window) return { ...base, result: "unavailable", matches: [] };
-    const windowMin = Number(sim.slaMin) > 0 ? Math.max(Number(sim.slaMin), 30) : DEFAULT_WINDOW_MIN;
-    const from = act.at - BEFORE_MS, to = act.at + windowMin * 60000;
-    const hits = (detections || []).filter(d => {
+    const windowMin = windowMinFor(sim);
+    const to = act.at + windowMin * 60000;
+    const credited = bySim.get(sim.id) || [];
+    // Back-compat: a title match inside the latest run's window still counts even without host data.
+    const legacy = (detections || []).filter(d => {
       const t = Date.parse(d.createdAt || "");
-      if (Number.isFinite(t) && (t < from || t > to)) return false;
-      return titleMatches(d.title, groups);
-    }).map(d => ({ id: d.id || null, title: d.title || "", createdAt: d.createdAt || null, host: d.host || null }));
-    if (hits.length) return { ...base, result: "detected", matches: hits.slice(0, 5) };
+      if (Number.isFinite(t) && (t < act.at - BEFORE_MS || t > to)) return false;
+      return titleMatches(d.title, groups) && !credited.some(c => c.id && c.id === d.id) &&
+        !attributed.some(x => x.id && x.id === d.id && x.sim && x.sim !== sim.id);
+    }).map(d => ({ id: d.id || null, title: d.title || "", createdAt: d.createdAt || null, host: d.host || null, reason: ["title"] }));
+    const hits = [...credited.map(c => ({ id: c.id, title: c.title, createdAt: c.createdAt, host: c.host, reason: c.reason,
+      confidence: c.confidence, how: c.how, caseIds: c.caseIds, threatScore: c.threatScore, occurrences: c.occurrences })), ...legacy];
+    if (hits.length) return { ...base, result: "detected", matchCount: hits.length, matches: hits.slice(0, MATCH_LIMIT),
+      inCase: hits.some(h => (h.caseIds || []).length) };
     if (nowMs < to) return { ...base, result: "waiting", matches: [], checkUntil: new Date(to).toISOString() };
     return { ...base, result: "not-seen", matches: [] };
   });
   const summary = {};
   for (const i of items) summary[i.result] = (summary[i.result] || 0) + 1;
-  return { checkedAt, window, summary, sims: items };
+  const otherDevices = {};
+  for (const a of attributed) if (a.group === "other-device") otherDevices[a.host] = (otherDevices[a.host] || 0) + 1;
+  const attribution = window ? {
+    total: attributed.length,
+    lab: attributed.filter(a => a.group === "lab").length,
+    labUnattributed: attributed.filter(a => a.group === "lab-unattributed").length,
+    otherDevices, unattributed: attributed.filter(a => a.group === "unattributed").length,
+    inCase: attributed.filter(a => (a.caseIds || []).length).length,
+  } : null;
+  return { checkedAt, window, summary, attribution, sims: items };
 }
 
-module.exports = { FUSION_MATCH, matchGroupsFor, titleMatches, lastActivityBySim, buildReadback };
+// Every detection in the window with its attribution, for the "All detections" view.
+function allDetections({ sims, runs, detections, aiRun = null, chainStepSim, labHosts = [], labIps = [], signatures = {} }) {
+  const timeline = activityTimeline(runs, { aiRun, chainStepSim });
+  const rows = attributeDetections({ detections, timeline, sims, labHosts, labIps, signatures })
+    .sort((a, b) => String(a.createdAt).localeCompare(String(b.createdAt)));
+  const groups = {};
+  for (const r of rows) groups[r.group] = (groups[r.group] || 0) + 1;
+  return { groups, detections: rows };
+}
+
+module.exports = { FUSION_MATCH, SIGNATURES, matchGroupsFor, titleMatches, lastActivityBySim, activityTimeline, attributeDetections, buildReadback, allDetections };

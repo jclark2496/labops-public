@@ -296,9 +296,19 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     const said = describeUpstream(upstream);
     return Object.assign(problem("failed", "Sophos could not complete the detection search" + (said ? ". Sophos said: " + said : ".")), { upstream });
   }
-  // Poll Fusion detections for the detections-first pilot (US-West GraphQL endpoint; region-independent host).
-  // Returns a plain list of { id, title, createdAt, host, sensor } since the given time. Read-only.
-  async function detectionSearch({ tenantId, since, host, limit = 200 }) {
+  // Poll Fusion detections (read-only). Returns every detection since the given time, paged, with the fields
+  // Check results needs to attribute a detection to a sim: detector, sensor types, MITRE techniques, threat
+  // score, case (investigation) ids, how many events were folded into it and when the last one arrived, plus
+  // the raw entity strings (host, user, process, command line). If the richer selection is refused by an
+  // older schema (GraphQL validation), the original minimal selection is used so the check still works.
+  const DETECTION_FIELDS_RICH = `id metadata { title severity created_at { seconds } creator { detector { detector_name } } }
+        sensor_types attack_technique_ids threat_score_v2 investigation_ids { id }
+        events_metadata { ended_at { seconds } total_events }
+        entities { entities }`;
+  const DETECTION_FIELDS_BASIC = `id metadata { title severity created_at { seconds } }
+        entities { entities }`;
+  const DETECTION_PAGE = 500, DETECTION_MAX = 5000;
+  async function detectionSearch({ tenantId, since, host, limit = DETECTION_MAX }) {
     const c = state.connection;
     requireCurrent(c);
     if (!event_tenantOk(c, tenantId)) throw problem("tenant-mismatch", "Connect the Sophos tenant selected for this pilot.", 409);
@@ -307,32 +317,61 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     const clauses = ["from alert"];
     if (safeHost) clauses.push(`where hostName = '${safeHost}'`);
     const cql = `${clauses.join(" ")} earliest='${earliest}'`;
+    const max = Math.max(1, Math.min(Number(limit) || DETECTION_MAX, DETECTION_MAX));
     // `entities` is an object ({ entities: [String], relationships }) in Sophos' schema, so it needs a sub-selection.
-    const query = `query LabOpsPilotDetections($in: SearchRequestInput) {
+    const queryFor = fields => `query LabOpsPilotDetections($in: SearchRequestInput) {
       detectionSearch(in: $in) { status reason alerts { total_results list {
-        id metadata { title severity created_at { seconds } }
-        entities { entities } } } } }`;
-    let body;
-    try { body = await tenant("POST", "/graphql", { query, variables: { in: { cql_query: cql, limit, offset: 0 } } }, c); }
-    catch (failure) {
-      // A refused or failed HTTP call: say what Sophos said (status, code, message), never secrets.
-      if (failure.upstream) throw detectionFailure(failure.upstream);
-      throw failure;
+        ${fields} } } } }`;
+    async function page(fields, offset, size) {
+      let body;
+      try { body = await tenant("POST", "/graphql", { query: queryFor(fields), variables: { in: { cql_query: cql, limit: size, offset } } }, c); }
+      catch (failure) {
+        // A refused or failed HTTP call: say what Sophos said (status, code, message), never secrets.
+        if (failure.upstream) throw detectionFailure(failure.upstream);
+        throw failure;
+      }
+      if (Array.isArray(body?.errors) && body.errors.some(e =>
+        ["UNAUTHENTICATED", "FORBIDDEN", "PERMISSION_DENIED", "ACCESS_DENIED"].includes(e?.extensions?.code)))
+        throw Object.assign(problem("not-permitted", "The Sophos credential needs permission to read detections. In Sophos Fusion (Global Settings → Access Control → API Credentials), use a role that can run queries, such as Service Principal Read-Only or Super Admin. The Management role cannot.", 409),
+          { upstream: upstreamFrom({ status: 200, data: body }) });
+      if (!body?.data || (body.errors !== undefined && (!Array.isArray(body.errors) || body.errors.length > 0)))
+        throw Object.assign(detectionFailure(upstreamFrom({ status: 200, data: body })),
+          { validation: Array.isArray(body?.errors) && body.errors.some(e => e?.extensions?.code === "GRAPHQL_VALIDATION_FAILED") });
+      const alerts = body.data.detectionSearch?.alerts || {};
+      return { list: Array.isArray(alerts.list) ? alerts.list : [], total: Number(alerts.total_results) || 0 };
     }
-    if (Array.isArray(body?.errors) && body.errors.some(e =>
-      ["UNAUTHENTICATED", "FORBIDDEN", "PERMISSION_DENIED", "ACCESS_DENIED"].includes(e?.extensions?.code)))
-      throw Object.assign(problem("not-permitted", "The Sophos credential needs permission to read detections. In Sophos Fusion (Global Settings → Access Control → API Credentials), use a role that can run queries, such as Service Principal Read-Only or Super Admin. The Management role cannot.", 409),
-        { upstream: upstreamFrom({ status: 200, data: body }) });
-    if (!body?.data || (body.errors !== undefined && (!Array.isArray(body.errors) || body.errors.length > 0)))
-      throw detectionFailure(upstreamFrom({ status: 200, data: body }));
+    let fields = DETECTION_FIELDS_RICH;
+    const all = [];
+    for (let offset = 0; all.length < max;) {
+      const size = Math.min(DETECTION_PAGE, max - all.length);
+      let r;
+      try { r = await page(fields, offset, size); }
+      catch (e) {
+        if (e.validation && fields === DETECTION_FIELDS_RICH && offset === 0) { fields = DETECTION_FIELDS_BASIC; continue; }
+        throw e;
+      }
+      all.push(...r.list);
+      offset += r.list.length;
+      if (r.list.length < size || (r.total && offset >= r.total)) break;
+    }
     requireCurrent(c);
-    const list = body.data.detectionSearch?.alerts?.list || [];
-    return list.map(a => {
-      const ents = Array.isArray(a.entities?.entities) ? a.entities.entities : Array.isArray(a.entities) ? a.entities : [];
-      const hostEnt = ents.find(e => typeof e === "string" && e.startsWith("hostName:"));
+    const secs = v => v && Number(v.seconds) ? new Date(Number(v.seconds) * 1000).toISOString() : null;
+    return all.map(a => {
+      const ents = (Array.isArray(a.entities?.entities) ? a.entities.entities : Array.isArray(a.entities) ? a.entities : [])
+        .filter(e => typeof e === "string");
+      const hostEnt = ents.find(e => e.startsWith("hostName:"));
       return { id: a.id, title: a.metadata?.title || "", severity: a.metadata?.severity ?? null,
-        createdAt: a.metadata?.created_at?.seconds ? new Date(a.metadata.created_at.seconds * 1000).toISOString() : null,
-        host: hostEnt ? hostEnt.slice("hostName:".length) : null };
+        createdAt: secs(a.metadata?.created_at),
+        host: hostEnt ? hostEnt.slice("hostName:".length) : null,
+        detector: a.metadata?.creator?.detector?.detector_name || null,
+        sensors: Array.isArray(a.sensor_types) ? a.sensor_types : [],
+        mitre: Array.isArray(a.attack_technique_ids) ? a.attack_technique_ids : [],
+        threatScore: typeof a.threat_score_v2 === "number" ? a.threat_score_v2 : null,
+        caseIds: Array.isArray(a.investigation_ids) ? a.investigation_ids.map(x => x && x.id).filter(Boolean) : [],
+        lastEventAt: secs(a.events_metadata?.ended_at),
+        occurrences: Number(a.events_metadata?.total_events) || null,
+        // Entity strings are kept short; they carry host, user, process and command line, never secrets of ours.
+        entities: ents.slice(0, 40).map(e => e.slice(0, 300)) };
     });
   }
   function event_tenantOk(c, tenantId) { return tenantId && sameTenant(c.tenantId, tenantId); }
