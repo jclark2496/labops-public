@@ -4525,6 +4525,7 @@ const PACK_MISSING_MESSAGE = "The Detection Pack isn’t installed on this VM. I
 // installed=null (unknown) until a version probe confirms the pack. No VM is ever invented. Reuses the same cluster listing the
 // rest of LabOps uses -- no new inventory source.
 const fusionReadback = require("./fusion-readback.js");
+const aiDefenseFindings = require("./ai-defense-findings.js");
 // Per-sim "Result in Fusion": local run history says when each sim last ran or was sent; one read-only
 // Sophos detection search (GraphQL query) covers the time since the earliest of those, and titles are
 // compared with the keywords for each sim's expected detection.
@@ -4585,6 +4586,29 @@ async function fusionDetectionsReadback(query = {}) {
   return { tenant, connected: true, queried: true, window: { since, until: new Date(nowMs).toISOString() },
     labHosts: inp.labHosts, ...out };
 }
+// Did the AI Defense logs LabOps sent actually land, and did they make a new finding or join an open one?
+// Read-only: one AI Defense activity query plus one detection search. Defaults to the newest populate run that sent GenAI logs.
+async function fusionAiDefenseReceipt(query = {}) {
+  const runs = detectScheduleStore.runs().filter(r => r.kind === "populate-fusion" && (r.results || []).some(x => x.app));
+  const run = query.run ? runs.find(r => r.runId === query.run) : runs[0];
+  if (!run) return { queried: false, reason: "no-ai-defense-run" };
+  const status = sophos.status();
+  const tenant = status.tenant ? { id: status.tenant.id, name: status.tenant.name || null } : null;
+  if (!tenant || !sophos.aiActivitySearch || !sophos.detectionSearch) return { queried: false, connected: Boolean(tenant), reason: "not-connected" };
+  const startMs = Number(run.batchAt || run.startedAt), endMs = Number(run.endedAt || run.startedAt);
+  const sent = (run.results || []).filter(x => x.app && ["accepted", "uncertain"].includes(x.status))
+    .map(x => ({ id: x.id, app: x.app, user: x.user, vendor: x.vendor }));
+  try {
+    const act = await sophos.aiActivitySearch({ tenantId: tenant.id, startTime: new Date(startMs - 30000).toISOString(), endTime: new Date(endMs + 30000).toISOString() });
+    const detections = await sophos.detectionSearch({ tenantId: tenant.id,
+      since: new Date(startMs - (aiDefenseFindings.OPEN_WINDOW_DAYS + 1) * 86400000).toISOString() });
+    const out = aiDefenseFindings.aiDefenseReceipts({ sent, batch: { startMs, endMs }, activities: act.rows, detections });
+    return { queried: true, tenant, runId: run.runId, sentAt: new Date(startMs).toISOString(), activitiesComplete: act.complete,
+      checkedAt: new Date().toISOString(), ...out };
+  } catch (e) {
+    return { queried: false, connected: true, runId: run.runId, error: String((e && e.message) || e).slice(0, 300) };
+  }
+}
 async function fusionResultsReadback() {
   const manifest = detectCatalog.loadManifest();
   let logVariety = []; try { logVariety = containerLogVariety.varietyCatalog(); } catch {}
@@ -4620,8 +4644,12 @@ async function fusionResultsReadback() {
       errorCode: (e && e.upstream && e.upstream.code) || null, errorStatus: (e && e.upstream && e.upstream.status) || null };
   }
   const ident = fusionLabIdentity();
+  // AI Defense receipt for the newest GenAI log batch from the last 24 hours (read-only; skipped when there is none).
+  let aiDefense = null;
+  const recentAi = runs.find(r => r.kind === "populate-fusion" && (r.results || []).some(x => x.app));
+  if (recentAi && nowMs - Number(recentAi.endedAt || recentAi.startedAt || 0) < 86400000) aiDefense = await fusionAiDefenseReceipt({ run: recentAi.runId });
   return { ...fusionReadback.buildReadback({ sims, runs, detections, checkedAt, window: { since, until: checkedAt }, aiRun, chainStepSim, nowMs,
-    labHosts: ident.labHosts, labIps: ident.labIps, signatures: fusionSignatures() }),
+    labHosts: ident.labHosts, labIps: ident.labIps, signatures: fusionSignatures(), aiDefense }),
     tenant, connected: true, queried: true, detectionCount: detections.length };
 }
 
@@ -4752,15 +4780,29 @@ function detectChainRunsView(vmid) {
 // Paced posts so we stay under typical ingest rate limits; owner session must already have configured ingest.
 let populateJob = null;
 const POPULATE_NO_INGEST = "HTTP Ingest is not set up yet. Open System → Sophos Fusion, add HTTP Ingest, then run Populate Fusion again.";
-async function populateFusionLogs({ categories, entries, paceMs = 250, owner, onProgress } = {}) {
+// freshOnly: AI Defense keeps one finding per app for about 8 days, so logs for an app that already has an open
+// finding only add to it. With freshOnly, read the open AI Defense findings (read-only) first and send only
+// firewall GenAI logs for apps without one. If the findings cannot be read, nothing is sent.
+async function populateFusionLogs({ categories, entries, paceMs = 250, owner, onProgress, freshOnly = false } = {}) {
   let grant = null; try { grant = sophos.savedHttpIngest(); } catch { grant = null; }
   if (!grant) return { status: "blocked-no-ingest", results: [], message: POPULATE_NO_INGEST };
   const pace = Math.max(50, Math.min(5000, Number(paceMs) || 250));
-  const built = containerLogVariety.buildVariety({
-    nowMs: Date.now(),
-    categories: Array.isArray(categories) && categories.length ? categories : undefined,
-    ids: Array.isArray(entries) && entries.length ? entries : undefined,
-  });
+  const wantIds = Array.isArray(entries) && entries.length ? entries : undefined;
+  const wantCats = Array.isArray(categories) && categories.length ? categories : (freshOnly && !wantIds ? ["genai-logs"] : undefined);
+  const batchAt = Date.now();
+  let built = containerLogVariety.buildVariety({ nowMs: batchAt, categories: wantCats, ids: wantIds });
+  let skipped = [];
+  if (freshOnly) {
+    const status = sophos.status();
+    const tenantId = status.tenant && status.tenant.id;
+    let detections = null;
+    try { detections = tenantId && sophos.detectionSearch ? await sophos.detectionSearch({ tenantId, since: new Date(Date.now() - (aiDefenseFindings.OPEN_WINDOW_DAYS + 1) * 86400000).toISOString() }) : null; } catch { detections = null; }
+    if (!detections) return { status: "blocked-no-findings-read", results: [], freshOnly: true,
+      message: "Could not read the open AI Defense findings from Fusion, so nothing was sent. Connect Sophos and try again." };
+    const sel = aiDefenseFindings.selectFreshEntries(built, aiDefenseFindings.openFindingApps(detections));
+    skipped = sel.skipped;
+    built = sel.send.length ? containerLogVariety.buildVariety({ nowMs: Date.now(), ids: sel.send.map(e => e.id) }) : [];
+  }
   const results = [];
   const startedAt = Date.now();
   for (let i = 0; i < built.length; i++) {
@@ -4774,21 +4816,26 @@ async function populateFusionLogs({ categories, entries, paceMs = 250, owner, on
     } catch (e) {
       r = { status: "error", error: String(e.message || e).slice(0, 160) };
     }
+    const va = aiDefenseFindings.variantApp(entry.id);
     results.push({ id: entry.id, category: entry.category, vendor: entry.vendor, count: entry.count,
-      status: r.status, httpStatus: r.httpStatus, ...(r.error ? { error: r.error } : {}) });
+      status: r.status, httpStatus: r.httpStatus, ...(r.error ? { error: r.error } : {}),
+      ...(va ? { app: va.app, user: (entry.actor && entry.actor.upn) || null } : {}) });
     if (onProgress) onProgress({ sent: i + 1, total: built.length, accepted: results.filter(x => x.status === "accepted").length, id: entry.id });
     if (i + 1 < built.length) await new Promise(res => setTimeout(res, pace));
   }
   const accepted = results.filter(x => x.status === "accepted").length;
   const rejected = results.filter(x => x.status === "rejected").length;
   const endedAt = Date.now();
+  if (freshOnly && !built.length) return { status: "completed", freshOnly: true, startedAt, endedAt, paceMs: pace, entryCount: 0, lineCount: 0,
+    accepted: 0, rejected: 0, uncertain: 0, results: [], skipped, message: "Every AI app already has an open AI Defense finding, so nothing was sent." };
   detectScheduleStore.recordRun({
     kind: "populate-fusion", runId: "populate-" + startedAt, source: "populate-fusion", owner: owner || null,
+    batchAt: built.length ? batchAt : startedAt, ...(freshOnly ? { freshOnly: true, skipped: skipped.slice(0, 80) } : {}),
     startedAt, endedAt, status: rejected && !accepted ? "error" : "ran",
     categories: [...new Set(built.map(e => e.category))], entryCount: built.length, accepted, rejected, results,
   });
   return {
-    status: "completed", startedAt, endedAt, paceMs: pace,
+    status: "completed", startedAt, endedAt, paceMs: pace, batchAt, ...(freshOnly ? { freshOnly: true, skipped } : {}),
     entryCount: built.length, lineCount: built.reduce((n, e) => n + e.count, 0),
     accepted, rejected, uncertain: results.filter(x => x.status === "uncertain").length,
     results,
@@ -7865,6 +7912,10 @@ async function handleRequest(req, res) {
         // Every Fusion detection in the window, attributed to a sim or marked as another device. Read-only.
         return send(res, 200, await fusionDetectionsReadback({ since: url.searchParams.get("since") || "" }));
       }
+      if (path === "/sophos/simulations/detect-pack/ai-defense-receipt" && req.method === "GET") {
+        // Read-only: did the latest GenAI log batch land in AI Defense, and did it make a new finding or join an open one?
+        return send(res, 200, await fusionAiDefenseReceipt({ run: url.searchParams.get("run") || "" }));
+      }
       if (path === "/sophos/simulations/detect-pack/fusion-results" && req.method === "GET") {
         // "Result in Fusion" per sim (IA v2 phase 3). Read-only: one detection-search GraphQL query when at
         // least one sim was run or sent; otherwise no Sophos call at all. Nothing is changed on the tenant.
@@ -7971,7 +8022,7 @@ async function handleRequest(req, res) {
         if (demoJob && demoJob.status === "running") throw err(409, "Light up Fusion is running. Wait for it to finish.");
         const job = populateJob = { status: "running", startedAt: Date.now(), sent: 0, total: null, accepted: 0, owner: owner.username };
         populateFusionLogs({
-          categories: input.categories, entries: input.entries, paceMs: input.paceMs, owner: owner.username,
+          categories: input.categories, entries: input.entries, paceMs: input.paceMs, owner: owner.username, freshOnly: input.freshOnly === true,
           onProgress: p => Object.assign(job, p),
         }).then(out => {
           Object.assign(job, out, { status: out.status === "completed" ? "completed" : out.status });

@@ -273,7 +273,7 @@ function attributeDetections({ detections, timeline, sims, labHosts = [], labIps
 
 // sims: [{ id, product, name, expectedDetection, slaMin, mitre? }]
 // detections: from sophos.detectionSearch
-function buildReadback({ sims, runs, detections, checkedAt, window = null, aiRun = null, chainStepSim, nowMs = Date.now(), labHosts = [], labIps = [], signatures = {} }) {
+function buildReadback({ sims, runs, detections, checkedAt, window = null, aiRun = null, chainStepSim, nowMs = Date.now(), labHosts = [], labIps = [], signatures = {}, aiDefense = null }) {
   const last = lastActivityBySim(runs, { aiRun, chainStepSim });
   const timeline = activityTimeline(runs, { aiRun, chainStepSim });
   const attributed = window ? attributeDetections({ detections, timeline, sims, labHosts, labIps, signatures }) : [];
@@ -315,7 +315,9 @@ function buildReadback({ sims, runs, detections, checkedAt, window = null, aiRun
     otherDevices, unattributed: attributed.filter(a => a.group === "unattributed").length,
     inCase: attributed.filter(a => (a.caseIds || []).length).length,
   } : null;
-  return { checkedAt, window, summary, attribution, sims: items };
+  const aiReceipt = aiDefense && aiDefense.queried ? { runId: aiDefense.runId, sentAt: aiDefense.sentAt, summary: aiDefense.summary,
+    activitiesComplete: aiDefense.activitiesComplete } : null;
+  return { checkedAt, window, summary, attribution, aiDefense: aiReceipt, sims: withAiDefense(items, aiDefense) };
 }
 
 // Every detection in the window with its attribution, for the "All detections" view.
@@ -328,4 +330,16 @@ function allDetections({ sims, runs, detections, aiRun = null, chainStepSim, lab
   return { groups, detections: rows };
 }
 
-module.exports = { FUSION_MATCH, SIGNATURES, matchGroupsFor, titleMatches, lastActivityBySim, activityTimeline, attributeDetections, buildReadback, allDetections };
+// AI Defense section of the readback: attach each sent GenAI log's receipt (received, appended to an open finding,
+// or new finding) to its sim row, so "no new finding" is no longer reported as "nothing arrived".
+function withAiDefense(items, aiDefense) {
+  if (!aiDefense || !aiDefense.queried) return items;
+  const byId = new Map((aiDefense.items || []).map(i => [i.id, i]));
+  return items.map(i => {
+    const r = byId.get(i.id);
+    return r ? { ...i, aiDefense: { status: r.status, activityAt: r.activityAt || null, ...(r.finding ? { finding: r.finding } : {}),
+      ...(r.findings ? { findings: r.findings } : {}), ...(r.lastSeenMatchesSend !== undefined ? { lastSeenMatchesSend: r.lastSeenMatchesSend } : {}) } } : i;
+  });
+}
+
+module.exports = { withAiDefense, FUSION_MATCH, SIGNATURES, matchGroupsFor, titleMatches, lastActivityBySim, activityTimeline, attributeDetections, buildReadback, allDetections };

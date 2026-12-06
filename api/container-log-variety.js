@@ -377,6 +377,13 @@ function varietyCatalog({ file, worldFile } = {}) {
   }));
 }
 
+// The AI Defense batch: every GenAI log variant that reaches AI Defense through the Firewall sensor (SFOS, FortiGate,
+// Palo Alto), including the long-tail apps (Adobe Firefly, ElevenLabs, GitHub Copilot, Midjourney, Notion AI, OpenClaw).
+function aiDefenseBatchIds(file) {
+  const { variantApp } = require("./ai-defense-findings");
+  return varietyCatalog({ file }).filter(e => e.category === "genai-logs" && variantApp(e.id)).map(e => e.id);
+}
+
 function varietyByUiCategory(file) {
   const map = { firewall: "firewall-logs", m365: "m365-logs", "genai-logs": "genai-logs" };
   const groups = new Map();
@@ -413,6 +420,6 @@ function actorDistribution(file, worldFile) {
 }
 
 module.exports = {
-  buildVariety, varietyCatalog, varietyByUiCategory, actorDistribution, loadActors, assignActors,
+  buildVariety, varietyCatalog, varietyByUiCategory, aiDefenseBatchIds, actorDistribution, loadActors, assignActors,
   loadData, DEFAULT_DATA, DEFAULT_CTX, SINK, isInternalLabIp, SITE_EGRESS,
 };

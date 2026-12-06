@@ -14,7 +14,7 @@ const http = require("http"), https = require("https"), fs = require("fs"), node
 
 const { readPolicies, actPolicy } = require("./fusion-policies");
 const httpIngest = require("./ai-http-ingest");
-const { lookupAiActivity } = require("./ai-activity");
+const { lookupAiActivity, listAiActivities } = require("./ai-activity");
 const batchReadback = require("./fusion-batch-evidence");
 const fusionLicenses = require("./fusion-licenses");
 
@@ -288,6 +288,26 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
         throw problem("failed", "Sophos could not complete the AI Defense activity query.");
       return body.data;
     });
+    requireCurrent(c);
+    return result;
+  }
+
+  // Read-only: every AI Defense firewall activity in a time range (what AI Defense ingested, whether or not a finding
+  // was created). Used by the AI Defense receipt check.
+  async function aiActivitySearch({ tenantId, startTime, endTime }) {
+    const c = state.connection;
+    requireCurrent(c);
+    if (!tenantId || !sameTenant(c.tenantId, tenantId))
+      throw problem("tenant-mismatch", "Connect the Sophos tenant selected for this check.", 409);
+    const result = await listAiActivities(async (query, variables) => {
+      const body = await tenant("POST", "/graphql", { query, variables }, c);
+      if (Array.isArray(body?.errors) && body.errors.some(error =>
+        ["UNAUTHENTICATED", "FORBIDDEN", "PERMISSION_DENIED", "ACCESS_DENIED"].includes(error?.extensions?.code)))
+        throw problem("not-permitted", "The Sophos credential needs permission to read AI Defense activity.", 409);
+      if (!body?.data || (body.errors !== undefined && (!Array.isArray(body.errors) || body.errors.length > 0)))
+        throw problem("failed", "Sophos could not complete the AI Defense activity query.");
+      return body.data;
+    }, { startTime, endTime });
     requireCurrent(c);
     return result;
   }
@@ -1068,7 +1088,7 @@ module.exports = function createSophos({ stateDir, test, testUrl, err, audit, se
     if (!links.computerUrl && !links.serverUrl) throw problem("no-installer", `Sophos didn’t offer a ${platform === "linux" ? "Linux" : "Windows"} installer for this tenant`, 409);
     return links;
   }
-  return { load, status, configureHttpIngest, savedHttpIngest, uploadTenant, savedUploadGrant, saveUploadGrant, connect, disconnect, protection, controls, act, installerCatalog, railLicenses, installers, checkAiActivity, detectionSearch,
+  return { load, status, configureHttpIngest, savedHttpIngest, uploadTenant, savedUploadGrant, saveUploadGrant, connect, disconnect, protection, controls, act, installerCatalog, railLicenses, installers, checkAiActivity, aiActivitySearch, detectionSearch,
     batchBaseline, batchEvidence,
     connectionKey: () => connectionGeneration, connected: () => Boolean(state.connection) };
 };

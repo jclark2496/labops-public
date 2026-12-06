@@ -102,4 +102,29 @@ async function lookupAiActivity({ timestamp, user, sourceIp, expectedApplication
   return inconclusive();
 }
 
-module.exports = { lookupAiActivity };
+// Every AI Defense activity in a time range (read-only, one filter, a few pages). Used to show which sent logs
+// landed, independent of whether a finding was created. Rows are the list fields only.
+const rangeQuery = `query LabOpsAiActivityRange($filter: SecureAiActivityFilter!, $after: String) {
+  activities(filter: $filter, sort: {field: TIMESTAMP, order: DESC}, first: 100, after: $after) {
+    totalCount pageInfo { hasNextPage endCursor } activities { id timestamp { startTime endTime } application { name } action
+      sensors { type } actor { name type } device { name } aggregationCount }
+  }
+}`;
+async function listAiActivities(query, { startTime, endTime, sensorTypes = ["FIREWALL"], maxPages = 5 } = {}) {
+  if (!Number.isFinite(Date.parse(startTime)) || !Number.isFinite(Date.parse(endTime))) return { rows: [], complete: false };
+  const filter = { sensorTypes, timeRange: { startTime: new Date(Date.parse(startTime)).toISOString(), endTime: new Date(Date.parse(endTime)).toISOString() } };
+  const rows = [], cursors = new Set();
+  let after = null;
+  for (let page = 0; page < maxPages; page++) {
+    const { activities: result } = await query(rangeQuery, { filter, after });
+    if (!Array.isArray(result?.activities) || typeof result.pageInfo?.hasNextPage !== "boolean") return { rows, complete: false };
+    rows.push(...result.activities.filter(r => r && typeof r === "object"));
+    if (!result.pageInfo.hasNextPage) return { rows, complete: true };
+    after = result.pageInfo.endCursor;
+    if (typeof after !== "string" || !after || cursors.has(after)) return { rows, complete: false };
+    cursors.add(after);
+  }
+  return { rows, complete: false };
+}
+
+module.exports = { lookupAiActivity, listAiActivities };
